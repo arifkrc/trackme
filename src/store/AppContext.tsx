@@ -1,0 +1,1013 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
+import { Platform } from 'react-native';
+
+import { getPalette, type ThemeMode, type ThemePalette } from '@/theme/colors';
+import type {
+  AppPersistedState,
+  ExpenseCategoryId,
+  GoalPeriod,
+  HabitFrequency,
+  HabitType,
+} from '@/types/app';
+import { addDays, getTodayDate, toDateKey, toMonthKey } from '@/utils/dates';
+
+const STORAGE_KEY = 'metracker_expo_state_v1';
+
+function triggerHaptic(kind: 'light' | 'medium' | 'success' = 'light') {
+  if (Platform.OS === 'web') return;
+  if (kind === 'success') {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  } else if (kind === 'medium') {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+  } else {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }
+}
+
+export function createEmptyState(
+  userName: string,
+  themeMode: ThemeMode = 'dark'
+): AppPersistedState {
+  return {
+    habits: [],
+    completions: {},
+    routineStepState: {},
+    goals: [],
+    goalHistory: [],
+    incomes: [],
+    expenses: [],
+    recurringPayments: [],
+    paymentGroups: [],
+    userName: userName.trim() || 'Kullanıcı',
+    reminders: [],
+    themeMode,
+  };
+}
+
+export function createInitialSeedState(): AppPersistedState {
+  const today = getTodayDate();
+  const currentMonthKey = toMonthKey(today.getFullYear(), today.getMonth());
+
+  const habits: AppPersistedState['habits'] = [
+    {
+      id: 'h1',
+      title: '30 dk Kodlama / Proje',
+      type: 'habit',
+      frequency: 'daily',
+      tag: 'Gelişim',
+      color: '#007AFF',
+    },
+    {
+      id: 'h2',
+      title: 'Sabah Rutini Zinciri',
+      type: 'routine',
+      frequency: 'daily',
+      tag: 'Rutin',
+      color: '#2563EB',
+      steps: ['500 ml Su İç', '10 dk Esneme', 'Günü Planla'],
+    },
+    {
+      id: 'h3',
+      title: '20 Sayfa Kitap Oku',
+      type: 'habit',
+      frequency: 'daily',
+      tag: 'Zihin',
+      color: '#0EA5E9',
+    },
+    {
+      id: 'h4',
+      title: '8.000 Adım Yürüyüş',
+      type: 'habit',
+      frequency: 'daily',
+      tag: 'Sağlık',
+      color: '#1D4ED8',
+    },
+    {
+      id: 'h5',
+      title: 'Haftalık Masa & Ev Düzeni',
+      type: 'routine',
+      frequency: 'weekly',
+      tag: 'Rutin',
+      color: '#3898FF',
+      steps: ['Çalışma masasını topla', 'Haftalık planı gözden geçir'],
+    },
+    {
+      id: 'h6',
+      title: 'Aylık Bütçe & Abonelik Kontrolü',
+      type: 'routine',
+      frequency: 'monthly',
+      tag: 'Finans',
+      color: '#10B981',
+      steps: ['Abonelikleri kontrol et', 'Tasarruf hedefini güncelle'],
+    },
+  ];
+
+  const completions: Record<string, string[]> = {};
+  const routineStepState: Record<string, Record<string, boolean[]>> = {};
+
+  for (let offset = -355; offset <= 0; offset += 1) {
+    const key = toDateKey(addDays(today, offset));
+    if (offset === 0) {
+      completions[key] = ['h1', 'h2'];
+      routineStepState[key] = { h2: [true, true, true] };
+      continue;
+    }
+    const hash = Math.abs(Math.sin((offset + 410) * 12.9898) * 43758.5453) % 1;
+    if (offset === -3) {
+      // Leave one realistic missed day in the current week so broken-link visual is visible
+      completions[key] = [];
+    } else if (offset >= -18) {
+      completions[key] = offset % 5 === 0 ? ['h1', 'h2', 'h3'] : ['h1', 'h2', 'h3', 'h4'];
+    } else if (hash > 0.18) {
+      completions[key] = hash > 0.48 ? ['h1', 'h2', 'h3', 'h4'] : ['h1', 'h2', 'h3'];
+    } else if (hash > 0.09) {
+      completions[key] = ['h1', 'h2'];
+    } else {
+      completions[key] = [];
+    }
+  }
+
+  return {
+    habits,
+    completions,
+    routineStepState,
+    goals: [
+      { id: 'g1', title: 'Haftada 5 gün yürüyüş', period: 'weekly', current: 4, target: 5, unit: 'gün' },
+      { id: 'g2', title: 'Aylık ₺8.000 birikim', period: 'monthly', current: 5600, target: 8000, unit: '₺' },
+      { id: 'g3', title: 'Yılda 24 kitap bitir', period: 'yearly', current: 19, target: 24, unit: 'kitap' },
+    ],
+    goalHistory: [
+      {
+        id: 'gh1',
+        title: 'Haftada 5 gün yürüyüş',
+        period: 'weekly',
+        achieved: 5,
+        target: 5,
+        unit: 'gün',
+        archivedAt: toDateKey(addDays(today, -7)),
+      },
+      {
+        id: 'gh2',
+        title: 'Haftada 4 gün kodlama',
+        period: 'weekly',
+        achieved: 3,
+        target: 4,
+        unit: 'gün',
+        archivedAt: toDateKey(addDays(today, -14)),
+      },
+      {
+        id: 'gh3',
+        title: 'Aylık ₺8.000 birikim',
+        period: 'monthly',
+        achieved: 7200,
+        target: 8000,
+        unit: '₺',
+        archivedAt: toDateKey(addDays(today, -30)),
+      },
+    ],
+    incomes: [
+      { id: 'inc1', title: 'Aylık Maaş', amount: 52000, date: toDateKey(new Date(today.getFullYear(), today.getMonth(), 1)) },
+      { id: 'inc2', title: 'Freelance İş', amount: 8500, date: toDateKey(addDays(today, -6)) },
+    ],
+    expenses: [
+      { id: 'e1', title: 'Migros Haftalık Alışveriş', amount: 1480, category: 'market', date: toDateKey(today) },
+      { id: 'e2', title: 'Filtre Kahve', amount: 145, category: 'kahve', date: toDateKey(today) },
+      { id: 'e3', title: 'Akşam Yemeği', amount: 620, category: 'yemek', date: toDateKey(addDays(today, -1)) },
+      { id: 'e4', title: 'Ulaşım Kartı Dolum', amount: 450, category: 'ulasim', date: toDateKey(addDays(today, -2)) },
+      { id: 'e5', title: 'Elektrik Faturası', amount: 940, category: 'fatura', date: toDateKey(addDays(today, -5)) },
+      { id: 'e6', title: 'Sinema Bileti', amount: 380, category: 'eglence', date: toDateKey(addDays(today, -8)) },
+    ],
+    recurringPayments: [
+      { id: 'r1', title: 'Ev Kirası', amount: 18500, dayOfMonth: 5, category: 'fatura', paidMonths: [currentMonthKey] },
+      { id: 'r2', title: 'Fiber İnternet', amount: 590, dayOfMonth: 15, category: 'fatura', paidMonths: [currentMonthKey] },
+      { id: 'r_yt', title: 'YouTube', amount: 80, dayOfMonth: 12, category: 'eglence', paidMonths: [currentMonthKey] },
+      { id: 'r_yt_1', title: 'Kanal Katıl · Barış Özcan', amount: 100, dayOfMonth: 18, category: 'eglence', paidMonths: [currentMonthKey], parentId: 'r_yt' },
+      { id: 'r_yt_2', title: 'Kanal Katıl · Teknoseyir', amount: 75, dayOfMonth: 22, category: 'eglence', paidMonths: [], parentId: 'r_yt' },
+      { id: 'r3', title: 'Apple iCloud+', amount: 129, dayOfMonth: Math.min(28, today.getDate()), category: 'eglence', paidMonths: [] },
+      { id: 'r3_1', title: 'Apple Music', amount: 120, dayOfMonth: Math.min(28, today.getDate()), category: 'eglence', paidMonths: [], parentId: 'r3' },
+      { id: 'r4', title: 'Spor Salonu', amount: 1650, dayOfMonth: 24, category: 'saglik', paidMonths: [] },
+    ],
+    paymentGroups: ['YouTube', 'Apple'],
+    userName: 'Arif K.',
+    reminders: [
+      { id: 'rem_1', label: 'Sabah', time: '09:00', enabled: true },
+      { id: 'rem_2', label: 'Akşam', time: '21:00', enabled: true },
+    ],
+    themeMode: 'dark',
+  };
+}
+
+export type ActiveModalType =
+  | 'none'
+  | 'habit'
+  | 'goal'
+  | 'expense'
+  | 'recurring'
+  | 'quickMenuHabits'
+  | 'quickMenuFinance'
+  | 'quickMenuAll';
+
+interface ModalContextValue {
+  activeModal: ActiveModalType;
+  setActiveModal: (modal: ActiveModalType) => void;
+  editingRecurringId: string | null;
+  prefillParentTitle: string;
+  openRecurringModal: (opts?: { editingId?: string; parentTitle?: string }) => void;
+}
+
+const ModalContext = createContext<ModalContextValue | null>(null);
+
+interface ThemeContextValue {
+  palette: ThemePalette;
+  setThemeMode: (mode: ThemeMode) => void;
+  toggleThemeMode: () => void;
+}
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+interface AppContextValue {
+  state: AppPersistedState;
+  palette: ThemePalette;
+  isHydrated: boolean;
+  setThemeMode: (mode: ThemeMode) => void;
+  toggleThemeMode: () => void;
+  toggleHabitCompletion: (dateKey: string, habitId: string) => void;
+  toggleRoutineStep: (dateKey: string, habitId: string, stepIndex: number) => void;
+  addHabit: (params: {
+    title: string;
+    type: HabitType;
+    frequency?: HabitFrequency;
+    tag?: string;
+    steps?: string[];
+  }) => void;
+  deleteHabit: (habitId: string) => void;
+  addGoal: (params: { title: string; period: GoalPeriod; target: number; unit: string }) => void;
+  incrementGoal: (goalId: string) => void;
+  resetGoal: (goalId: string) => void;
+  resetGoalsByPeriod: (period: GoalPeriod) => void;
+  deleteGoal: (goalId: string) => void;
+  addIncome: (params: { amount: number; title: string; date?: string }) => void;
+  deleteIncome: (incomeId: string) => void;
+  addExpense: (params: {
+    amount: number;
+    title: string;
+    category: ExpenseCategoryId;
+    date?: string;
+    alsoRecurring?: boolean;
+  }) => void;
+  deleteExpense: (expenseId: string) => void;
+  addRecurringPayment: (params: {
+    title: string;
+    amount: number;
+    dayOfMonth: number;
+    category: ExpenseCategoryId;
+    parentId?: string;
+    parentTitle?: string;
+  }) => void;
+  updateRecurringPayment: (params: {
+    id: string;
+    title: string;
+    amount: number;
+    dayOfMonth: number;
+    category: ExpenseCategoryId;
+    parentTitle?: string;
+  }) => void;
+  toggleRecurringPaid: (recurringId: string, monthKey: string) => void;
+  deleteRecurringPayment: (recurringId: string) => void;
+  addPaymentGroup: (name: string) => void;
+  deletePaymentGroup: (name: string) => void;
+  addReminder: (params: { label: string; time: string }) => void;
+  toggleReminder: (reminderId: string) => void;
+  deleteReminder: (reminderId: string) => void;
+  resetWithFreshUser: (userName: string) => Promise<void>;
+  resetDemoData: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AppPersistedState>(() => createInitialSeedState());
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [activeModal, setActiveModalRaw] = useState<ActiveModalType>('none');
+  const [editingRecurringId, setEditingRecurringId] = useState<string | null>(null);
+  const [prefillParentTitle, setPrefillParentTitle] = useState('');
+
+  const setActiveModal = useCallback((modal: ActiveModalType) => {
+    setActiveModalRaw(modal);
+    if (modal !== 'recurring') {
+      setEditingRecurringId(null);
+      setPrefillParentTitle('');
+    }
+  }, []);
+
+  const openRecurringModal = useCallback(
+    (opts?: { editingId?: string; parentTitle?: string }) => {
+      setEditingRecurringId(opts?.editingId ?? null);
+      setPrefillParentTitle(opts?.parentTitle ?? '');
+      setActiveModalRaw('recurring');
+    },
+    []
+  );
+
+  const modalValue = useMemo<ModalContextValue>(
+    () => ({
+      activeModal,
+      setActiveModal,
+      editingRecurringId,
+      prefillParentTitle,
+      openRecurringModal,
+    }),
+    [activeModal, setActiveModal, editingRecurringId, prefillParentTitle, openRecurringModal]
+  );
+
+  const palette = useMemo(() => getPalette(state.themeMode), [state.themeMode]);
+
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    triggerHaptic('light');
+    setState((prev) => ({ ...prev, themeMode: mode }));
+  }, []);
+
+  const toggleThemeMode = useCallback(() => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      themeMode: prev.themeMode === 'dark' ? 'light' : 'dark',
+    }));
+  }, []);
+
+  const themeValue = useMemo<ThemeContextValue>(
+    () => ({ palette, setThemeMode, toggleThemeMode }),
+    [palette, setThemeMode, toggleThemeMode]
+  );
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (!active) return;
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<AppPersistedState>;
+          setState((prev) => ({
+            ...prev,
+            ...parsed,
+            reminders: Array.isArray(parsed.reminders) ? parsed.reminders : prev.reminders,
+            paymentGroups: Array.isArray(parsed.paymentGroups)
+              ? parsed.paymentGroups
+              : prev.paymentGroups,
+            goalHistory: Array.isArray(parsed.goalHistory)
+              ? parsed.goalHistory
+              : prev.goalHistory,
+          }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    // Debounce AsyncStorage serialization so rapid clicks never stutter the JS thread
+    saveTimerRef.current = setTimeout(() => {
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(state)).catch(() => {});
+    }, 450);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [state, isHydrated]);
+
+  const toggleHabitCompletion = useCallback((dateKey: string, habitId: string) => {
+    setState((prev) => {
+      const current = new Set(prev.completions[dateKey] ?? []);
+      const wasDone = current.has(habitId);
+      if (wasDone) {
+        current.delete(habitId);
+        triggerHaptic('light');
+      } else {
+        current.add(habitId);
+        triggerHaptic('success');
+      }
+
+      const habit = prev.habits.find((h) => h.id === habitId);
+      const nextStepState = { ...prev.routineStepState };
+      if (habit?.type === 'routine' && habit.steps) {
+        nextStepState[dateKey] = {
+          ...(nextStepState[dateKey] ?? {}),
+          [habitId]: habit.steps.map(() => !wasDone),
+        };
+      }
+
+      return {
+        ...prev,
+        completions: {
+          ...prev.completions,
+          [dateKey]: Array.from(current),
+        },
+        routineStepState: nextStepState,
+      };
+    });
+  }, []);
+
+  const toggleRoutineStep = useCallback((dateKey: string, habitId: string, stepIndex: number) => {
+    setState((prev) => {
+      const habit = prev.habits.find((h) => h.id === habitId);
+      if (!habit || !habit.steps) return prev;
+
+      const daySteps = { ...(prev.routineStepState[dateKey] ?? {}) };
+      const wasCompleted = (prev.completions[dateKey] ?? []).includes(habitId);
+      const currentArr = daySteps[habitId]
+        ? [...daySteps[habitId]]
+        : habit.steps.map(() => wasCompleted);
+
+      currentArr[stepIndex] = !currentArr[stepIndex];
+      daySteps[habitId] = currentArr;
+
+      const allDone = currentArr.every(Boolean);
+      const dayCompletions = new Set(prev.completions[dateKey] ?? []);
+      if (allDone) {
+        dayCompletions.add(habitId);
+        triggerHaptic('success');
+      } else {
+        dayCompletions.delete(habitId);
+        triggerHaptic('light');
+      }
+
+      return {
+        ...prev,
+        completions: {
+          ...prev.completions,
+          [dateKey]: Array.from(dayCompletions),
+        },
+        routineStepState: {
+          ...prev.routineStepState,
+          [dateKey]: daySteps,
+        },
+      };
+    });
+  }, []);
+
+  const addHabit = useCallback(
+    (params: {
+      title: string;
+      type: HabitType;
+      frequency?: HabitFrequency;
+      tag?: string;
+      steps?: string[];
+    }) => {
+      const title = params.title.trim();
+      if (!title) return;
+      triggerHaptic('medium');
+      const frequency = params.frequency ?? 'daily';
+      setState((prev) => ({
+        ...prev,
+        habits: [
+          ...prev.habits,
+          {
+            id: `h_${Date.now()}`,
+            title,
+            type: params.type,
+            frequency,
+            tag:
+              params.tag ||
+              (frequency === 'weekly'
+                ? 'Haftalık'
+                : frequency === 'monthly'
+                ? 'Aylık'
+                : params.type === 'routine'
+                ? 'Rutin'
+                : 'Günlük'),
+            color: params.type === 'routine' ? '#2563EB' : '#007AFF',
+            steps:
+              params.type === 'routine'
+                ? params.steps && params.steps.length > 0
+                  ? params.steps
+                  : ['1. Adım', '2. Adım']
+                : undefined,
+          },
+        ],
+      }));
+    },
+    []
+  );
+
+  const deleteHabit = useCallback((habitId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      habits: prev.habits.filter((h) => h.id !== habitId),
+    }));
+  }, []);
+
+  const addGoal = useCallback(
+    (params: { title: string; period: GoalPeriod; target: number; unit: string }) => {
+      const title = params.title.trim();
+      if (!title) return;
+      triggerHaptic('medium');
+      setState((prev) => ({
+        ...prev,
+        goals: [
+          ...prev.goals,
+          {
+            id: `g_${Date.now()}`,
+            title,
+            period: params.period,
+            current: 0,
+            target: Math.max(1, params.target),
+            unit: params.unit.trim() || 'adet',
+          },
+        ],
+      }));
+    },
+    []
+  );
+
+  const incrementGoal = useCallback((goalId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => {
+        if (g.id !== goalId) return g;
+        const step = g.unit === '₺' ? 500 : 1;
+        return { ...g, current: Math.min(g.target, g.current + step) };
+      }),
+    }));
+  }, []);
+
+  const resetGoal = useCallback((goalId: string) => {
+    triggerHaptic('medium');
+    const todayKey = toDateKey(getTodayDate());
+    setState((prev) => {
+      const target = prev.goals.find((g) => g.id === goalId);
+      const nextHistory =
+        target && target.current > 0
+          ? [
+              {
+                id: `gh_${Date.now()}`,
+                title: target.title,
+                period: target.period,
+                achieved: target.current,
+                target: target.target,
+                unit: target.unit,
+                archivedAt: todayKey,
+              },
+              ...(prev.goalHistory ?? []),
+            ]
+          : prev.goalHistory ?? [];
+
+      return {
+        ...prev,
+        goalHistory: nextHistory,
+        goals: prev.goals.map((g) => (g.id === goalId ? { ...g, current: 0 } : g)),
+      };
+    });
+  }, []);
+
+  const resetGoalsByPeriod = useCallback((period: GoalPeriod) => {
+    triggerHaptic('medium');
+    const todayKey = toDateKey(getTodayDate());
+    setState((prev) => {
+      const snapshots = prev.goals
+        .filter((g) => g.period === period && g.current > 0)
+        .map((g, idx) => ({
+          id: `gh_${Date.now()}_${idx}`,
+          title: g.title,
+          period: g.period,
+          achieved: g.current,
+          target: g.target,
+          unit: g.unit,
+          archivedAt: todayKey,
+        }));
+
+      return {
+        ...prev,
+        goalHistory: [...snapshots, ...(prev.goalHistory ?? [])],
+        goals: prev.goals.map((g) => (g.period === period ? { ...g, current: 0 } : g)),
+      };
+    });
+  }, []);
+
+  const deleteGoal = useCallback((goalId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.filter((g) => g.id !== goalId),
+    }));
+  }, []);
+
+  const addIncome = useCallback((params: { amount: number; title: string; date?: string }) => {
+    if (!params.amount || params.amount <= 0) return;
+    triggerHaptic('success');
+    const date = params.date ?? toDateKey(getTodayDate());
+    setState((prev) => ({
+      ...prev,
+      incomes: [
+        {
+          id: `inc_${Date.now()}`,
+          title: params.title.trim() || 'Gelir',
+          amount: params.amount,
+          date,
+        },
+        ...prev.incomes,
+      ],
+    }));
+  }, []);
+
+  const deleteIncome = useCallback((incomeId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      incomes: prev.incomes.filter((i) => i.id !== incomeId),
+    }));
+  }, []);
+
+  const addExpense = useCallback(
+    (params: {
+      amount: number;
+      title: string;
+      category: ExpenseCategoryId;
+      date?: string;
+      alsoRecurring?: boolean;
+    }) => {
+      if (!params.amount || params.amount <= 0 || !params.title.trim()) return;
+      triggerHaptic('success');
+      const today = getTodayDate();
+      const date = params.date ?? toDateKey(today);
+      const monthKey = toMonthKey(today.getFullYear(), today.getMonth());
+
+      setState((prev) => ({
+        ...prev,
+        expenses: [
+          {
+            id: `exp_${Date.now()}`,
+            title: params.title.trim(),
+            amount: params.amount,
+            category: params.category,
+            date,
+          },
+          ...prev.expenses,
+        ],
+        recurringPayments: params.alsoRecurring
+          ? [
+              ...prev.recurringPayments,
+              {
+                id: `rec_${Date.now()}`,
+                title: params.title.trim(),
+                amount: params.amount,
+                dayOfMonth: today.getDate(),
+                category: params.category,
+                paidMonths: [monthKey],
+              },
+            ]
+          : prev.recurringPayments,
+      }));
+    },
+    []
+  );
+
+  const deleteExpense = useCallback((expenseId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      expenses: prev.expenses.filter((e) => e.id !== expenseId),
+    }));
+  }, []);
+
+  const addRecurringPayment = useCallback(
+    (params: {
+      title: string;
+      amount: number;
+      dayOfMonth: number;
+      category: ExpenseCategoryId;
+      parentId?: string;
+      parentTitle?: string;
+    }) => {
+      const cleanTitle = params.title.trim();
+      if (!cleanTitle || params.amount < 0) return;
+      const cleanDay = Math.min(31, Math.max(1, Math.round(params.dayOfMonth)));
+      const cleanParentTitle = params.parentTitle?.trim() ?? '';
+      triggerHaptic('success');
+
+      setState((prev) => {
+        let nextList = [...prev.recurringPayments];
+        let resolvedParentId = params.parentId || undefined;
+
+        if (!resolvedParentId && cleanParentTitle) {
+          const matchedParent = nextList.find(
+            (r) =>
+              !r.parentId &&
+              r.title.trim().toLowerCase() === cleanParentTitle.toLowerCase()
+          );
+          if (matchedParent) {
+            resolvedParentId = matchedParent.id;
+          } else {
+            const newParentId = `rec_p_${Date.now()}`;
+            nextList = [
+              {
+                id: newParentId,
+                title: cleanParentTitle,
+                amount: 0,
+                dayOfMonth: cleanDay,
+                category: params.category,
+                paidMonths: [],
+              },
+              ...nextList,
+            ];
+            resolvedParentId = newParentId;
+          }
+        }
+
+        return {
+          ...prev,
+          recurringPayments: [
+            ...nextList,
+            {
+              id: `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+              title: cleanTitle,
+              amount: params.amount,
+              dayOfMonth: cleanDay,
+              category: params.category,
+              paidMonths: [],
+              parentId: resolvedParentId,
+            },
+          ],
+        };
+      });
+    },
+    []
+  );
+
+  const updateRecurringPayment = useCallback(
+    (params: {
+      id: string;
+      title: string;
+      amount: number;
+      dayOfMonth: number;
+      category: ExpenseCategoryId;
+      parentTitle?: string;
+    }) => {
+      const cleanTitle = params.title.trim();
+      if (!cleanTitle || params.amount < 0) return;
+      const cleanDay = Math.min(31, Math.max(1, Math.round(params.dayOfMonth)));
+      const cleanParentTitle = params.parentTitle?.trim() ?? '';
+      triggerHaptic('success');
+
+      setState((prev) => {
+        const ownsChildren = prev.recurringPayments.some((r) => r.parentId === params.id);
+        let nextList = [...prev.recurringPayments];
+        let resolvedParentId: string | undefined;
+
+        if (!ownsChildren && cleanParentTitle) {
+          const matchedParent = nextList.find(
+            (r) =>
+              r.id !== params.id &&
+              !r.parentId &&
+              r.title.trim().toLowerCase() === cleanParentTitle.toLowerCase()
+          );
+          if (matchedParent) {
+            resolvedParentId = matchedParent.id;
+          } else {
+            const newParentId = `rec_p_${Date.now()}`;
+            nextList = [
+              {
+                id: newParentId,
+                title: cleanParentTitle,
+                amount: 0,
+                dayOfMonth: cleanDay,
+                category: params.category,
+                paidMonths: [],
+              },
+              ...nextList,
+            ];
+            resolvedParentId = newParentId;
+          }
+        }
+
+        return {
+          ...prev,
+          recurringPayments: nextList.map((r) =>
+            r.id === params.id
+              ? {
+                  ...r,
+                  title: cleanTitle,
+                  amount: params.amount,
+                  dayOfMonth: cleanDay,
+                  category: params.category,
+                  parentId: ownsChildren ? undefined : resolvedParentId,
+                }
+              : r
+          ),
+        };
+      });
+    },
+    []
+  );
+
+  const toggleRecurringPaid = useCallback((recurringId: string, monthKey: string) => {
+    triggerHaptic('medium');
+    setState((prev) => ({
+      ...prev,
+      recurringPayments: prev.recurringPayments.map((r) => {
+        if (r.id !== recurringId) return r;
+        const paid = r.paidMonths.includes(monthKey);
+        return {
+          ...r,
+          paidMonths: paid
+            ? r.paidMonths.filter((m) => m !== monthKey)
+            : [...r.paidMonths, monthKey],
+        };
+      }),
+    }));
+  }, []);
+
+  const deleteRecurringPayment = useCallback((recurringId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      // Deleting a parent also detaches/cleans its children cleanly
+      recurringPayments: prev.recurringPayments.filter(
+        (r) => r.id !== recurringId && r.parentId !== recurringId
+      ),
+    }));
+  }, []);
+
+  const addPaymentGroup = useCallback((name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    triggerHaptic('medium');
+    setState((prev) => {
+      const exists = prev.paymentGroups.some(
+        (g) => g.toLowerCase() === clean.toLowerCase()
+      );
+      if (exists) return prev;
+      return {
+        ...prev,
+        paymentGroups: [...prev.paymentGroups, clean],
+      };
+    });
+  }, []);
+
+  const deletePaymentGroup = useCallback((name: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      paymentGroups: prev.paymentGroups.filter((g) => g !== name),
+    }));
+  }, []);
+
+  const addReminder = useCallback((params: { label: string; time: string }) => {
+    const label = params.label.trim() || 'Hatırlatıcı';
+    const time = params.time.trim() || '13:00';
+    triggerHaptic('medium');
+    setState((prev) => ({
+      ...prev,
+      reminders: [
+        ...prev.reminders,
+        { id: `rem_${Date.now()}`, label, time, enabled: true },
+      ].sort((a, b) => a.time.localeCompare(b.time)),
+    }));
+  }, []);
+
+  const toggleReminder = useCallback((reminderId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      reminders: prev.reminders.map((r) =>
+        r.id === reminderId ? { ...r, enabled: !r.enabled } : r
+      ),
+    }));
+  }, []);
+
+  const deleteReminder = useCallback((reminderId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      reminders: prev.reminders.filter((r) => r.id !== reminderId),
+    }));
+  }, []);
+
+  const resetWithFreshUser = useCallback(async (userName: string) => {
+    triggerHaptic('success');
+    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    setState((prev) => createEmptyState(userName, prev.themeMode));
+  }, []);
+
+  const resetDemoData = useCallback(async () => {
+    triggerHaptic('medium');
+    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    setState(createInitialSeedState());
+  }, []);
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      state,
+      palette,
+      isHydrated,
+      setThemeMode,
+      toggleThemeMode,
+      toggleHabitCompletion,
+      toggleRoutineStep,
+      addHabit,
+      deleteHabit,
+      addGoal,
+      incrementGoal,
+      resetGoal,
+      resetGoalsByPeriod,
+      deleteGoal,
+      addIncome,
+      deleteIncome,
+      addExpense,
+      deleteExpense,
+      addRecurringPayment,
+      updateRecurringPayment,
+      toggleRecurringPaid,
+      deleteRecurringPayment,
+      addPaymentGroup,
+      deletePaymentGroup,
+      addReminder,
+      toggleReminder,
+      deleteReminder,
+      resetWithFreshUser,
+      resetDemoData,
+    }),
+    [
+      state,
+      palette,
+      isHydrated,
+      setThemeMode,
+      toggleThemeMode,
+      toggleHabitCompletion,
+      toggleRoutineStep,
+      addHabit,
+      deleteHabit,
+      addGoal,
+      incrementGoal,
+      resetGoal,
+      resetGoalsByPeriod,
+      deleteGoal,
+      addIncome,
+      deleteIncome,
+      addExpense,
+      deleteExpense,
+      addRecurringPayment,
+      updateRecurringPayment,
+      toggleRecurringPaid,
+      deleteRecurringPayment,
+      addPaymentGroup,
+      deletePaymentGroup,
+      addReminder,
+      toggleReminder,
+      deleteReminder,
+      resetWithFreshUser,
+      resetDemoData,
+    ]
+  );
+
+  return (
+    <ThemeContext.Provider value={themeValue}>
+      <AppContext.Provider value={value}>
+        <ModalContext.Provider value={modalValue}>{children}</ModalContext.Provider>
+      </AppContext.Provider>
+    </ThemeContext.Provider>
+  );
+}
+
+export function useTheme(): ThemeContextValue {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) {
+    throw new Error('useTheme must be used inside AppProvider');
+  }
+  return ctx;
+}
+
+export function useAppStore(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useAppStore must be used inside AppProvider');
+  }
+  return ctx;
+}
+
+export function useModalStore(): ModalContextValue {
+  const ctx = useContext(ModalContext);
+  if (!ctx) {
+    throw new Error('useModalStore must be used inside AppProvider');
+  }
+  return ctx;
+}

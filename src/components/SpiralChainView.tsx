@@ -1,0 +1,792 @@
+import React, { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
+import Svg, {
+  Circle,
+  Defs,
+  G,
+  Line,
+  LinearGradient as SvgLinearGradient,
+  Path,
+  RadialGradient,
+  Rect,
+  Stop,
+  Text as SvgText,
+} from 'react-native-svg';
+
+import { useTheme } from '@/store/AppContext';
+import type { HabitItem } from '@/types/app';
+import { getCompletionRatio } from '@/utils/chainStats';
+import { addDays, DAYS_SHORT_TR, getTodayDate, toDateKey } from '@/utils/dates';
+
+export type ChainViewMode = 'weekly' | 'monthly' | 'yearly';
+
+interface SpiralChainViewProps {
+  mode: ChainViewMode;
+  anchorDate: Date;
+  completions: Record<string, string[]>;
+  habits: HabitItem[];
+  selectedDateKey: string;
+  score: number;
+  centerLabel: string;
+  onSelectDateKey: (dateKey: string) => void;
+}
+
+interface GeoPoint {
+  x: number;
+  y: number;
+  deg: number;
+  breakOffsetX: number;
+  breakOffsetY: number;
+}
+
+interface CachedSpiralGeo {
+  prevGhost: GeoPoint;
+  points: GeoPoint[];
+  nextGhost: GeoPoint;
+  linkW: number;
+  linkH: number;
+  strokeW: number;
+  pinW: number;
+  pinH: number;
+}
+
+interface ChainNode {
+  id: string;
+  dateKey: string;
+  weekStartKey?: string;
+  weekEndKey?: string;
+  x: number;
+  y: number;
+  deg: number;
+  label?: string;
+  ratio: number;
+  isFuture: boolean;
+  isToday: boolean;
+  isDone: boolean;
+  isMissed: boolean;
+  isGhostEdge?: boolean;
+  breakOffsetX: number;
+  breakOffsetY: number;
+}
+
+const CX = 170;
+
+function archY(x: number): number {
+  const t = Math.max(0, Math.min(1, x / 340));
+  return 110 - 48 * Math.pow(Math.sin(Math.PI * t), 1.6);
+}
+
+function archDeg(x: number): number {
+  const eps = 1.5;
+  const dy = archY(x + eps) - archY(x - eps);
+  return (Math.atan2(dy, eps * 2) * 180) / Math.PI;
+}
+
+const WEEKLY_XS = [36, 80, 124, 170, 216, 260, 304];
+const WEEKLY_GEO: GeoPoint[] = WEEKLY_XS.map((x) => ({
+  x,
+  y: archY(x),
+  deg: archDeg(x),
+  breakOffsetX: 0,
+  breakOffsetY: 3,
+}));
+
+// Module-level spiral geometry cache — trig integration runs ONCE EVER per month length / year!
+const spiralGeoCache = new Map<string, CachedSpiralGeo>();
+
+function getCachedSpiralGeometry(
+  kind: 'monthly' | 'yearly',
+  count: number
+): CachedSpiralGeo {
+  const cacheKey = `${kind}_${count}`;
+  const existing = spiralGeoCache.get(cacheKey);
+  if (existing) return existing;
+
+  const isMonthly = kind === 'monthly';
+  const turns = isMonthly ? 1.48 : 2.35;
+  const rStart = isMonthly ? 76 : 66;
+  const rEnd = isMonthly ? 144 : 150;
+  const samples = isMonthly ? 420 : 520;
+  const breakDroop = isMonthly ? 2.1 : 1.6;
+  const thetaMax = turns * Math.PI * 2;
+  const b = (rEnd - rStart) / thetaMax;
+
+  const thetas = new Float64Array(samples + 1);
+  const arcLens = new Float64Array(samples + 1);
+  let acc = 0;
+  for (let i = 0; i <= samples; i += 1) {
+    const t = (i / samples) * thetaMax;
+    thetas[i] = t;
+    if (i > 0) {
+      const tMid = (t + thetas[i - 1]) / 2;
+      const rMid = rStart + b * tMid;
+      acc += Math.sqrt(rMid * rMid + b * b) * (t - thetas[i - 1]);
+    }
+    arcLens[i] = acc;
+  }
+
+  const totalLen = arcLens[samples];
+  const step = totalLen / Math.max(1, count - 1);
+
+  const prevTheta = -step / rStart;
+  const prevAngle = prevTheta - Math.PI / 2;
+  const prevR = rStart + b * prevTheta;
+  const prevDx = b * Math.cos(prevAngle) - prevR * Math.sin(prevAngle);
+  const prevDy = b * Math.sin(prevAngle) + prevR * Math.cos(prevAngle);
+  const prevGhost: GeoPoint = {
+    x: CX + prevR * Math.cos(prevAngle),
+    y: 170 + prevR * Math.sin(prevAngle),
+    deg: (Math.atan2(prevDy, prevDx) * 180) / Math.PI,
+    breakOffsetX: 0,
+    breakOffsetY: 0,
+  };
+
+  const points: GeoPoint[] = [];
+  let sIdx = 0;
+  for (let i = 0; i < count; i += 1) {
+    const targetS = (i / Math.max(1, count - 1)) * totalLen;
+    while (sIdx < samples && arcLens[sIdx] < targetS) sIdx += 1;
+    const theta = thetas[sIdx];
+    const angle = theta - Math.PI / 2;
+    const r = rStart + b * theta;
+    const dx = b * Math.cos(angle) - r * Math.sin(angle);
+    const dy = b * Math.sin(angle) + r * Math.cos(angle);
+    points.push({
+      x: CX + r * Math.cos(angle),
+      y: 170 + r * Math.sin(angle),
+      deg: (Math.atan2(dy, dx) * 180) / Math.PI,
+      breakOffsetX: Math.cos(angle) * breakDroop,
+      breakOffsetY: Math.sin(angle) * breakDroop,
+    });
+  }
+
+  const endAngle = thetaMax - Math.PI / 2;
+  const endX = CX + rEnd * Math.cos(endAngle);
+  const endY = 170 + rEnd * Math.sin(endAngle);
+  const endDx = b * Math.cos(endAngle) - rEnd * Math.sin(endAngle);
+  const endDy = b * Math.sin(endAngle) + rEnd * Math.cos(endAngle);
+  const endNorm = Math.hypot(endDx, endDy) || 1;
+  const nextGhost: GeoPoint = {
+    x: endX + (endDx / endNorm) * step,
+    y: endY + (endDy / endNorm) * step,
+    deg: (Math.atan2(endDy, endDx) * 180) / Math.PI,
+    breakOffsetX: 0,
+    breakOffsetY: 0,
+  };
+
+  const strokeW = isMonthly ? 3.4 : 3.0;
+  const geo: CachedSpiralGeo = {
+    prevGhost,
+    points,
+    nextGhost,
+    linkW: isMonthly
+      ? Math.min(33, Math.max(20, step - strokeW - 2.0))
+      : Math.min(28, Math.max(18, step - strokeW - 2.0)),
+    linkH: isMonthly ? 17.5 : 14.5,
+    strokeW,
+    pinW: isMonthly ? 12.5 : 10.8,
+    pinH: isMonthly ? 5.2 : 4.4,
+  };
+
+  spiralGeoCache.set(cacheKey, geo);
+  return geo;
+}
+
+function buildSnappedLinkPaths(w: number, h: number): { left: string; right: string } {
+  const hw = w / 2;
+  const r = h / 2;
+  const straightX = Math.max(0.5, hw - r);
+  const gapTop = Math.min(3.2, hw * 0.22);
+  const gapBot = Math.min(4.8, hw * 0.34);
+
+  const left = [
+    `M ${(-gapTop).toFixed(1)} ${(-r).toFixed(1)}`,
+    `L ${(-straightX).toFixed(1)} ${(-r).toFixed(1)}`,
+    `A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 0 ${(-straightX).toFixed(1)} ${r.toFixed(1)}`,
+    `L ${(-gapBot).toFixed(1)} ${r.toFixed(1)}`,
+  ].join(' ');
+
+  const right = [
+    `M ${gapBot.toFixed(1)} ${(-r).toFixed(1)}`,
+    `L ${straightX.toFixed(1)} ${(-r).toFixed(1)}`,
+    `A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${straightX.toFixed(1)} ${r.toFixed(1)}`,
+    `L ${gapTop.toFixed(1)} ${r.toFixed(1)}`,
+  ].join(' ');
+
+  return { left, right };
+}
+
+function SpiralChainViewInner({
+  mode,
+  anchorDate,
+  completions,
+  habits,
+  selectedDateKey,
+  score,
+  centerLabel,
+  onSelectDateKey,
+}: SpiralChainViewProps) {
+  const { palette } = useTheme();
+  const isDark = palette.mode === 'dark';
+  const cy = mode === 'weekly' ? 166 : 170;
+
+  // Stable primitive period key so tapping days in the SAME week/month/year never rebuilds nodes!
+  const anchorYear = anchorDate.getFullYear();
+  const anchorMonth = anchorDate.getMonth();
+  const weekMondayKey = useMemo(() => {
+    const monOffset = (anchorDate.getDay() + 6) % 7;
+    return toDateKey(addDays(anchorDate, -monOffset));
+  }, [anchorDate]);
+
+  const { nodes, linkW, linkH, strokeW, pinW, pinH } = useMemo(() => {
+    const today = getTodayDate();
+    const todayKey = toDateKey(today);
+
+    if (mode === 'weekly') {
+      const [wy, wm, wd] = weekMondayKey.split('-').map(Number);
+      const monday = new Date(wy, wm - 1, wd);
+      const items: ChainNode[] = [];
+
+      const prevSun = addDays(monday, -1);
+      const prevSunKey = toDateKey(prevSun);
+      const prevSunFuture = prevSunKey > todayKey;
+      const prevSunRatio = prevSunFuture
+        ? 0
+        : getCompletionRatio(prevSunKey, completions, habits, 'all');
+      items.push({
+        id: `ghost_prev_${prevSunKey}`,
+        dateKey: prevSunKey,
+        x: -8,
+        y: 110,
+        deg: 0,
+        ratio: prevSunRatio,
+        isFuture: prevSunFuture,
+        isToday: false,
+        isDone: !prevSunFuture && prevSunRatio >= 0.75,
+        isMissed: false,
+        isGhostEdge: true,
+        breakOffsetX: 0,
+        breakOffsetY: 0,
+      });
+
+      for (let i = 0; i < 7; i += 1) {
+        const d = addDays(monday, i);
+        const key = toDateKey(d);
+        const isFuture = key > todayKey;
+        const ratio = isFuture ? 0 : getCompletionRatio(key, completions, habits, 'all');
+        const pt = WEEKLY_GEO[i];
+
+        items.push({
+          id: key,
+          dateKey: key,
+          x: pt.x,
+          y: pt.y,
+          deg: pt.deg,
+          label: DAYS_SHORT_TR[d.getDay()],
+          ratio,
+          isFuture,
+          isToday: key === todayKey,
+          isDone: !isFuture && ratio >= 0.75,
+          isMissed: !isFuture && key !== todayKey && ratio === 0,
+          breakOffsetX: pt.breakOffsetX,
+          breakOffsetY: pt.breakOffsetY,
+        });
+      }
+
+      const nextMon = addDays(monday, 7);
+      const nextMonKey = toDateKey(nextMon);
+      const nextMonFuture = nextMonKey > todayKey;
+      const nextMonRatio = nextMonFuture
+        ? 0
+        : getCompletionRatio(nextMonKey, completions, habits, 'all');
+      items.push({
+        id: `ghost_next_${nextMonKey}`,
+        dateKey: nextMonKey,
+        x: 348,
+        y: 110,
+        deg: 0,
+        ratio: nextMonRatio,
+        isFuture: nextMonFuture,
+        isToday: false,
+        isDone: !nextMonFuture && nextMonRatio >= 0.75,
+        isMissed: false,
+        isGhostEdge: true,
+        breakOffsetX: 0,
+        breakOffsetY: 0,
+      });
+
+      return { nodes: items, linkW: 46, linkH: 22, strokeW: 4.1, pinW: 16, pinH: 6.4 };
+    }
+
+    if (mode === 'monthly') {
+      const daysInMonth = new Date(anchorYear, anchorMonth + 1, 0).getDate();
+      const geo = getCachedSpiralGeometry('monthly', daysInMonth);
+      const items: ChainNode[] = [];
+
+      const prevMonthLast = new Date(anchorYear, anchorMonth, 0);
+      const prevMonthLastKey = toDateKey(prevMonthLast);
+      const prevMonthFuture = prevMonthLastKey > todayKey;
+      const prevMonthRatio = prevMonthFuture
+        ? 0
+        : getCompletionRatio(prevMonthLastKey, completions, habits, 'all');
+      items.push({
+        id: `ghost_m_prev_${prevMonthLastKey}`,
+        dateKey: prevMonthLastKey,
+        ...geo.prevGhost,
+        ratio: prevMonthRatio,
+        isFuture: prevMonthFuture,
+        isToday: false,
+        isDone: !prevMonthFuture && prevMonthRatio >= 0.75,
+        isMissed: false,
+        isGhostEdge: true,
+      });
+
+      const ymPrefix = `${anchorYear}-${String(anchorMonth + 1).padStart(2, '0')}-`;
+      for (let i = 0; i < daysInMonth; i += 1) {
+        const key = `${ymPrefix}${String(i + 1).padStart(2, '0')}`;
+        const isFuture = key > todayKey;
+        const ratio = isFuture ? 0 : getCompletionRatio(key, completions, habits, 'all');
+        const pt = geo.points[i];
+
+        items.push({
+          id: key,
+          dateKey: key,
+          ...pt,
+          ratio,
+          isFuture,
+          isToday: key === todayKey,
+          isDone: !isFuture && ratio >= 0.75,
+          isMissed: !isFuture && key !== todayKey && ratio === 0,
+        });
+      }
+
+      const nextMonthFirst = new Date(anchorYear, anchorMonth + 1, 1);
+      const nextMonthFirstKey = toDateKey(nextMonthFirst);
+      const nextMonthFuture = nextMonthFirstKey > todayKey;
+      const nextMonthRatio = nextMonthFuture
+        ? 0
+        : getCompletionRatio(nextMonthFirstKey, completions, habits, 'all');
+      items.push({
+        id: `ghost_m_next_${nextMonthFirstKey}`,
+        dateKey: nextMonthFirstKey,
+        ...geo.nextGhost,
+        ratio: nextMonthRatio,
+        isFuture: nextMonthFuture,
+        isToday: false,
+        isDone: !nextMonthFuture && nextMonthRatio >= 0.75,
+        isMissed: false,
+        isGhostEdge: true,
+      });
+
+      return {
+        nodes: items,
+        linkW: geo.linkW,
+        linkH: geo.linkH,
+        strokeW: geo.strokeW,
+        pinW: geo.pinW,
+        pinH: geo.pinH,
+      };
+    }
+
+    // Yearly: 52 tightly interlocked weekly links with cached spiral geometry
+    const totalWeeks = 52;
+    const geo = getCachedSpiralGeometry('yearly', totalWeeks);
+    const jan1 = new Date(anchorYear, 0, 1);
+    const items: ChainNode[] = [];
+
+    const prevYearWeekStart = addDays(jan1, -7);
+    const prevYearKey = toDateKey(prevYearWeekStart);
+    const prevYearFuture = prevYearKey > todayKey;
+    let prevSum = 0;
+    let prevCount = 0;
+    for (let d = 0; d < 7; d += 1) {
+      const dk = toDateKey(addDays(prevYearWeekStart, d));
+      if (dk <= todayKey) {
+        prevSum += getCompletionRatio(dk, completions, habits, 'all');
+        prevCount += 1;
+      }
+    }
+    const prevYearAvg = prevCount > 0 ? prevSum / prevCount : 0;
+    items.push({
+      id: `ghost_y_prev_${anchorYear}`,
+      dateKey: prevYearKey,
+      ...geo.prevGhost,
+      ratio: prevYearAvg,
+      isFuture: prevYearFuture,
+      isToday: false,
+      isDone: !prevYearFuture && prevYearAvg >= 0.7,
+      isMissed: false,
+      isGhostEdge: true,
+    });
+
+    for (let w = 0; w < totalWeeks; w += 1) {
+      const weekStart = addDays(jan1, w * 7);
+      const weekStartKey = toDateKey(weekStart);
+      const weekEndKey = toDateKey(addDays(weekStart, 6));
+      const isFuture = weekStartKey > todayKey;
+      const isCurrentWeek = todayKey >= weekStartKey && todayKey <= weekEndKey;
+
+      let sum = 0;
+      let counted = 0;
+      if (!isFuture) {
+        for (let d = 0; d < 7; d += 1) {
+          const dk = toDateKey(addDays(weekStart, d));
+          if (dk <= todayKey) {
+            sum += getCompletionRatio(dk, completions, habits, 'all');
+            counted += 1;
+          }
+        }
+      }
+      const avgRatio = counted > 0 ? sum / counted : 0;
+      const key = isCurrentWeek ? todayKey : weekStartKey;
+      const pt = geo.points[w];
+
+      items.push({
+        id: `y_${anchorYear}_w_${w}`,
+        dateKey: key,
+        weekStartKey,
+        weekEndKey,
+        ...pt,
+        ratio: avgRatio,
+        isFuture,
+        isToday: isCurrentWeek,
+        isDone: !isFuture && avgRatio >= 0.7,
+        isMissed: !isFuture && !isCurrentWeek && avgRatio < 0.2,
+      });
+    }
+
+    const nextYearKey = toDateKey(addDays(jan1, totalWeeks * 7));
+    items.push({
+      id: `ghost_y_next_${anchorYear}`,
+      dateKey: nextYearKey,
+      ...geo.nextGhost,
+      ratio: 0,
+      isFuture: nextYearKey > todayKey,
+      isToday: false,
+      isDone: false,
+      isMissed: false,
+      isGhostEdge: true,
+    });
+
+    return {
+      nodes: items,
+      linkW: geo.linkW,
+      linkH: geo.linkH,
+      strokeW: geo.strokeW,
+      pinW: geo.pinW,
+      pinH: geo.pinH,
+    };
+  }, [mode, weekMondayKey, anchorYear, anchorMonth, completions, habits]);
+
+  const snappedTemplate = useMemo(
+    () => buildSnappedLinkPaths(linkW, linkH),
+    [linkW, linkH]
+  );
+
+  const safeCenterLabel =
+    centerLabel.length > 13 ? `${centerLabel.slice(0, 12)}…` : centerLabel;
+
+  const isWeekly = mode === 'weekly';
+  const isMonthly = mode === 'monthly';
+  const svgHeight = isWeekly ? 226 : 316;
+  const viewBox = isWeekly ? '0 0 340 232' : '0 0 340 340';
+  const splitShift = isWeekly ? 1.8 : isMonthly ? 1.45 : 1.2;
+  const sparkY = Number((linkH * 0.24).toFixed(1));
+  const sparkX = Number((linkH * 0.068).toFixed(1));
+  const sparkPath = `M ${-sparkX} ${-sparkY} L ${(sparkX * 0.8).toFixed(1)} -0.3 L ${(-sparkX * 0.7).toFixed(1)} ${(sparkY * 0.28).toFixed(1)} L ${(sparkX * 1.05).toFixed(1)} ${sparkY}`;
+
+  return (
+    <View style={styles.container}>
+      <Svg width="100%" height={svgHeight} viewBox={viewBox}>
+        <Defs>
+          <RadialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
+            <Stop offset="0%" stopColor={palette.spiralCenterGlow} stopOpacity="1" />
+            <Stop offset="100%" stopColor={palette.surface} stopOpacity="0" />
+          </RadialGradient>
+          <SvgLinearGradient id="pinEmeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor={palette.emerald} />
+            <Stop offset="100%" stopColor={palette.blue} />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="pinBlueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor={palette.blue} />
+            <Stop offset="100%" stopColor={isDark ? '#60A5FA' : '#38BDF8'} />
+          </SvgLinearGradient>
+        </Defs>
+
+        {/* Center Medallion */}
+        <Circle cx={CX} cy={cy} r={isWeekly ? 52 : isMonthly ? 51 : 49} fill="url(#centerGlow)" />
+        <Circle
+          cx={CX}
+          cy={cy}
+          r={isWeekly ? 46 : isMonthly ? 48 : 45}
+          fill="none"
+          stroke={palette.border}
+          strokeWidth={1}
+          opacity={0.75}
+        />
+
+        {/* Layer 1: Sculpted Chain Links */}
+        {nodes.map((item) => {
+          const isSelected =
+            !item.isGhostEdge &&
+            (item.weekStartKey && item.weekEndKey
+              ? selectedDateKey >= item.weekStartKey && selectedDateKey <= item.weekEndKey
+              : item.dateKey === selectedDateKey);
+          const isPartial = !item.isFuture && !item.isDone && item.ratio > 0;
+
+          let strokeColor: string = palette.spiralFutureStroke;
+          let fillColor: string = palette.spiralFutureFill;
+
+          if (!item.isFuture) {
+            if (item.isDone) {
+              strokeColor = palette.emerald;
+              fillColor = palette.emeraldSoft;
+            } else if (isPartial) {
+              strokeColor = palette.blue;
+              fillColor = palette.blueSoft;
+            } else if (item.isMissed) {
+              strokeColor = palette.rose;
+              fillColor = palette.roseSoft;
+            } else {
+              strokeColor = palette.blue;
+              fillColor = 'transparent';
+            }
+          }
+
+          if (isSelected) {
+            strokeColor = palette.ink;
+          }
+
+          const ghostOpacity = item.isGhostEdge ? 0.34 : 1;
+          const renderX = item.x + (item.isMissed ? item.breakOffsetX : 0);
+          const renderY = item.y + (item.isMissed ? item.breakOffsetY : 0);
+
+          return (
+            <G key={item.id} opacity={ghostOpacity}>
+              {item.isToday && (
+                <Circle
+                  cx={item.x}
+                  cy={item.y}
+                  r={isWeekly ? 22 : isMonthly ? 17 : 14.5}
+                  fill={isDark ? 'rgba(56, 152, 255, 0.17)' : 'rgba(0, 122, 255, 0.13)'}
+                />
+              )}
+              {isSelected && !item.isToday && (
+                <Circle
+                  cx={renderX}
+                  cy={renderY}
+                  r={isWeekly ? 21 : isMonthly ? 16 : 13.5}
+                  fill={isDark ? 'rgba(248, 250, 252, 0.11)' : 'rgba(15, 23, 42, 0.08)'}
+                />
+              )}
+
+              <G
+                transform={`translate(${renderX.toFixed(1)}, ${renderY.toFixed(1)}) rotate(${item.deg.toFixed(1)})`}
+                onPress={item.isGhostEdge ? undefined : () => onSelectDateKey(item.dateKey)}
+              >
+                {!item.isGhostEdge && (
+                  <Rect
+                    x={-linkW / 2 - 4}
+                    y={-linkH / 2 - 6}
+                    width={linkW + 8}
+                    height={linkH + 12}
+                    fill="transparent"
+                  />
+                )}
+
+                {item.isMissed ? (
+                  <>
+                    <Circle
+                      cx={0}
+                      cy={0}
+                      r={linkH * 0.66}
+                      fill={palette.roseSoft}
+                      opacity={0.78}
+                    />
+                    <G transform={`translate(${(-splitShift).toFixed(1)}, 1) rotate(-11)`}>
+                      <Path
+                        d={snappedTemplate.left}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth={isSelected ? strokeW + 0.9 : strokeW}
+                        strokeLinecap="round"
+                      />
+                    </G>
+                    <G transform={`translate(${splitShift.toFixed(1)}, 1) rotate(11)`}>
+                      <Path
+                        d={snappedTemplate.right}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth={isSelected ? strokeW + 0.9 : strokeW}
+                        strokeLinecap="round"
+                      />
+                    </G>
+                    <Path
+                      d={sparkPath}
+                      fill="none"
+                      stroke={palette.rose}
+                      strokeWidth={isWeekly ? 1.6 : isMonthly ? 1.35 : 1.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity={0.85}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Rect
+                      x={-linkW / 2}
+                      y={-linkH / 2}
+                      width={linkW}
+                      height={linkH}
+                      rx={linkH / 2}
+                      fill={fillColor}
+                      stroke={strokeColor}
+                      strokeWidth={isSelected ? strokeW + 1 : strokeW}
+                    />
+                    {(item.isDone || isPartial) && (
+                      <Line
+                        x1={-linkW * 0.28}
+                        y1={-linkH * 0.24}
+                        x2={linkW * 0.28}
+                        y2={-linkH * 0.24}
+                        stroke="#FFFFFF"
+                        strokeWidth={isWeekly ? 1.5 : isMonthly ? 1.3 : 1.15}
+                        strokeLinecap="round"
+                        opacity={isDark ? 0.42 : 0.65}
+                      />
+                    )}
+                  </>
+                )}
+              </G>
+
+              {isWeekly && item.label && (
+                <SvgText
+                  x={item.x}
+                  y={item.y - 23}
+                  textAnchor="middle"
+                  alignmentBaseline="middle"
+                  fontSize={10}
+                  fontWeight={isSelected || item.isToday ? '800' : '600'}
+                  fill={
+                    item.isToday
+                      ? palette.blue
+                      : item.isMissed
+                      ? palette.rose
+                      : isSelected
+                      ? palette.ink
+                      : palette.muted
+                  }
+                >
+                  {item.label}
+                </SvgText>
+              )}
+            </G>
+          );
+        })}
+
+        {/* Layer 2: Continuous Interlocking Bridge Pins across all 3 modes */}
+        {nodes.map((item, idx) => {
+          if (idx === 0) return null;
+          const prev = nodes[idx - 1];
+          const bothDone = item.isDone && prev.isDone;
+          const eitherMissed = item.isMissed || prev.isMissed;
+
+          if (eitherMissed && !bothDone) return null;
+
+          const bothActive =
+            !item.isFuture &&
+            !prev.isFuture &&
+            (item.isDone || item.ratio > 0) &&
+            (prev.isDone || prev.ratio > 0);
+          const mx = (prev.x + item.x) / 2;
+          const my = (prev.y + item.y) / 2;
+          const pinDeg = (Math.atan2(item.y - prev.y, item.x - prev.x) * 180) / Math.PI;
+          const isEdgeBridge = Boolean(item.isGhostEdge || prev.isGhostEdge);
+          const pinFill = bothDone
+            ? 'url(#pinEmeraldGrad)'
+            : bothActive
+            ? 'url(#pinBlueGrad)'
+            : palette.spiralFutureStroke;
+
+          return (
+            <G
+              key={`pin_${item.id}`}
+              opacity={isEdgeBridge ? 0.42 : 1}
+              transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${pinDeg.toFixed(1)})`}
+            >
+              <Rect
+                x={-pinW / 2}
+                y={-pinH / 2}
+                width={pinW}
+                height={pinH}
+                rx={pinH / 2}
+                fill={pinFill}
+                stroke={palette.surface}
+                strokeWidth={isWeekly ? 1.2 : 1.05}
+              />
+              {(bothDone || bothActive) && (
+                <Line
+                  x1={-pinW * 0.24}
+                  y1={-pinH * 0.16}
+                  x2={pinW * 0.24}
+                  y2={-pinH * 0.16}
+                  stroke="#FFFFFF"
+                  strokeWidth={isWeekly ? 1 : 0.85}
+                  strokeLinecap="round"
+                  opacity={isDark ? 0.45 : 0.65}
+                />
+              )}
+            </G>
+          );
+        })}
+
+        {/* Center Score Medallion Text */}
+        <SvgText
+          x={CX}
+          y={cy - 17}
+          textAnchor="middle"
+          fontSize={8.5}
+          fontWeight="700"
+          fill={palette.muted}
+        >
+          {safeCenterLabel}
+        </SvgText>
+        <SvgText
+          x={CX}
+          y={cy + 9}
+          textAnchor="middle"
+          fontSize={29}
+          fontWeight="800"
+          fill={palette.ink}
+        >
+          {String(score)}
+        </SvgText>
+        <SvgText
+          x={CX}
+          y={cy + 22}
+          textAnchor="middle"
+          fontSize={8}
+          fontWeight="700"
+          fill={palette.blue}
+        >
+          ZİNCİR SKORU
+        </SvgText>
+        <G transform={`translate(${CX - 9.5}, ${cy + 28}) scale(0.78)`}>
+          <Circle cx={7} cy={6} r={4.6} stroke={palette.mutedLight} strokeWidth={2} fill="none" />
+          <Circle cx={16.5} cy={6} r={4.6} stroke={palette.mutedLight} strokeWidth={2} fill="none" />
+        </G>
+      </Svg>
+    </View>
+  );
+}
+
+export const SpiralChainView = React.memo(SpiralChainViewInner);
+
+const styles = StyleSheet.create({
+  container: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+});

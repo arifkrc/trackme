@@ -1,0 +1,994 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
+import { useAppStore } from '@/store/AppContext';
+import { getCardShadow } from '@/theme/colors';
+import {
+  getCategoryById,
+  type ExpenseEntry,
+  type RecurringPayment,
+} from '@/types/app';
+import { getCompletionRatio } from '@/utils/chainStats';
+import {
+  formatCurrencyTRY,
+  getTodayDate,
+  MONTHS_TR,
+  toDateKey,
+  toMonthKey,
+  WEEKDAYS_CAL_TR,
+} from '@/utils/dates';
+import {
+  getFrequencyLabelTR,
+  getHabitFrequency,
+  getHabitsForDate,
+} from '@/utils/habitVisibility';
+
+type CalendarMode = 'finance' | 'habits';
+
+interface DayEventPill {
+  id: string;
+  label: string;
+  paid?: boolean;
+  kind: 'recurring' | 'expense' | 'habit';
+}
+
+export default function CalendarScreen() {
+  const insets = useSafeAreaInsets();
+  const { state, palette, toggleRecurringPaid, toggleHabitCompletion } = useAppStore();
+
+  const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
+  const today = useMemo(() => getTodayDate(), []);
+  const [calendarMode, setCalendarMode] = useState<CalendarMode>('finance');
+  const [year, setYear] = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth());
+  const [selectedDay, setSelectedDay] = useState(today.getDate());
+
+  const todayKey = useMemo(() => toDateKey(today), [today]);
+  const isDark = palette.mode === 'dark';
+  const monthKey = toMonthKey(year, month);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
+  const clampedDay = Math.min(selectedDay, daysInMonth);
+  const selectedKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+  const isSelectedFuture = selectedKey > todayKey;
+
+  const monthlyRecurringTotal = useMemo(
+    () => state.recurringPayments.reduce((s, r) => s + r.amount, 0),
+    [state.recurringPayments]
+  );
+
+  // Count days in current displayed month with >= 50% chain completion
+  const completedChainDaysInMonth = useMemo(() => {
+    let count = 0;
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const k = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (getCompletionRatio(k, state.completions, state.habits, 'all') >= 0.5) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [daysInMonth, year, month, state.completions, state.habits]);
+
+  const weeks = useMemo(() => {
+    const cells: (number | null)[] = [];
+    for (let i = 0; i < firstWeekday; i += 1) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
+    while (cells.length % 7 !== 0) cells.push(null);
+
+    const rows: (number | null)[][] = [];
+    for (let i = 0; i < cells.length; i += 7) {
+      rows.push(cells.slice(i, i + 7));
+    }
+    return rows;
+  }, [firstWeekday, daysInMonth]);
+
+  // Pre-index recurring payments (only real >0 charges on calendar) and expenses in O(N)
+  const recurringByDay = useMemo(() => {
+    const map = new Map<number, RecurringPayment[]>();
+    state.recurringPayments.forEach((r) => {
+      if (r.amount <= 0) return;
+      const arr = map.get(r.dayOfMonth);
+      if (arr) arr.push(r);
+      else map.set(r.dayOfMonth, [r]);
+    });
+    return map;
+  }, [state.recurringPayments]);
+
+  const expensesByDate = useMemo(() => {
+    const map = new Map<string, ExpenseEntry[]>();
+    state.expenses.forEach((e) => {
+      const arr = map.get(e.date);
+      if (arr) arr.push(e);
+      else map.set(e.date, [e]);
+    });
+    return map;
+  }, [state.expenses]);
+
+  const dayRecurring = useMemo(
+    () => recurringByDay.get(clampedDay) ?? [],
+    [recurringByDay, clampedDay]
+  );
+  const dayExpenses = useMemo(
+    () => expensesByDate.get(selectedKey) ?? [],
+    [expensesByDate, selectedKey]
+  );
+  const { todoHabits: dayTodoHabits, doneHabits: dayDoneHabits } = useMemo(
+    () => getHabitsForDate(selectedKey, state.habits, state.completions),
+    [selectedKey, state.habits, state.completions]
+  );
+  const dayVisibleHabits = useMemo(
+    () => [...dayDoneHabits, ...dayTodoHabits],
+    [dayDoneHabits, dayTodoHabits]
+  );
+  const dayDoneHabitIds = useMemo(
+    () => new Set(dayDoneHabits.map((h) => h.id)),
+    [dayDoneHabits]
+  );
+  const dayHabitPct = Math.round(
+    getCompletionRatio(selectedKey, state.completions, state.habits, 'all') * 100
+  );
+
+  // Precompute all calendar cell event pills for the visible month in O(N) once!
+  const pillsByDay = useMemo(() => {
+    const map = new Map<number, DayEventPill[]>();
+    const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
+      const pills: DayEventPill[] = [];
+      if (calendarMode === 'finance') {
+        const recs = recurringByDay.get(day);
+        if (recs) {
+          for (let i = 0; i < recs.length; i += 1) {
+            const r = recs[i];
+            pills.push({
+              id: r.id,
+              label: r.title,
+              paid: r.paidMonths.includes(monthKey),
+              kind: 'recurring',
+            });
+          }
+        }
+        const exps = expensesByDate.get(dKey);
+        if (exps) {
+          for (let i = 0; i < exps.length; i += 1) {
+            const e = exps[i];
+            pills.push({ id: e.id, label: e.title, kind: 'expense' });
+          }
+        }
+      } else if (dKey <= todayKey) {
+        const doneIds = state.completions[dKey];
+        if (doneIds && doneIds.length > 0) {
+          const doneSet = new Set(doneIds);
+          for (let i = 0; i < state.habits.length; i += 1) {
+            const h = state.habits[i];
+            if (doneSet.has(h.id)) {
+              pills.push({ id: h.id, label: h.title, kind: 'habit' });
+            }
+          }
+        }
+      }
+      if (pills.length > 0) map.set(day, pills);
+    }
+    return map;
+  }, [
+    year,
+    month,
+    daysInMonth,
+    calendarMode,
+    monthKey,
+    todayKey,
+    recurringByDay,
+    expensesByDate,
+    state.completions,
+    state.habits,
+  ]);
+
+  const goPrevMonth = useCallback(() => {
+    setMonth((m) => {
+      if (m === 0) {
+        setYear((y) => y - 1);
+        return 11;
+      }
+      return m - 1;
+    });
+  }, []);
+
+  const goNextMonth = useCallback(() => {
+    setMonth((m) => {
+      if (m === 11) {
+        setYear((y) => y + 1);
+        return 0;
+      }
+      return m + 1;
+    });
+  }, []);
+
+  const toggleCalendarMode = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    setCalendarMode((prev) => (prev === 'finance' ? 'habits' : 'finance'));
+  }, []);
+
+  const switcherGradient = useMemo<readonly [string, string, string]>(
+    () =>
+      isDark
+        ? [
+            'rgba(37, 74, 138, 0.92)',
+            'rgba(24, 54, 108, 0.90)',
+            'rgba(18, 42, 88, 0.94)',
+          ]
+        : [
+            'rgba(240, 247, 255, 0.96)',
+            'rgba(202, 226, 255, 0.90)',
+            'rgba(165, 206, 255, 0.84)',
+          ],
+    [isDark]
+  );
+
+  return (
+    <LinearGradient
+      colors={[palette.bgGradientTop, palette.bg, palette.bgGradientBottom]}
+      style={styles.screen}
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 152 },
+        ]}
+      >
+        {/* Clean Header reflecting active Calendar Mode */}
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.screenTitle, { color: palette.ink }]}>
+              {MONTHS_TR[month]} {year}
+            </Text>
+            <Text style={[styles.screenSubtitle, { color: palette.muted }]}>
+              {calendarMode === 'finance'
+                ? `Ödeme & Harcama · ${formatCurrencyTRY(monthlyRecurringTotal)}`
+                : `Zincir Takvimi · ${completedChainDaysInMonth} gün tamamlandı`}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.countChip,
+              { backgroundColor: palette.blueSoft, borderColor: palette.border },
+            ]}
+          >
+            <Ionicons
+              name={calendarMode === 'finance' ? 'wallet-outline' : 'link-outline'}
+              size={13}
+              color={palette.blue}
+            />
+            <Text style={[styles.countChipText, { color: palette.blue }]}>
+              {calendarMode === 'finance' ? 'Harcama' : 'Zincir'}
+            </Text>
+          </View>
+        </View>
+
+        {/* GOOGLE CALENDAR STYLE SPACIOUS GRID */}
+        <View
+          style={[
+            styles.calendarShell,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <View style={[styles.weekdayRow, { borderBottomColor: palette.gridLine }]}>
+            {WEEKDAYS_CAL_TR.map((wd) => (
+              <Text key={wd} style={[styles.weekdayLabel, { color: palette.muted }]}>
+                {wd.toUpperCase()}
+              </Text>
+            ))}
+          </View>
+
+          {weeks.map((week, wIdx) => (
+            <View
+              key={`week_${wIdx}`}
+              style={[
+                styles.weekRow,
+                wIdx < weeks.length - 1 && {
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: palette.gridLine,
+                },
+              ]}
+            >
+              {week.map((day, dIdx) => {
+                const isLastCol = dIdx === 6;
+                if (day === null) {
+                  return (
+                    <View
+                      key={`empty_${wIdx}_${dIdx}`}
+                      style={[
+                        styles.gridCell,
+                        !isLastCol && {
+                          borderRightWidth: StyleSheet.hairlineWidth,
+                          borderRightColor: palette.gridLine,
+                        },
+                      ]}
+                    />
+                  );
+                }
+
+                const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const isToday = dKey === todayKey;
+                const isSelected = day === clampedDay;
+                const pills = pillsByDay.get(day) ?? [];
+                const visiblePills = pills.slice(0, 2);
+                const overflowCount = pills.length - visiblePills.length;
+
+                return (
+                  <Pressable
+                    key={dKey}
+                    onPress={() => setSelectedDay(day)}
+                    style={[
+                      styles.gridCell,
+                      !isLastCol && {
+                        borderRightWidth: StyleSheet.hairlineWidth,
+                        borderRightColor: palette.gridLine,
+                      },
+                      isSelected && { backgroundColor: palette.blueSoft },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.dayNumPill,
+                        isToday && { backgroundColor: palette.blue },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dayNumText,
+                          {
+                            color: isToday
+                              ? '#FFFFFF'
+                              : isSelected
+                              ? palette.blue
+                              : palette.inkSecondary,
+                          },
+                          (isToday || isSelected) && { fontWeight: '800' },
+                        ]}
+                      >
+                        {day}
+                      </Text>
+                    </View>
+
+                    <View style={styles.cellEvents}>
+                      {visiblePills.map((p) => {
+                        let pillBg = palette.surfaceSoft;
+                        let pillText = palette.inkSecondary;
+
+                        if (p.kind === 'recurring') {
+                          pillBg = p.paid ? palette.emeraldBg : palette.blue;
+                          pillText = p.paid ? palette.emerald : '#FFFFFF';
+                        } else if (p.kind === 'habit') {
+                          pillBg = palette.emeraldBg;
+                          pillText = palette.emerald;
+                        } else if (p.kind === 'expense') {
+                          pillBg = palette.roseSoft;
+                          pillText = palette.rose;
+                        }
+
+                        return (
+                          <View
+                            key={p.id}
+                            style={[styles.eventPill, { backgroundColor: pillBg }]}
+                          >
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.eventPillText,
+                                { color: pillText },
+                                p.paid && styles.strikeText,
+                              ]}
+                            >
+                              {p.label}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                      {overflowCount > 0 && (
+                        <Text style={[styles.moreText, { color: palette.muted }]}>
+                          +{overflowCount}
+                        </Text>
+                      )}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+
+        {/* FULL-WIDTH MONTH NAVIGATION BAR DIRECTLY BELOW CALENDAR */}
+        <View
+          style={[
+            styles.bottomMonthBar,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <Pressable
+            onPress={goPrevMonth}
+            style={({ pressed }) => [
+              styles.bottomMonthBtn,
+              { backgroundColor: palette.surfaceSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="chevron-back" size={17} color={palette.inkSecondary} />
+            <Text style={[styles.bottomMonthBtnText, { color: palette.inkSecondary }]}>
+              {MONTHS_TR[(month + 11) % 12]}
+            </Text>
+          </Pressable>
+
+          <Text style={[styles.bottomMonthCurrent, { color: palette.ink }]}>
+            {MONTHS_TR[month]} {year}
+          </Text>
+
+          <Pressable
+            onPress={goNextMonth}
+            style={({ pressed }) => [
+              styles.bottomMonthBtn,
+              { backgroundColor: palette.surfaceSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.bottomMonthBtnText, { color: palette.inkSecondary }]}>
+              {MONTHS_TR[(month + 1) % 12]}
+            </Text>
+            <Ionicons name="chevron-forward" size={17} color={palette.inkSecondary} />
+          </Pressable>
+        </View>
+
+        {/* SELECTED DAY DETAIL CARD (adapts to Finance vs Habits calendar mode) */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <View style={styles.detailHeader}>
+            <Text style={[styles.cardTitle, { color: palette.ink }]}>
+              {clampedDay} {MONTHS_TR[month]} {year}
+            </Text>
+            <View style={[styles.habitChip, { backgroundColor: palette.blueSoft }]}>
+              <Text style={[styles.habitChipText, { color: palette.blue }]}>
+                {calendarMode === 'finance'
+                  ? `${dayRecurring.length + dayExpenses.length} kayıt`
+                  : `Zincir %${dayHabitPct}`}
+              </Text>
+            </View>
+          </View>
+
+          {calendarMode === 'finance' ? (
+            <>
+              {dayRecurring.length > 0 && (
+                <View style={{ gap: 8, marginTop: 12 }}>
+                  <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
+                    PLANLI ÖDEMELER
+                  </Text>
+                  {dayRecurring.map((rec) => {
+                    const isPaid = rec.paidMonths.includes(monthKey);
+                    const cat = getCategoryById(rec.category);
+                    return (
+                      <View
+                        key={rec.id}
+                        style={[
+                          styles.recurringRow,
+                          {
+                            backgroundColor: isPaid ? palette.surfaceTint : palette.amberBg,
+                            borderColor: isPaid ? palette.border : palette.amberBorder,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.recIconBox,
+                            { backgroundColor: isPaid ? palette.emeraldBg : palette.blueSoft },
+                          ]}
+                        >
+                          <Ionicons
+                            name={cat.icon}
+                            size={17}
+                            color={isPaid ? palette.emerald : palette.blue}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={[
+                              styles.recTitle,
+                              { color: palette.ink },
+                              isPaid && styles.strikeText,
+                            ]}
+                          >
+                            {rec.title}
+                          </Text>
+                          <Text style={[styles.recSub, { color: palette.muted }]}>
+                            Her ayın {rec.dayOfMonth}. günü · {formatCurrencyTRY(rec.amount)}
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => toggleRecurringPaid(rec.id, monthKey)}
+                          style={[
+                            styles.paidBtn,
+                            {
+                              backgroundColor: isPaid ? palette.emerald : palette.surface,
+                              borderColor: isPaid ? palette.emerald : palette.amberBorder,
+                              borderWidth: isPaid ? 0 : 1,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.paidBtnText,
+                              { color: isPaid ? '#FFFFFF' : palette.amberText },
+                            ]}
+                          >
+                            {isPaid ? 'Ödendi' : 'Öde'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+
+              {dayExpenses.length > 0 && (
+                <View style={{ gap: 6, marginTop: 12 }}>
+                  <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
+                    GÜNÜN HARCAMALARI
+                  </Text>
+                  {dayExpenses.map((ex) => {
+                    const cat = getCategoryById(ex.category);
+                    return (
+                      <View
+                        key={ex.id}
+                        style={[styles.dayExpenseRow, { backgroundColor: palette.surfaceTint }]}
+                      >
+                        <View style={styles.dayExpenseLeft}>
+                          <Ionicons name={cat.icon} size={15} color={palette.blue} />
+                          <Text style={[styles.dayExpenseLabel, { color: palette.inkSecondary }]}>
+                            {ex.title}
+                          </Text>
+                        </View>
+                        <Text style={[styles.dayExpenseAmt, { color: palette.rose }]}>
+                          -{formatCurrencyTRY(ex.amount)}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+
+              {dayRecurring.length === 0 && dayExpenses.length === 0 && (
+                <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
+                  Bu gün için kayıtlı ödeme veya harcama yok.
+                </Text>
+              )}
+            </>
+          ) : (
+            <View style={{ gap: 8, marginTop: 12 }}>
+              <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
+                GÜNÜN ZİNCİR HALKALARI
+              </Text>
+              {dayVisibleHabits.length === 0 ? (
+                <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
+                  Henüz zincir veya alışkanlık eklenmedi.
+                </Text>
+              ) : (
+                dayVisibleHabits.map((h) => {
+                const isDone = dayDoneHabitIds.has(h.id);
+                const freq = getHabitFrequency(h);
+                return (
+                  <Pressable
+                    key={h.id}
+                    disabled={isSelectedFuture}
+                    onPress={() => toggleHabitCompletion(selectedKey, h.id)}
+                    style={[
+                      styles.habitCalRow,
+                      {
+                        backgroundColor: isDone ? palette.emeraldBg : palette.surfaceTint,
+                        borderColor: isDone ? palette.border : palette.borderSoft,
+                      },
+                    ]}
+                  >
+                    <AnimatedCheckCircle
+                      checked={isDone}
+                      size={23}
+                      activeColor={palette.emerald}
+                      inactiveBorderColor={
+                        isSelectedFuture ? palette.borderSoft : palette.blue
+                      }
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          styles.habitCalTitle,
+                          { color: isDone ? palette.ink : palette.inkSecondary },
+                        ]}
+                      >
+                        {h.title}
+                      </Text>
+                      <Text style={[styles.habitCalTag, { color: palette.muted }]}>
+                        {freq !== 'daily' ? `${getFrequencyLabelTR(freq)} · ` : ''}
+                        {h.type === 'routine' ? 'Rutin Zinciri' : h.tag}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.habitCalStatus,
+                        {
+                          color: isSelectedFuture
+                            ? palette.mutedLight
+                            : isDone
+                            ? palette.emerald
+                            : freq !== 'daily'
+                            ? palette.blue
+                            : palette.rose,
+                        },
+                      ]}
+                    >
+                      {isSelectedFuture
+                        ? 'Planlı'
+                        : isDone
+                        ? 'Tamam'
+                        : freq !== 'daily'
+                        ? 'Bekliyor'
+                        : 'Eksik'}
+                    </Text>
+                  </Pressable>
+                );
+              })
+              )}
+            </View>
+          )}
+        </View>
+      </ScrollView>
+
+      {/* BOTTOM-RIGHT HARMONIZED LIQUID GLASS CALENDAR MODE SWITCHER (Finance <-> Chain) */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          calendarMode === 'finance' ? 'Zincir takvimine geç' : 'Harcama takvimine geç'
+        }
+        onPress={toggleCalendarMode}
+        style={({ pressed }) => [
+          styles.modeFabWrap,
+          {
+            bottom: Math.max(insets.bottom, 12) + 84,
+            shadowColor: isDark ? '#007AFF' : '#0D3482',
+          },
+          pressed && styles.modeFabPressed,
+        ]}
+      >
+        <BlurView
+          intensity={Platform.OS === 'ios' ? 70 : 50}
+          tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+          experimentalBlurMethod="dimezisBlurView"
+          style={[
+            styles.modeFabShell,
+            {
+              borderColor: isDark
+                ? 'rgba(96, 165, 250, 0.62)'
+                : 'rgba(0, 122, 255, 0.44)',
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={switcherGradient}
+            start={{ x: 0.15, y: 0 }}
+            end={{ x: 0.85, y: 1 }}
+            style={styles.modeFabGrad}
+          >
+            <Ionicons
+              name={calendarMode === 'finance' ? 'link-outline' : 'wallet-outline'}
+              size={24}
+              color={isDark ? '#BAE6FD' : '#005CE6'}
+            />
+          </LinearGradient>
+        </BlurView>
+      </Pressable>
+    </LinearGradient>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: 12,
+    gap: 14,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    gap: 8,
+  },
+  screenTitle: {
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  screenSubtitle: {
+    fontSize: 13,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  countChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  countChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  calendarShell: {
+    borderRadius: 24,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  weekdayRow: {
+    flexDirection: 'row',
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  weekdayLabel: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  weekRow: {
+    flexDirection: 'row',
+  },
+  gridCell: {
+    flex: 1,
+    minHeight: 74,
+    paddingTop: 5,
+    paddingHorizontal: 2.5,
+    paddingBottom: 4,
+    alignItems: 'center',
+  },
+  dayNumPill: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    marginBottom: 4,
+  },
+  dayNumText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  cellEvents: {
+    width: '100%',
+    gap: 2.5,
+  },
+  eventPill: {
+    width: '100%',
+    borderRadius: 4,
+    paddingHorizontal: 3,
+    paddingVertical: 2,
+  },
+  eventPillText: {
+    fontSize: 8.5,
+    fontWeight: '700',
+    lineHeight: 10,
+  },
+  strikeText: {
+    textDecorationLine: 'line-through',
+  },
+  moreText: {
+    fontSize: 8.5,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 1,
+  },
+  bottomMonthBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 18,
+    padding: 6,
+    borderWidth: 1,
+    gap: 8,
+  },
+  bottomMonthBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 13,
+    minWidth: 96,
+  },
+  bottomMonthBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  bottomMonthCurrent: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    textAlign: 'center',
+    flex: 1,
+  },
+  pressed: {
+    opacity: 0.78,
+  },
+  card: {
+    borderRadius: 24,
+    padding: 16,
+    borderWidth: 1,
+    marginHorizontal: 4,
+  },
+  detailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  habitChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  habitChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  recurringRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  recIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  recSub: {
+    fontSize: 11,
+    marginTop: 1,
+    fontVariant: ['tabular-nums'],
+  },
+  paidBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+  },
+  paidBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  dayExpenseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  dayExpenseLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  dayExpenseLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  dayExpenseAmt: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  emptyText: {
+    textAlign: 'center',
+    fontSize: 12,
+    paddingTop: 14,
+    paddingBottom: 4,
+  },
+  habitCalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  habitCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  habitCalTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  habitCalTag: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  habitCalStatus: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  modeFabWrap: {
+    position: 'absolute',
+    right: 18,
+    zIndex: 35,
+    ...Platform.select({
+      ios: {
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.24,
+        shadowRadius: 14,
+      },
+      android: {
+        elevation: 8,
+      },
+      default: {
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.22,
+        shadowRadius: 14,
+      },
+    }),
+  },
+  modeFabPressed: {
+    transform: [{ scale: 0.93 }],
+  },
+  modeFabShell: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    overflow: 'hidden',
+    borderWidth: 1.8,
+  },
+  modeFabGrad: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

@@ -1,0 +1,1486 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useAppStore, useModalStore } from '@/store/AppContext';
+import { getCardShadow } from '@/theme/colors';
+import {
+  getCategoryById,
+  type ExpenseCategoryId,
+  type ExpenseEntry,
+  type RecurringPayment,
+} from '@/types/app';
+import {
+  addDays,
+  DAYS_SHORT_TR,
+  formatCurrencyTRY,
+  formatDayMonthTR,
+  getTodayDate,
+  MONTHS_TR,
+  parseDateKey,
+  toDateKey,
+  toMonthKey,
+} from '@/utils/dates';
+
+type PeriodView = 'day' | 'week' | 'month';
+
+export default function FinanceScreen() {
+  const insets = useSafeAreaInsets();
+  const { state, palette, addIncome, deleteExpense, deleteRecurringPayment, toggleRecurringPaid } =
+    useAppStore();
+  const { openRecurringModal } = useModalStore();
+
+  const [period, setPeriod] = useState<PeriodView>('day');
+  const [dayOffset, setDayOffset] = useState(0);
+  const [showOverview, setShowOverview] = useState(false);
+  const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({
+    r_yt: true,
+  });
+  const [incomeAmount, setIncomeAmount] = useState('');
+  const [incomeTitle, setIncomeTitle] = useState('');
+
+  const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
+  const today = useMemo(() => getTodayDate(), []);
+  const selectedDate = useMemo(() => addDays(today, dayOffset), [today, dayOffset]);
+  const selectedKey = toDateKey(selectedDate);
+
+  const totalIncome = useMemo(
+    () => state.incomes.reduce((acc, item) => acc + item.amount, 0),
+    [state.incomes]
+  );
+  const totalExpenseAll = useMemo(
+    () => state.expenses.reduce((acc, item) => acc + item.amount, 0),
+    [state.expenses]
+  );
+  const balance = totalIncome - totalExpenseAll;
+  const spendPct =
+    totalIncome > 0 ? Math.min(100, Math.round((totalExpenseAll / totalIncome) * 100)) : 0;
+
+  // Build Parent -> Children tree for Sabit Ödemeler
+  const currentMonthKey = toMonthKey(today.getFullYear(), today.getMonth());
+  const recurringTree = useMemo(() => {
+    const childrenMap = new Map<string, RecurringPayment[]>();
+    const parents: RecurringPayment[] = [];
+    state.recurringPayments.forEach((r) => {
+      if (r.parentId) {
+        const list = childrenMap.get(r.parentId);
+        if (list) list.push(r);
+        else childrenMap.set(r.parentId, [r]);
+      } else {
+        parents.push(r);
+      }
+    });
+    return parents
+      .map((parent) => {
+        const children = (childrenMap.get(parent.id) ?? []).sort(
+          (a, b) => a.dayOfMonth - b.dayOfMonth
+        );
+        const groupTotal =
+          parent.amount + children.reduce((sum, c) => sum + c.amount, 0);
+        return { parent, children, groupTotal };
+      })
+      .sort((a, b) => (b.children.length > 0 ? 1 : 0) - (a.children.length > 0 ? 1 : 0));
+  }, [state.recurringPayments]);
+
+  const totalRecurringMonthly = useMemo(
+    () => state.recurringPayments.reduce((s, r) => s + r.amount, 0),
+    [state.recurringPayments]
+  );
+
+  const toggleExpandParent = useCallback((id: string) => {
+    setExpandedParentIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  // Pre-index expenses by date key AND by month key (YYYY-MM) in a single O(N) pass!
+  const { expensesByDate, expensesByMonth } = useMemo(() => {
+    const byDate = new Map<string, ExpenseEntry[]>();
+    const byMonth = new Map<string, ExpenseEntry[]>();
+    for (let i = 0; i < state.expenses.length; i += 1) {
+      const e = state.expenses[i];
+      const dateArr = byDate.get(e.date);
+      if (dateArr) dateArr.push(e);
+      else byDate.set(e.date, [e]);
+
+      const mk = e.date.slice(0, 7);
+      const monthArr = byMonth.get(mk);
+      if (monthArr) monthArr.push(e);
+      else byMonth.set(mk, [e]);
+    }
+    return { expensesByDate: byDate, expensesByMonth: byMonth };
+  }, [state.expenses]);
+
+  const selectedMonthKey = toMonthKey(selectedDate.getFullYear(), selectedDate.getMonth());
+
+  // Build 7-day window ending on selectedDate's week (Mon..Sun containing selectedDate)
+  const weekDays = useMemo(() => {
+    const weekdayMon0 = (selectedDate.getDay() + 6) % 7;
+    const monday = addDays(selectedDate, -weekdayMon0);
+    const todayKey = toDateKey(today);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(monday, i);
+      const key = toDateKey(d);
+      const list = expensesByDate.get(key) ?? [];
+      let sum = 0;
+      for (let j = 0; j < list.length; j += 1) sum += list[j].amount;
+      return {
+        date: d,
+        key,
+        label: DAYS_SHORT_TR[d.getDay()],
+        total: sum,
+        isSelected: key === selectedKey,
+        isToday: key === todayKey,
+      };
+    });
+  }, [selectedDate, selectedKey, expensesByDate, today]);
+
+  // Month 4-week bars using O(month_size) lookup instead of full-history scan
+  const monthBuckets = useMemo(() => {
+    const buckets = [
+      { label: '1.H', total: 0 },
+      { label: '2.H', total: 0 },
+      { label: '3.H', total: 0 },
+      { label: '4.H', total: 0 },
+    ];
+    const monthItems = expensesByMonth.get(selectedMonthKey) ?? [];
+    for (let i = 0; i < monthItems.length; i += 1) {
+      const e = monthItems[i];
+      const dayNum = Number(e.date.slice(8, 10)) || 1;
+      const idx = Math.min(3, Math.floor((dayNum - 1) / 7));
+      buckets[idx].total += e.amount;
+    }
+    return buckets;
+  }, [expensesByMonth, selectedMonthKey]);
+
+  // Expenses scoped strictly to the chosen period (O(1) in Day & Month mode!)
+  const scopedExpenses = useMemo(() => {
+    if (period === 'day') {
+      return expensesByDate.get(selectedKey) ?? [];
+    }
+    if (period === 'week') {
+      const list: ExpenseEntry[] = [];
+      weekDays.forEach((w) => {
+        const items = expensesByDate.get(w.key);
+        if (items) list.push(...items);
+      });
+      return list;
+    }
+    return expensesByMonth.get(selectedMonthKey) ?? [];
+  }, [period, expensesByDate, expensesByMonth, selectedKey, selectedMonthKey, weekDays]);
+
+  const scopedTotal = useMemo(
+    () => scopedExpenses.reduce((s, e) => s + e.amount, 0),
+    [scopedExpenses]
+  );
+
+  const weekTotal = useMemo(
+    () => weekDays.reduce((s, w) => s + w.total, 0),
+    [weekDays]
+  );
+  const weekDailyAvg = Math.round(weekTotal / 7);
+
+  // Category breakdown for Week / Month summary
+  const categoryBreakdown = useMemo(() => {
+    const map = new Map<ExpenseCategoryId, number>();
+    scopedExpenses.forEach((e) => {
+      map.set(e.category, (map.get(e.category) ?? 0) + e.amount);
+    });
+    return Array.from(map.entries())
+      .map(([catId, total]) => ({
+        cat: getCategoryById(catId),
+        total,
+        pct: scopedTotal > 0 ? Math.round((total / scopedTotal) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [scopedExpenses, scopedTotal]);
+
+  const handleQuickAddIncome = () => {
+    const amount = Number(incomeAmount.replace(/[^0-9.]/g, ''));
+    if (!amount || amount <= 0) return;
+    addIncome({ amount, title: incomeTitle.trim() || 'Gelir' });
+    setIncomeAmount('');
+    setIncomeTitle('');
+    Keyboard.dismiss();
+  };
+
+  const weekOfMonth = Math.ceil(selectedDate.getDate() / 7);
+  const weeksInSelectedMonth = Math.ceil(
+    new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0).getDate() / 7
+  );
+
+  const periodSubtitle =
+    period === 'day'
+      ? dayOffset === 0
+        ? `Bugün · ${formatDayMonthTR(selectedDate)} · ${weekOfMonth}. Hafta`
+        : dayOffset === -1
+        ? `Dün · ${formatDayMonthTR(selectedDate)} · ${weekOfMonth}. Hafta`
+        : `${formatDayMonthTR(selectedDate)} · ${weekOfMonth}. Hafta`
+      : period === 'week'
+      ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta (${formatDayMonthTR(weekDays[0].date)} – ${formatDayMonthTR(weekDays[6].date)})`
+      : `${MONTHS_TR[selectedDate.getMonth()]} ${selectedDate.getFullYear()} · ${weeksInSelectedMonth} Hafta`;
+
+  const maxWeekBar = Math.max(1, ...weekDays.map((d) => d.total));
+  const maxMonthBar = Math.max(1, ...monthBuckets.map((b) => b.total));
+
+  const stepPeriod = useCallback(
+    (dir: -1 | 1) => {
+      if (period === 'day') setDayOffset((p) => p + dir);
+      else if (period === 'week') setDayOffset((p) => p + dir * 7);
+      else setDayOffset((p) => p + dir * 30);
+    },
+    [period]
+  );
+
+  return (
+    <LinearGradient
+      colors={[palette.bgGradientTop, palette.bg, palette.bgGradientBottom]}
+      style={styles.screen}
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 128 },
+        ]}
+      >
+        {/* Minimal Header + Genel Özet Toggle */}
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.screenTitle, { color: palette.ink }]}>Harcamalar</Text>
+            <Text style={[styles.screenSubtitle, { color: palette.muted }]}>
+              {periodSubtitle}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => setShowOverview((v) => !v)}
+            style={[
+              styles.overviewToggle,
+              {
+                backgroundColor: showOverview ? palette.blue : palette.blueSoft,
+                borderColor: showOverview ? palette.blue : palette.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name="pie-chart-outline"
+              size={14}
+              color={showOverview ? '#FFFFFF' : palette.blue}
+            />
+            <Text
+              style={[
+                styles.overviewToggleText,
+                { color: showOverview ? '#FFFFFF' : palette.blue },
+              ]}
+            >
+              Genel Özet
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* TOP 1-ROW INCOME INPUT + COMPACT TOPLAM · KALAN STRIP */}
+        <View style={styles.incomeBlock}>
+          <View
+            style={[
+              styles.incomeRowBar,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <View style={[styles.currencyBadge, { backgroundColor: palette.blueSoft }]}>
+              <Text style={[styles.currencyBadgeText, { color: palette.blue }]}>₺</Text>
+            </View>
+            <TextInput
+              value={incomeAmount}
+              onChangeText={setIncomeAmount}
+              keyboardType="numeric"
+              placeholder="Tutar"
+              placeholderTextColor={palette.mutedLight}
+              style={[styles.incomeAmountInput, { color: palette.ink }]}
+              returnKeyType="done"
+              onSubmitEditing={handleQuickAddIncome}
+            />
+            <View style={[styles.incomeBarDivider, { backgroundColor: palette.border }]} />
+            <TextInput
+              value={incomeTitle}
+              onChangeText={setIncomeTitle}
+              placeholder="Kaynak"
+              placeholderTextColor={palette.mutedLight}
+              style={[
+                styles.incomeTitleInput,
+                { backgroundColor: palette.surfaceTint, color: palette.inkSecondary },
+              ]}
+              returnKeyType="done"
+              onSubmitEditing={handleQuickAddIncome}
+            />
+            <Pressable
+              onPress={handleQuickAddIncome}
+              style={({ pressed }) => [
+                styles.incomeAddBtn,
+                { backgroundColor: palette.emerald },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.incomeAddBtnText}>+ Gelir</Text>
+            </Pressable>
+          </View>
+
+          {totalIncome > 0 && (
+            <View style={styles.incomeSummaryLine}>
+              <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+                Toplam:{' '}
+                <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
+                  {formatCurrencyTRY(totalIncome)}
+                </Text>
+              </Text>
+              <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
+              <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+                Kalan:{' '}
+                <Text
+                  style={[
+                    styles.incomeSummaryVal,
+                    { color: balance < 0 ? palette.rose : palette.blue },
+                  ]}
+                >
+                  {formatCurrencyTRY(balance)}
+                </Text>
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* OPTIONAL GENERAL OVERVIEW (collapsible like iOS Screen Time summary) */}
+        {showOverview && (
+          <LinearGradient
+            colors={[palette.blue, '#1D63ED', palette.blueNavy]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.balanceCard, cardShadow]}
+          >
+            <View style={styles.balanceTopRow}>
+              <View>
+                <Text style={styles.balanceLabel}>Genel Net Bakiye</Text>
+                <Text style={styles.balanceAmount}>{formatCurrencyTRY(balance)}</Text>
+              </View>
+              <View style={styles.monthTag}>
+                <Text style={styles.monthTagText}>%{Math.max(0, 100 - spendPct)} kalan</Text>
+              </View>
+            </View>
+
+            <View style={styles.balanceGrid}>
+              <View style={styles.balanceSubBox}>
+                <Text style={styles.balanceSubLabel}>Toplam Gelir</Text>
+                <Text style={styles.balanceSubValue}>{formatCurrencyTRY(totalIncome)}</Text>
+              </View>
+              <View style={styles.balanceSubBox}>
+                <Text style={styles.balanceSubLabel}>Toplam Gider</Text>
+                <Text style={styles.balanceSubValue}>
+                  {formatCurrencyTRY(totalExpenseAll)}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.ratioTrack}>
+              <View style={[styles.ratioFill, { width: `${spendPct}%` }]} />
+            </View>
+
+            {state.incomes.length > 0 && (
+              <View style={styles.overviewIncomes}>
+                {state.incomes.slice(0, 3).map((inc) => (
+                  <View key={inc.id} style={styles.overviewIncomeRow}>
+                    <Text style={styles.overviewIncomeTitle}>{inc.title}</Text>
+                    <Text style={styles.overviewIncomeVal}>
+                      +{formatCurrencyTRY(inc.amount)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </LinearGradient>
+        )}
+
+        {/* SCREEN TIME STYLE PERIOD SWITCHER: Gün | Hafta | Ay */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <View style={[styles.periodSegment, { backgroundColor: palette.surfaceSoft }]}>
+            {(
+              [
+                { id: 'day', label: 'Gün' },
+                { id: 'week', label: 'Hafta' },
+                { id: 'month', label: 'Ay' },
+              ] as const
+            ).map((tab) => {
+              const active = period === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  onPress={() => setPeriod(tab.id)}
+                  style={[
+                    styles.periodBtn,
+                    active && { backgroundColor: palette.surface },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.periodBtnText,
+                      { color: active ? palette.blue : palette.muted },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Period Metric Hero (Prev/Next moved below chart for one-handed UX) */}
+          <View style={styles.metricRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.metricCaption, { color: palette.muted }]}>
+                {period === 'day'
+                  ? `Günlük Harcama · ${MONTHS_TR[selectedDate.getMonth()]} ${weekOfMonth}. Hafta`
+                  : period === 'week'
+                  ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta Toplamı`
+                  : `${MONTHS_TR[selectedDate.getMonth()]} Aylık Toplam`}
+              </Text>
+              <Text style={[styles.metricHero, { color: palette.ink }]}>
+                {formatCurrencyTRY(scopedTotal)}
+              </Text>
+              <Text style={[styles.metricSub, { color: palette.blue }]}>
+                {period === 'day'
+                  ? `Haftalık günlük ort. ${formatCurrencyTRY(weekDailyAvg)}`
+                  : period === 'week'
+                  ? `Günlük ortalama ${formatCurrencyTRY(weekDailyAvg)}`
+                  : `${scopedExpenses.length} işlem kaydedildi`}
+              </Text>
+            </View>
+          </View>
+
+          {/* Interactive Bar Chart (Screen Time style) */}
+          {period !== 'month' ? (
+            <View style={styles.chartWrap}>
+              <View style={[styles.chartPlot, { borderBottomColor: palette.borderSoft }]}>
+                {weekDays.map((bar) => {
+                  const pct = bar.total > 0 ? Math.max(10, Math.round((bar.total / maxWeekBar) * 100)) : 4;
+                  const highlighted = period === 'day' ? bar.isSelected : bar.total > 0;
+                  return (
+                    <Pressable
+                      key={bar.key}
+                      onPress={() => {
+                        const diff = Math.round(
+                          (bar.date.getTime() - today.getTime()) / 86400000
+                        );
+                        setDayOffset(diff);
+                        setPeriod('day');
+                      }}
+                      style={styles.barCol}
+                    >
+                      <View style={styles.barTrack}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            {
+                              height: `${pct}%`,
+                              backgroundColor: highlighted
+                                ? palette.blue
+                                : palette.blueSoft,
+                              opacity: bar.total === 0 ? 0.45 : 1,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.barLabel,
+                          {
+                            color: bar.isSelected ? palette.blue : palette.mutedLight,
+                            fontWeight: bar.isSelected ? '800' : '600',
+                          },
+                        ]}
+                      >
+                        {bar.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.chartWrap}>
+              <View style={[styles.chartPlot, { borderBottomColor: palette.borderSoft }]}>
+                {monthBuckets.map((b) => {
+                  const pct = b.total > 0 ? Math.max(12, Math.round((b.total / maxMonthBar) * 100)) : 4;
+                  return (
+                    <View key={b.label} style={styles.barCol}>
+                      <View style={styles.barTrack}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            {
+                              height: `${pct}%`,
+                              backgroundColor: b.total > 0 ? palette.blue : palette.blueSoft,
+                              width: 26,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={[styles.barLabel, { color: palette.mutedLight }]}>
+                        {b.label}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* FULL-WIDTH PREV / NEXT PERIOD BAR BELOW CHART (One-Handed UX) */}
+        <View
+          style={[
+            styles.bottomNavBar,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <Pressable
+            onPress={() => stepPeriod(-1)}
+            style={({ pressed }) => [
+              styles.bottomNavBtn,
+              { backgroundColor: palette.surfaceSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="chevron-back" size={17} color={palette.inkSecondary} />
+            <Text style={[styles.bottomNavBtnText, { color: palette.inkSecondary }]}>
+              Önceki
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setDayOffset(0)}
+            style={styles.bottomNavCenter}
+          >
+            <Text numberOfLines={1} style={[styles.bottomNavTitle, { color: palette.ink }]}>
+              {period === 'day'
+                ? formatDayMonthTR(selectedDate)
+                : period === 'week'
+                ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta`
+                : `${MONTHS_TR[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => stepPeriod(1)}
+            style={({ pressed }) => [
+              styles.bottomNavBtn,
+              { backgroundColor: palette.surfaceSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.bottomNavBtnText, { color: palette.inkSecondary }]}>
+              Sonraki
+            </Text>
+            <Ionicons name="chevron-forward" size={17} color={palette.inkSecondary} />
+          </Pressable>
+        </View>
+
+        {/* Category Breakdown (shown on Week & Month views) */}
+        {period !== 'day' && categoryBreakdown.length > 0 && (
+          <View
+            style={[
+              styles.card,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: palette.ink, marginBottom: 10 }]}>
+              Kategori Dağılımı
+            </Text>
+            <View style={{ gap: 10 }}>
+              {categoryBreakdown.map(({ cat, total, pct }) => (
+                <View key={cat.id} style={{ gap: 5 }}>
+                  <View style={styles.catBreakRow}>
+                    <View style={styles.catBreakLeft}>
+                      <Ionicons name={cat.icon} size={15} color={palette.blue} />
+                      <Text style={[styles.catBreakName, { color: palette.ink }]}>
+                        {cat.label}
+                      </Text>
+                    </View>
+                    <Text style={[styles.catBreakAmt, { color: palette.ink }]}>
+                      {formatCurrencyTRY(total)}{' '}
+                      <Text style={{ color: palette.muted, fontWeight: '500' }}>%{pct}</Text>
+                    </Text>
+                  </View>
+                  <View style={[styles.catBarTrack, { backgroundColor: palette.surfaceSoft }]}>
+                    <View
+                      style={[
+                        styles.catBarFill,
+                        { width: `${pct}%`, backgroundColor: palette.blue },
+                      ]}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* SCOPED EXPENSES (In Day view: ONLY that day's expenses!) */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: palette.ink }]}>
+              {period === 'day'
+                ? dayOffset === 0
+                  ? 'Bugünün Harcamaları'
+                  : `${formatDayMonthTR(selectedDate)} Harcamaları`
+                : period === 'week'
+                ? 'Haftanın Harcamaları'
+                : 'Ayın Harcamaları'}
+            </Text>
+            <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
+              {scopedExpenses.length} kayıt
+            </Text>
+          </View>
+
+          {scopedExpenses.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons name="receipt-outline" size={24} color={palette.mutedLight} />
+              <Text style={[styles.emptyText, { color: palette.muted }]}>
+                {period === 'day'
+                  ? 'Bu güne ait harcama kaydı yok.'
+                  : 'Bu dönem için harcama bulunmuyor.'}
+              </Text>
+            </View>
+          ) : (
+            <View>
+              {scopedExpenses.map((ex, index) => {
+                const cat = getCategoryById(ex.category);
+                const dateObj = parseDateKey(ex.date);
+                return (
+                  <View
+                    key={ex.id}
+                    style={[
+                      styles.expenseRow,
+                      index > 0 && {
+                        borderTopWidth: 1,
+                        borderTopColor: palette.borderSoft,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.catIconBox, { backgroundColor: palette.blueSoft }]}>
+                      <Ionicons name={cat.icon} size={19} color={palette.blue} />
+                    </View>
+                    <View style={styles.expenseMid}>
+                      <Text numberOfLines={1} style={[styles.expenseTitle, { color: palette.ink }]}>
+                        {ex.title}
+                      </Text>
+                      <Text style={[styles.expenseMeta, { color: palette.mutedLight }]}>
+                        {cat.label}
+                        {period !== 'day' ? ` · ${formatDayMonthTR(dateObj)}` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.expenseRight}>
+                      <Text style={[styles.expenseAmount, { color: palette.rose }]}>
+                        -{formatCurrencyTRY(ex.amount)}
+                      </Text>
+                      <Pressable
+                        onPress={() => deleteExpense(ex.id)}
+                        hitSlop={8}
+                        style={styles.deleteBtn}
+                      >
+                        <Ionicons name="close" size={14} color={palette.mutedLight} />
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+
+        {/* SABİT ÖDEMELER (PARENT-CHILD TREE LIST) */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <View style={styles.cardHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.ink }]}>Sabit Ödemeler</Text>
+              <Text style={[styles.fixedSub, { color: palette.muted }]}>
+                Aylık toplam {formatCurrencyTRY(totalRecurringMonthly)}
+              </Text>
+            </View>
+            <Pressable onPress={() => openRecurringModal()}>
+              <Text style={[styles.linkAction, { color: palette.blue }]}>+ Ekle</Text>
+            </Pressable>
+          </View>
+
+          {recurringTree.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons name="repeat-outline" size={22} color={palette.mutedLight} />
+              <Text style={[styles.emptyText, { color: palette.muted }]}>
+                Henüz sabit ödeme eklenmedi.
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 8, marginTop: 4 }}>
+              {recurringTree.map(({ parent, children, groupTotal }) => {
+                const cat = getCategoryById(parent.category);
+                const hasChildren = children.length > 0;
+                const isExpanded = Boolean(expandedParentIds[parent.id]);
+                const parentPaid = parent.paidMonths.includes(currentMonthKey);
+
+                return (
+                  <View
+                    key={parent.id}
+                    style={[
+                      styles.fixedGroupBox,
+                      {
+                        backgroundColor: palette.surfaceTint,
+                        borderColor: palette.border,
+                      },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() =>
+                        hasChildren
+                          ? toggleExpandParent(parent.id)
+                          : toggleRecurringPaid(parent.id, currentMonthKey)
+                      }
+                      style={styles.fixedParentRow}
+                    >
+                      <View style={[styles.fixedIconBox, { backgroundColor: palette.blueSoft }]}>
+                        <Ionicons name={cat.icon} size={17} color={palette.blue} />
+                      </View>
+
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.fixedTitleRow}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.fixedTitle,
+                              { color: palette.ink },
+                              !hasChildren && parentPaid && styles.strikeText,
+                            ]}
+                          >
+                            {parent.title}
+                          </Text>
+                          {hasChildren && (
+                            <View
+                              style={[
+                                styles.childCountBadge,
+                                { backgroundColor: palette.blueSoft },
+                              ]}
+                            >
+                              <Text style={[styles.childCountText, { color: palette.blue }]}>
+                                {children.length} alt
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text style={[styles.fixedMeta, { color: palette.muted }]}>
+                          {hasChildren
+                            ? parent.amount > 0
+                              ? `Ana ${formatCurrencyTRY(parent.amount)} + ${children.length} alt üyelik`
+                              : `${children.length} alt abonelik`
+                            : `Her ayın ${parent.dayOfMonth}. günü${parentPaid ? ' · Ödendi' : ''}`}
+                        </Text>
+                      </View>
+
+                      <View style={styles.fixedRight}>
+                        <Text style={[styles.fixedAmount, { color: palette.ink }]}>
+                          {formatCurrencyTRY(groupTotal)}
+                        </Text>
+                        <Pressable
+                          onPress={() => openRecurringModal({ editingId: parent.id })}
+                          hitSlop={8}
+                          style={styles.deleteBtn}
+                        >
+                          <Ionicons name="create-outline" size={15} color={palette.muted} />
+                        </Pressable>
+                        {hasChildren ? (
+                          <Ionicons
+                            name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                            size={16}
+                            color={palette.muted}
+                          />
+                        ) : (
+                          <Pressable
+                            onPress={() => deleteRecurringPayment(parent.id)}
+                            hitSlop={8}
+                            style={styles.deleteBtn}
+                          >
+                            <Ionicons name="close" size={14} color={palette.mutedLight} />
+                          </Pressable>
+                        )}
+                      </View>
+                    </Pressable>
+
+                    {/* Indented Child Sub-Subscriptions Branch */}
+                    {hasChildren && isExpanded && (
+                      <View
+                        style={[
+                          styles.childrenTree,
+                          { borderTopColor: palette.borderSoft },
+                        ]}
+                      >
+                        {parent.amount > 0 && (
+                          <Pressable
+                            onPress={() => toggleRecurringPaid(parent.id, currentMonthKey)}
+                            style={styles.childRow}
+                          >
+                            <View
+                              style={[
+                                styles.branchLine,
+                                { backgroundColor: palette.border },
+                              ]}
+                            />
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.childTitle,
+                                  { color: palette.inkSecondary },
+                                  parentPaid && styles.strikeText,
+                                ]}
+                              >
+                                {parent.title} (Ana Üyelik)
+                              </Text>
+                              <Text style={[styles.childMeta, { color: palette.mutedLight }]}>
+                                Her ayın {parent.dayOfMonth}. günü
+                                {parentPaid ? ' · Ödendi' : ''}
+                              </Text>
+                            </View>
+                            <Text
+                              style={[
+                                styles.childAmount,
+                                { color: parentPaid ? palette.emerald : palette.ink },
+                              ]}
+                            >
+                              {formatCurrencyTRY(parent.amount)}
+                            </Text>
+                          </Pressable>
+                        )}
+
+                        {children.map((child) => {
+                          const childPaid = child.paidMonths.includes(currentMonthKey);
+                          return (
+                            <Pressable
+                              key={child.id}
+                              onPress={() => toggleRecurringPaid(child.id, currentMonthKey)}
+                              style={styles.childRow}
+                            >
+                              <View
+                                style={[
+                                  styles.branchLine,
+                                  { backgroundColor: palette.border },
+                                ]}
+                              />
+                              <View style={{ flex: 1 }}>
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.childTitle,
+                                    { color: palette.inkSecondary },
+                                    childPaid && styles.strikeText,
+                                  ]}
+                                >
+                                  {child.title}
+                                </Text>
+                                <Text style={[styles.childMeta, { color: palette.mutedLight }]}>
+                                  Her ayın {child.dayOfMonth}. günü
+                                  {childPaid ? ' · Ödendi' : ''}
+                                </Text>
+                              </View>
+                              <View style={styles.childRight}>
+                                <Text
+                                  style={[
+                                    styles.childAmount,
+                                    { color: childPaid ? palette.emerald : palette.ink },
+                                  ]}
+                                >
+                                  {formatCurrencyTRY(child.amount)}
+                                </Text>
+                                <Pressable
+                                  onPress={() => openRecurringModal({ editingId: child.id })}
+                                  hitSlop={8}
+                                  style={styles.deleteBtn}
+                                >
+                                  <Ionicons name="create-outline" size={14} color={palette.muted} />
+                                </Pressable>
+                                <Pressable
+                                  onPress={() => deleteRecurringPayment(child.id)}
+                                  hitSlop={8}
+                                  style={styles.deleteBtn}
+                                >
+                                  <Ionicons name="close" size={13} color={palette.mutedLight} />
+                                </Pressable>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+
+                        <Pressable
+                          onPress={() => openRecurringModal({ parentTitle: parent.title })}
+                          style={({ pressed }) => [
+                            styles.addChildBtn,
+                            { borderColor: palette.borderSoft },
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Ionicons name="add" size={14} color={palette.blue} />
+                          <Text style={[styles.addChildText, { color: palette.blue }]}>
+                            Alt Ödeme Ekle
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      </ScrollView>
+    </LinearGradient>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: 16,
+    gap: 14,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  screenTitle: {
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  screenSubtitle: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  overviewToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  overviewToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  incomeBlock: {
+    gap: 6,
+  },
+  incomeSummaryLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
+  },
+  incomeSummaryLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  incomeSummaryVal: {
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  incomeSummaryDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  incomeRowBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 18,
+    padding: 8,
+    borderWidth: 1,
+  },
+  currencyBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  currencyBadgeText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  incomeAmountInput: {
+    width: 74,
+    fontSize: 14,
+    fontWeight: '700',
+    paddingVertical: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  incomeBarDivider: {
+    width: 1,
+    height: 20,
+  },
+  incomeTitleInput: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 13,
+  },
+  incomeAddBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 12,
+    flexShrink: 0,
+  },
+  incomeAddBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.85,
+  },
+  balanceCard: {
+    borderRadius: 26,
+    padding: 18,
+    gap: 12,
+  },
+  balanceTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  balanceLabel: {
+    fontSize: 12,
+    color: '#DBEAFE',
+    fontWeight: '600',
+  },
+  balanceAmount: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 2,
+    letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'],
+  },
+  monthTag: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+  },
+  monthTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  balanceGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  balanceSubBox: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  balanceSubLabel: {
+    fontSize: 11,
+    color: '#DBEAFE',
+    fontWeight: '500',
+  },
+  balanceSubValue: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  ratioTrack: {
+    height: 5,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    overflow: 'hidden',
+  },
+  ratioFill: {
+    height: '100%',
+    borderRadius: 99,
+    backgroundColor: '#FFFFFF',
+  },
+  overviewIncomes: {
+    gap: 5,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.15)',
+  },
+  overviewIncomeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  overviewIncomeTitle: {
+    fontSize: 12,
+    color: '#E0F2FE',
+    fontWeight: '500',
+  },
+  overviewIncomeVal: {
+    fontSize: 12,
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  card: {
+    borderRadius: 26,
+    padding: 16,
+    borderWidth: 1,
+  },
+  periodSegment: {
+    flexDirection: 'row',
+    borderRadius: 15,
+    padding: 4,
+    gap: 4,
+    marginBottom: 14,
+  },
+  periodBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 11,
+    alignItems: 'center',
+  },
+  periodBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  metricRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 14,
+  },
+  metricCaption: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  metricHero: {
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.7,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  metricSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  bottomNavBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 18,
+    padding: 6,
+    borderWidth: 1,
+    gap: 8,
+  },
+  bottomNavBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 13,
+    minWidth: 88,
+  },
+  bottomNavBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  bottomNavCenter: {
+    flex: 1,
+    alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  bottomNavTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  chartWrap: {
+    marginTop: 4,
+  },
+  chartPlot: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    height: 118,
+    paddingTop: 10,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+  },
+  barCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 6,
+    height: '100%',
+  },
+  barTrack: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  barFill: {
+    width: 18,
+    borderRadius: 7,
+  },
+  barLabel: {
+    fontSize: 11,
+  },
+  catBreakRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  catBreakLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  catBreakName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  catBreakAmt: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  catBarTrack: {
+    height: 5,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
+  catBarFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  cardCount: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  emptyBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 22,
+    gap: 6,
+  },
+  emptyText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  expenseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 11,
+  },
+  catIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expenseMid: {
+    flex: 1,
+  },
+  expenseTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  expenseMeta: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  expenseRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  expenseAmount: {
+    fontSize: 14,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  deleteBtn: {
+    padding: 4,
+  },
+  fixedSub: {
+    fontSize: 11.5,
+    marginTop: 1,
+    fontVariant: ['tabular-nums'],
+  },
+  linkAction: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  fixedGroupBox: {
+    borderRadius: 18,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  fixedParentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+  },
+  fixedIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fixedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  fixedTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  childCountBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+  },
+  childCountText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  fixedMeta: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  fixedRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  fixedAmount: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  strikeText: {
+    textDecorationLine: 'line-through',
+  },
+  childrenTree: {
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  childRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 14,
+  },
+  branchLine: {
+    width: 2,
+    height: 24,
+    borderRadius: 2,
+  },
+  childTitle: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  childMeta: {
+    fontSize: 10.5,
+    marginTop: 1,
+  },
+  childRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  childAmount: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  addChildBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    marginTop: 4,
+    marginLeft: 14,
+    paddingVertical: 7,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  addChildText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+});

@@ -1,0 +1,469 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import type { Tabs } from 'expo-router';
+import { BlurView } from 'expo-blur';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+
+import { useModalStore, useTheme } from '@/store/AppContext';
+
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const TAB_META: Record<string, { label: string; icon: IconName; activeIcon: IconName }> = {
+  index: { label: 'Zincir', icon: 'link-outline', activeIcon: 'link' },
+  finance: { label: 'Harcama', icon: 'wallet-outline', activeIcon: 'wallet' },
+  calendar: { label: 'Takvim', icon: 'calendar-outline', activeIcon: 'calendar' },
+  profile: { label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
+};
+
+const DOCK_PADDING = 6;
+const CENTER_SLOT_WIDTH = 58;
+
+function getTabOffsetX(tabIndex: number, tabWidth: number): number {
+  if (tabIndex < 2) return tabIndex * tabWidth;
+  return tabIndex * tabWidth + CENTER_SLOT_WIDTH;
+}
+
+type LiquidGlassDockProps = Parameters<
+  NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>
+>[0];
+
+export function LiquidGlassDock({
+  state,
+  emitter,
+  navigateToTab,
+  insets,
+}: LiquidGlassDockProps) {
+  const { palette } = useTheme();
+  const { activeModal, setActiveModal } = useModalStore();
+  const [dockWidth, setDockWidth] = useState(0);
+  const [dropletX] = useState(() => new Animated.Value(0));
+  const hasPositionedRef = useRef(false);
+
+  const innerWidth = Math.max(0, dockWidth - DOCK_PADDING * 2);
+  const tabWidth = innerWidth > CENTER_SLOT_WIDTH ? (innerWidth - CENTER_SLOT_WIDTH) / 4 : 0;
+  const useNativeLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
+  const activeRouteName = state.routes[state.index]?.name ?? 'index';
+  const isQuickMenuOpen =
+    activeModal === 'quickMenuHabits' ||
+    activeModal === 'quickMenuFinance' ||
+    activeModal === 'quickMenuAll';
+  const isDark = palette.mode === 'dark';
+
+  useEffect(() => {
+    if (tabWidth <= 0) return;
+    const targetX = getTabOffsetX(state.index, tabWidth);
+    if (!hasPositionedRef.current) {
+      dropletX.setValue(targetX);
+      hasPositionedRef.current = true;
+      return;
+    }
+    // Soft, liquid-smooth glide with zero bounce/jitter (420ms Apple deceleration)
+    Animated.timing(dropletX, {
+      toValue: targetX,
+      duration: 420,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [state.index, tabWidth, dropletX]);
+
+  const handleLayout = (event: LayoutChangeEvent) => {
+    setDockWidth(event.nativeEvent.layout.width);
+  };
+
+  const handleCenterAddPress = () => {
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    }
+    if (isQuickMenuOpen) {
+      setActiveModal('none');
+      return;
+    }
+    if (activeRouteName === 'index') {
+      setActiveModal('quickMenuHabits');
+    } else if (activeRouteName === 'finance') {
+      setActiveModal('quickMenuFinance');
+    } else if (activeRouteName === 'calendar') {
+      setActiveModal('recurring');
+    } else {
+      setActiveModal('quickMenuAll');
+    }
+  };
+
+  const bottomOffset = Math.max(insets.bottom, 12) + 4;
+  const leftRoutes = state.routes.slice(0, 2);
+  const rightRoutes = state.routes.slice(2, 4);
+
+  const renderTabButton = (route: (typeof state.routes)[number], idx: number) => {
+    const focused = state.index === idx;
+    const meta = TAB_META[route.name] ?? {
+      label: route.name,
+      icon: 'ellipse-outline' as IconName,
+      activeIcon: 'ellipse' as IconName,
+    };
+
+    const onPress = () => {
+      if (isQuickMenuOpen) setActiveModal('none');
+      const event = emitter.emit({
+        type: 'tabPress',
+        target: route.key,
+        canPreventDefault: true,
+      });
+      if (!focused && !event.defaultPrevented) {
+        if (Platform.OS !== 'web') {
+          Haptics.selectionAsync().catch(() => {});
+        }
+        navigateToTab(route.key);
+      }
+    };
+
+    return (
+      <Pressable
+        key={route.key}
+        accessibilityRole="tab"
+        accessibilityState={focused ? { selected: true } : {}}
+        accessibilityLabel={meta.label}
+        onPress={onPress}
+        style={styles.tabButton}
+      >
+        <Ionicons
+          name={focused ? meta.activeIcon : meta.icon}
+          size={20}
+          color={focused ? palette.blue : palette.muted}
+        />
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
+          style={[
+            styles.tabLabel,
+            { color: focused ? palette.blue : palette.muted },
+            focused && styles.tabLabelActive,
+          ]}
+        >
+          {meta.label}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  const renderDockContent = () => (
+    <View style={styles.innerRow} onLayout={handleLayout}>
+      {/* Sliding Liquid Water-Droplet Active Pill */}
+      {tabWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.dropletWrapper,
+            {
+              width: tabWidth,
+              transform: [{ translateX: dropletX }],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[palette.dropletTop, palette.dropletMid, palette.dropletBottom]}
+            start={{ x: 0.15, y: 0 }}
+            end={{ x: 0.85, y: 1 }}
+            style={[styles.dropletPill, { borderColor: palette.dropletBorder }]}
+          >
+            <View
+              style={[
+                styles.dropletHighlight,
+                {
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.20)'
+                    : 'rgba(255, 255, 255, 0.72)',
+                },
+              ]}
+            />
+          </LinearGradient>
+        </Animated.View>
+      )}
+
+      {leftRoutes.map((route, i) => renderTabButton(route, i))}
+      <View style={styles.centerSpacer} pointerEvents="none" />
+      {rightRoutes.map((route, i) => renderTabButton(route, i + 2))}
+    </View>
+  );
+
+  // Cohesive Translucent Liquid-Glass Blue Water-Drop '+' Button (harmonized with the dock)
+  const orbGradientColors: readonly [string, string, string] = isDark
+    ? [
+        'rgba(125, 211, 252, 0.36)',
+        'rgba(56, 152, 255, 0.28)',
+        'rgba(37, 99, 235, 0.42)',
+      ]
+    : [
+        'rgba(255, 255, 255, 0.82)',
+        'rgba(147, 197, 253, 0.50)',
+        'rgba(0, 122, 255, 0.28)',
+      ];
+
+  const renderCenterOrbInner = () => (
+    <LinearGradient
+      colors={orbGradientColors}
+      start={{ x: 0.18, y: 0 }}
+      end={{ x: 0.84, y: 1 }}
+      style={styles.centerOrbGradient}
+    >
+      <View
+        style={[
+          styles.orbSpecularTop,
+          {
+            backgroundColor: isDark
+              ? 'rgba(255, 255, 255, 0.24)'
+              : 'rgba(255, 255, 255, 0.85)',
+          },
+        ]}
+      />
+      <Ionicons
+        name={isQuickMenuOpen ? 'close' : 'add'}
+        size={31}
+        color={isDark ? '#E0F2FE' : '#0066E6'}
+      />
+    </LinearGradient>
+  );
+
+  return (
+    <View pointerEvents="box-none" style={[styles.outerContainer, { bottom: bottomOffset }]}>
+      <View style={styles.dockAnchor}>
+        {/* Main Floating Liquid Glass Pill */}
+        <View
+          style={[
+            styles.shadowShell,
+            { shadowColor: isDark ? '#000000' : '#0D3482' },
+          ]}
+        >
+          {useNativeLiquidGlass ? (
+            <GlassView
+              glassEffectStyle="regular"
+              tintColor={palette.dockTint}
+              isInteractive
+              colorScheme={palette.mode}
+              style={[styles.glassSurface, { borderColor: palette.dockBorder }]}
+            >
+              {renderDockContent()}
+            </GlassView>
+          ) : (
+            <BlurView
+              intensity={Platform.OS === 'ios' ? 75 : 55}
+              tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+              experimentalBlurMethod="dimezisBlurView"
+              style={[styles.glassSurface, { borderColor: palette.dockBorder }]}
+            >
+              <LinearGradient
+                colors={[palette.dockFallbackTop, palette.dockFallbackBottom]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              {renderDockContent()}
+            </BlurView>
+          )}
+        </View>
+
+        {/* Harmonized Gently-Lifted Liquid Glass Water-Drop '+' Button */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Yeni Ekle"
+          onPress={handleCenterAddPress}
+          style={({ pressed }) => [
+            styles.centerOrbWrap,
+            {
+              shadowColor: isDark ? '#007AFF' : '#0D3482',
+            },
+            pressed && styles.centerOrbPressed,
+          ]}
+        >
+          {useNativeLiquidGlass ? (
+            <GlassView
+              glassEffectStyle="regular"
+              tintColor={
+                isDark ? 'rgba(56, 152, 255, 0.28)' : 'rgba(186, 230, 253, 0.55)'
+              }
+              isInteractive
+              colorScheme={palette.mode}
+              style={[
+                styles.centerOrbShell,
+                {
+                  borderColor: isDark
+                    ? 'rgba(186, 230, 253, 0.42)'
+                    : 'rgba(255, 255, 255, 0.96)',
+                },
+              ]}
+            >
+              {renderCenterOrbInner()}
+            </GlassView>
+          ) : (
+            <BlurView
+              intensity={Platform.OS === 'ios' ? 70 : 50}
+              tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+              experimentalBlurMethod="dimezisBlurView"
+              style={[
+                styles.centerOrbShell,
+                {
+                  borderColor: isDark
+                    ? 'rgba(186, 230, 253, 0.42)'
+                    : 'rgba(255, 255, 255, 0.96)',
+                },
+              ]}
+            >
+              {renderCenterOrbInner()}
+            </BlurView>
+          )}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  outerContainer: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    alignItems: 'center',
+    zIndex: 50,
+  },
+  dockAnchor: {
+    width: '100%',
+    maxWidth: 420,
+    position: 'relative',
+    alignItems: 'center',
+  },
+  shadowShell: {
+    width: '100%',
+    borderRadius: 32,
+    ...Platform.select({
+      ios: {
+        shadowOffset: { width: 0, height: 14 },
+        shadowOpacity: 0.22,
+        shadowRadius: 24,
+      },
+      android: {
+        elevation: 12,
+      },
+      default: {
+        shadowOffset: { width: 0, height: 12 },
+        shadowOpacity: 0.18,
+        shadowRadius: 24,
+      },
+    }),
+  },
+  glassSurface: {
+    borderRadius: 32,
+    overflow: 'hidden',
+    borderWidth: 1.2,
+  },
+  innerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: DOCK_PADDING,
+    position: 'relative',
+  },
+  dropletWrapper: {
+    position: 'absolute',
+    top: DOCK_PADDING,
+    bottom: DOCK_PADDING,
+    left: DOCK_PADDING,
+  },
+  dropletPill: {
+    flex: 1,
+    borderRadius: 25,
+    borderWidth: 1,
+    overflow: 'hidden',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#007AFF',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 2,
+      },
+    }),
+  },
+  dropletHighlight: {
+    position: 'absolute',
+    top: 3,
+    left: '16%',
+    right: '16%',
+    height: '34%',
+    borderRadius: 99,
+  },
+  tabButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    gap: 2,
+    zIndex: 2,
+  },
+  centerSpacer: {
+    width: CENTER_SLOT_WIDTH,
+  },
+  tabLabel: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    letterSpacing: -0.1,
+  },
+  tabLabelActive: {
+    fontWeight: '700',
+  },
+  centerOrbWrap: {
+    position: 'absolute',
+    top: -3,
+    zIndex: 20,
+    ...Platform.select({
+      ios: {
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.26,
+        shadowRadius: 14,
+      },
+      android: {
+        elevation: 8,
+      },
+      default: {
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.24,
+        shadowRadius: 14,
+      },
+    }),
+  },
+  centerOrbPressed: {
+    transform: [{ scale: 0.93 }],
+  },
+  centerOrbShell: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    overflow: 'hidden',
+    borderWidth: 1.2,
+  },
+  centerOrbGradient: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orbSpecularTop: {
+    position: 'absolute',
+    top: 3,
+    left: 10,
+    right: 10,
+    height: 16,
+    borderRadius: 14,
+  },
+});

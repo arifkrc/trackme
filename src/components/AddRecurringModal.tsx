@@ -1,0 +1,484 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+
+import { SoftSheetModal } from '@/components/SoftSheetModal';
+import { useAppStore } from '@/store/AppContext';
+import { EXPENSE_CATEGORIES, type ExpenseCategoryId } from '@/types/app';
+
+interface AddRecurringModalProps {
+  visible: boolean;
+  defaultDay: number;
+  editingId?: string | null;
+  prefillParentTitle?: string;
+  onClose: () => void;
+  onSubmit: (params: {
+    title: string;
+    amount: number;
+    dayOfMonth: number;
+    category: ExpenseCategoryId;
+    parentTitle?: string;
+  }) => void;
+  onUpdate?: (params: {
+    id: string;
+    title: string;
+    amount: number;
+    dayOfMonth: number;
+    category: ExpenseCategoryId;
+    parentTitle?: string;
+  }) => void;
+  onDelete?: (id: string) => void;
+}
+
+export function AddRecurringModal({
+  visible,
+  defaultDay,
+  editingId,
+  prefillParentTitle = '',
+  onClose,
+  onSubmit,
+  onUpdate,
+  onDelete,
+}: AddRecurringModalProps) {
+  const { state, palette } = useAppStore();
+
+  const editingItem = useMemo(
+    () => (editingId ? state.recurringPayments.find((r) => r.id === editingId) ?? null : null),
+    [editingId, state.recurringPayments]
+  );
+
+  const editingOwnsChildren = useMemo(
+    () =>
+      Boolean(
+        editingItem && state.recurringPayments.some((r) => r.parentId === editingItem.id)
+      ),
+    [editingItem, state.recurringPayments]
+  );
+
+  const initialParentTitle = useMemo(() => {
+    if (editingItem?.parentId) {
+      return (
+        state.recurringPayments.find((r) => r.id === editingItem.parentId)?.title ?? ''
+      );
+    }
+    return editingItem ? '' : prefillParentTitle;
+  }, [editingItem, prefillParentTitle, state.recurringPayments]);
+
+  const availableGroups = useMemo(() => {
+    const list = [...state.paymentGroups];
+    if (
+      initialParentTitle &&
+      !list.some((g) => g.toLowerCase() === initialParentTitle.toLowerCase())
+    ) {
+      list.unshift(initialParentTitle);
+    }
+    return list;
+  }, [state.paymentGroups, initialParentTitle]);
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
+  const [parentOverride, setParentOverride] = useState<string | null>(null);
+  const [amountOverride, setAmountOverride] = useState<string | null>(null);
+  const [dayOverride, setDayOverride] = useState<string | null>(null);
+  const [categoryOverride, setCategoryOverride] = useState<ExpenseCategoryId | null>(null);
+
+  const title = titleOverride ?? (editingItem ? editingItem.title : '');
+  const parentTitle = parentOverride ?? initialParentTitle;
+  const amountRaw = amountOverride ?? (editingItem ? String(editingItem.amount) : '');
+  const dayRaw = dayOverride ?? String(editingItem ? editingItem.dayOfMonth : defaultDay);
+  const category = categoryOverride ?? (editingItem ? editingItem.category : 'fatura');
+
+  const clearOverrides = () => {
+    setTitleOverride(null);
+    setParentOverride(null);
+    setAmountOverride(null);
+    setDayOverride(null);
+    setCategoryOverride(null);
+  };
+
+  const handleClose = () => {
+    clearOverrides();
+    onClose();
+  };
+
+  const handleSave = () => {
+    const trimmed = title.trim();
+    const amount = Number(amountRaw.replace(/[^0-9.]/g, '')) || 0;
+    const dayOfMonth = Math.min(31, Math.max(1, Number(dayRaw.replace(/[^0-9]/g, '')) || 1));
+    if (!trimmed) return;
+
+    if (editingItem && onUpdate) {
+      onUpdate({
+        id: editingItem.id,
+        title: trimmed,
+        amount,
+        dayOfMonth,
+        category,
+        parentTitle: editingOwnsChildren ? undefined : parentTitle.trim() || undefined,
+      });
+    } else {
+      onSubmit({
+        title: trimmed,
+        amount,
+        dayOfMonth,
+        category,
+        parentTitle: parentTitle.trim() || undefined,
+      });
+    }
+    clearOverrides();
+    onClose();
+  };
+
+  const handleDelete = () => {
+    if (!editingItem || !onDelete) return;
+    onDelete(editingItem.id);
+    clearOverrides();
+    onClose();
+  };
+
+  return (
+    <SoftSheetModal visible={visible} onClose={handleClose}>
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <View style={styles.header}>
+          <Text style={[styles.title, { color: palette.ink }]}>
+            {editingItem ? 'Sabit Ödemeyi Düzenle' : 'Aylık Düzenli Ödeme'}
+          </Text>
+          <Pressable
+            onPress={handleClose}
+            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        {/* User-configured Parent Payment Groups (managed in Profil -> Görünüm & Ayarlar) */}
+        {!editingOwnsChildren && (
+          <View style={styles.parentBlock}>
+            <Text style={[styles.label, { color: palette.inkSecondary }]}>
+              Üst Ödeme Grubu
+            </Text>
+            {availableGroups.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.parentChips}
+              >
+                <Pressable
+                  onPress={() => setParentOverride('')}
+                  style={[
+                    styles.parentChip,
+                    {
+                      backgroundColor: !parentTitle.trim() ? palette.blue : palette.surface,
+                      borderColor: !parentTitle.trim() ? palette.blue : palette.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.parentChipText,
+                      { color: !parentTitle.trim() ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    Tekil
+                  </Text>
+                </Pressable>
+                {availableGroups.map((group) => {
+                  const active =
+                    parentTitle.trim().toLowerCase() === group.toLowerCase();
+                  return (
+                    <Pressable
+                      key={group}
+                      onPress={() => setParentOverride(group)}
+                      style={[
+                        styles.parentChip,
+                        {
+                          backgroundColor: active ? palette.blue : palette.surface,
+                          borderColor: active ? palette.blue : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.parentChipText,
+                          { color: active ? '#FFFFFF' : palette.inkSecondary },
+                        ]}
+                      >
+                        {group}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : (
+              <Text style={[styles.groupHintText, { color: palette.muted }]}>
+                Profil › Görünüm & Ayarlar&apos;dan üst ödeme grubu ekleyebilirsin.
+              </Text>
+            )}
+          </View>
+        )}
+
+        <Text style={[styles.label, { color: palette.inkSecondary }]}>
+          {editingOwnsChildren
+            ? 'Ana Platform / Grup Adı'
+            : parentTitle.trim()
+            ? 'Alt Üyelik / Ödeme Adı'
+            : 'Ödeme / Üyelik Adı'}
+        </Text>
+        <TextInput
+          value={title}
+          onChangeText={setTitleOverride}
+          placeholder={
+            editingOwnsChildren
+              ? 'Örn: YouTube, Apple'
+              : parentTitle.trim()
+              ? 'Örn: Kanal Katıl, Aile Paketi...'
+              : 'Örn: Kira, İnternet, Spotify'
+          }
+          placeholderTextColor={palette.mutedLight}
+          style={[
+            styles.input,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.border,
+              color: palette.ink,
+            },
+          ]}
+        />
+
+        <View style={styles.row}>
+          <View style={styles.flexOne}>
+            <Text style={[styles.label, { color: palette.inkSecondary }]}>
+              {editingOwnsChildren ? 'Ana Üyelik Tutarı (₺)' : 'Tutar (₺)'}
+            </Text>
+            <TextInput
+              value={amountRaw}
+              onChangeText={setAmountOverride}
+              keyboardType="numeric"
+              placeholder="0"
+              placeholderTextColor={palette.mutedLight}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: palette.surfaceTint,
+                  borderColor: palette.border,
+                  color: palette.blue,
+                  fontWeight: '700',
+                },
+              ]}
+            />
+          </View>
+          <View style={styles.flexOne}>
+            <Text style={[styles.label, { color: palette.inkSecondary }]}>
+              Ayın Günü (1-31)
+            </Text>
+            <TextInput
+              value={dayRaw}
+              onChangeText={setDayOverride}
+              keyboardType="number-pad"
+              placeholder="15"
+              placeholderTextColor={palette.mutedLight}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: palette.surfaceTint,
+                  borderColor: palette.border,
+                  color: palette.ink,
+                },
+              ]}
+            />
+          </View>
+        </View>
+
+        <Text style={[styles.label, { color: palette.inkSecondary }]}>Kategori</Text>
+        <View style={styles.categoryRows}>
+          {[0, 3].map((startIdx) => (
+            <View key={`rec_cat_row_${startIdx}`} style={styles.categoryRow}>
+              {EXPENSE_CATEGORIES.slice(startIdx, startIdx + 3).map((cat) => {
+                const selected = cat.id === category;
+                return (
+                  <Pressable
+                    key={cat.id}
+                    onPress={() => setCategoryOverride(cat.id)}
+                    style={[
+                      styles.catChip,
+                      {
+                        backgroundColor: selected ? palette.blue : palette.surface,
+                        borderColor: selected ? palette.blue : palette.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={cat.icon}
+                      size={14}
+                      color={selected ? '#FFFFFF' : palette.blue}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.catLabel,
+                        { color: selected ? '#FFFFFF' : palette.inkSecondary },
+                      ]}
+                    >
+                      {cat.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.actionRow}>
+          {editingItem && onDelete && (
+            <Pressable
+              onPress={handleDelete}
+              style={({ pressed }) => [
+                styles.deleteActionBtn,
+                { backgroundColor: palette.roseSoft, borderColor: palette.rose },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="trash-outline" size={16} color={palette.rose} />
+              <Text style={[styles.deleteActionText, { color: palette.rose }]}>Sil</Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={handleSave}
+            style={({ pressed }) => [
+              styles.submitBtn,
+              { backgroundColor: palette.blue },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.submitText}>
+              {editingItem ? 'Kaydet' : 'Takvime Ekle'}
+            </Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+    </SoftSheetModal>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+    marginTop: 8,
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 15,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  categoryRows: {
+    gap: 8,
+    marginTop: 2,
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  catChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  catLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  deleteActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  deleteActionText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  submitBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  submitText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.82,
+  },
+  parentBlock: {
+    marginBottom: 4,
+  },
+  parentChips: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  parentChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  parentChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  groupHintText: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+});

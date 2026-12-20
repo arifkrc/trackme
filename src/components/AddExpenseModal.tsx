@@ -1,0 +1,260 @@
+import React, { useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+
+import { SoftSheetModal } from '@/components/SoftSheetModal';
+import { useAppStore } from '@/store/AppContext';
+import { EXPENSE_CATEGORIES, type ExpenseCategoryId } from '@/types/app';
+
+interface AddExpenseModalProps {
+  visible: boolean;
+  onClose: () => void;
+  onSubmit: (params: {
+    amount: number;
+    title: string;
+    category: ExpenseCategoryId;
+    alsoRecurring: boolean;
+  }) => void;
+}
+
+export function AddExpenseModal({ visible, onClose, onSubmit }: AddExpenseModalProps) {
+  const { palette } = useAppStore();
+  const [amountRaw, setAmountRaw] = useState('');
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<ExpenseCategoryId>('market');
+  const [alsoRecurring, setAlsoRecurring] = useState(false);
+
+  const handleSave = () => {
+    const amount = Number(amountRaw.replace(/[^0-9.]/g, ''));
+    const trimmed = title.trim();
+    if (!amount || amount <= 0 || !trimmed) return;
+    onSubmit({ amount, title: trimmed, category, alsoRecurring });
+    setAmountRaw('');
+    setTitle('');
+    setCategory('market');
+    setAlsoRecurring(false);
+    onClose();
+  };
+
+  return (
+    <SoftSheetModal visible={visible} onClose={onClose}>
+      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <View style={styles.header}>
+          <Text style={[styles.title, { color: palette.ink }]}>Harcama Ekle</Text>
+          <Pressable
+            onPress={onClose}
+            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        <Text style={[styles.label, { color: palette.inkSecondary }]}>Ücret (₺)</Text>
+        <TextInput
+          value={amountRaw}
+          onChangeText={setAmountRaw}
+          keyboardType="numeric"
+          placeholder="0"
+          placeholderTextColor={palette.mutedLight}
+          style={[
+            styles.amountInput,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.border,
+              color: palette.blue,
+            },
+          ]}
+        />
+
+        <Text style={[styles.label, { color: palette.inkSecondary }]}>
+          Ne aldın / Açıklama
+        </Text>
+        <TextInput
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Örn: Kahve, Market, Kulaklık..."
+          placeholderTextColor={palette.mutedLight}
+          style={[
+            styles.input,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.border,
+              color: palette.ink,
+            },
+          ]}
+        />
+
+        <Text style={[styles.label, { color: palette.inkSecondary }]}>Kategori</Text>
+        <View style={styles.categoryRows}>
+          {[0, 3, 6].map((startIdx) => (
+            <View key={`cat_row_${startIdx}`} style={styles.categoryRow}>
+              {EXPENSE_CATEGORIES.slice(startIdx, startIdx + 3).map((cat) => {
+                const selected = cat.id === category;
+                return (
+                  <Pressable
+                    key={cat.id}
+                    onPress={() => setCategory(cat.id)}
+                    style={[
+                      styles.catChip,
+                      {
+                        backgroundColor: selected ? palette.blue : palette.surface,
+                        borderColor: selected ? palette.blue : palette.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={cat.icon}
+                      size={14}
+                      color={selected ? '#FFFFFF' : palette.blue}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.catLabel,
+                        { color: selected ? '#FFFFFF' : palette.inkSecondary },
+                      ]}
+                    >
+                      {cat.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+
+        <View
+          style={[
+            styles.recurringRow,
+            { backgroundColor: palette.surfaceTint, borderColor: palette.border },
+          ]}
+        >
+          <Text style={[styles.recurringText, { color: palette.inkSecondary }]}>
+            Takvime aylık düzenli ödeme olarak da ekle
+          </Text>
+          <Switch
+            value={alsoRecurring}
+            onValueChange={setAlsoRecurring}
+            trackColor={{ false: palette.border, true: palette.blue }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
+        <Pressable
+          onPress={handleSave}
+          style={({ pressed }) => [
+            styles.submitBtn,
+            { backgroundColor: palette.blue },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.submitText}>Harcamayı Kaydet</Text>
+        </Pressable>
+      </ScrollView>
+    </SoftSheetModal>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  amountInput: {
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 26,
+    fontWeight: '800',
+    marginBottom: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    marginBottom: 14,
+  },
+  categoryRows: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  catChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  catLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  recurringRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  recurringText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  submitBtn: {
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  submitText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.88,
+  },
+});
