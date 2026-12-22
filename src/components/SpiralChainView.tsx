@@ -5,7 +5,6 @@ import Svg, {
   Defs,
   G,
   Line,
-  LinearGradient as SvgLinearGradient,
   Path,
   RadialGradient,
   Rect,
@@ -14,6 +13,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import { useTheme } from '@/store/AppContext';
+import { FONTS } from '@/theme/typography';
 import type { HabitItem } from '@/types/app';
 import { getCompletionRatio } from '@/utils/chainStats';
 import { addDays, DAYS_SHORT_TR, getTodayDate, toDateKey } from '@/utils/dates';
@@ -216,6 +216,30 @@ function buildSnappedLinkPaths(w: number, h: number): { left: string; right: str
   return { left, right };
 }
 
+// Module-level node computation cache keyed by completions + habits identity
+// so switching Weekly <-> Monthly <-> Yearly never recomputes 364-day loops!
+const chainNodesCache = new WeakMap<
+  Record<string, string[]>,
+  WeakMap<HabitItem[], Map<string, ChainNode[]>>
+>();
+
+function getCachedNodesMap(
+  completions: Record<string, string[]>,
+  habits: HabitItem[]
+): Map<string, ChainNode[]> {
+  let byHabits = chainNodesCache.get(completions);
+  if (!byHabits) {
+    byHabits = new WeakMap();
+    chainNodesCache.set(completions, byHabits);
+  }
+  let byPeriod = byHabits.get(habits);
+  if (!byPeriod) {
+    byPeriod = new Map();
+    byHabits.set(habits, byPeriod);
+  }
+  return byPeriod;
+}
+
 function SpiralChainViewInner({
   mode,
   anchorDate,
@@ -241,8 +265,20 @@ function SpiralChainViewInner({
   const { nodes, linkW, linkH, strokeW, pinW, pinH } = useMemo(() => {
     const today = getTodayDate();
     const todayKey = toDateKey(today);
+    const cacheMap = getCachedNodesMap(completions, habits);
+    const cacheKey =
+      mode === 'weekly'
+        ? `w_${weekMondayKey}_${todayKey}`
+        : mode === 'monthly'
+        ? `m_${anchorYear}_${anchorMonth}_${todayKey}`
+        : `y_${anchorYear}_${todayKey}`;
 
     if (mode === 'weekly') {
+      const cached = cacheMap.get(cacheKey);
+      if (cached) {
+        return { nodes: cached, linkW: 46, linkH: 22, strokeW: 4.1, pinW: 16, pinH: 6.4 };
+      }
+
       const [wy, wm, wd] = weekMondayKey.split('-').map(Number);
       const monday = new Date(wy, wm - 1, wd);
       const items: ChainNode[] = [];
@@ -315,12 +351,24 @@ function SpiralChainViewInner({
         breakOffsetY: 0,
       });
 
+      cacheMap.set(cacheKey, items);
       return { nodes: items, linkW: 46, linkH: 22, strokeW: 4.1, pinW: 16, pinH: 6.4 };
     }
 
     if (mode === 'monthly') {
       const daysInMonth = new Date(anchorYear, anchorMonth + 1, 0).getDate();
       const geo = getCachedSpiralGeometry('monthly', daysInMonth);
+      const cached = cacheMap.get(cacheKey);
+      if (cached) {
+        return {
+          nodes: cached,
+          linkW: geo.linkW,
+          linkH: geo.linkH,
+          strokeW: geo.strokeW,
+          pinW: geo.pinW,
+          pinH: geo.pinH,
+        };
+      }
       const items: ChainNode[] = [];
 
       const prevMonthLast = new Date(anchorYear, anchorMonth, 0);
@@ -378,6 +426,7 @@ function SpiralChainViewInner({
         isGhostEdge: true,
       });
 
+      cacheMap.set(cacheKey, items);
       return {
         nodes: items,
         linkW: geo.linkW,
@@ -388,9 +437,21 @@ function SpiralChainViewInner({
       };
     }
 
-    // Yearly: 52 tightly interlocked weekly links with cached spiral geometry
+    // Yearly: 52 tightly interlocked weekly links with cached spiral geometry & WeakMap node cache
     const totalWeeks = 52;
     const geo = getCachedSpiralGeometry('yearly', totalWeeks);
+    const cached = cacheMap.get(cacheKey);
+    if (cached) {
+      return {
+        nodes: cached,
+        linkW: geo.linkW,
+        linkH: geo.linkH,
+        strokeW: geo.strokeW,
+        pinW: geo.pinW,
+        pinH: geo.pinH,
+      };
+    }
+
     const jan1 = new Date(anchorYear, 0, 1);
     const items: ChainNode[] = [];
 
@@ -468,6 +529,7 @@ function SpiralChainViewInner({
       isGhostEdge: true,
     });
 
+    cacheMap.set(cacheKey, items);
     return {
       nodes: items,
       linkW: geo.linkW,
@@ -503,14 +565,6 @@ function SpiralChainViewInner({
             <Stop offset="0%" stopColor={palette.spiralCenterGlow} stopOpacity="1" />
             <Stop offset="100%" stopColor={palette.surface} stopOpacity="0" />
           </RadialGradient>
-          <SvgLinearGradient id="pinEmeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <Stop offset="0%" stopColor={palette.emerald} />
-            <Stop offset="100%" stopColor={palette.blue} />
-          </SvgLinearGradient>
-          <SvgLinearGradient id="pinBlueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <Stop offset="0%" stopColor={palette.blue} />
-            <Stop offset="100%" stopColor={isDark ? '#60A5FA' : '#38BDF8'} />
-          </SvgLinearGradient>
         </Defs>
 
         {/* Center Medallion */}
@@ -525,8 +579,8 @@ function SpiralChainViewInner({
           opacity={0.75}
         />
 
-        {/* Layer 1: Sculpted Chain Links */}
-        {nodes.map((item) => {
+        {/* Layer 1: Sculpted Chain Links — keyed by stable slot index to reuse native RNSVG views! */}
+        {nodes.map((item, idx) => {
           const isSelected =
             !item.isGhostEdge &&
             (item.weekStartKey && item.weekEndKey
@@ -562,7 +616,7 @@ function SpiralChainViewInner({
           const renderY = item.y + (item.isMissed ? item.breakOffsetY : 0);
 
           return (
-            <G key={item.id} opacity={ghostOpacity}>
+            <G key={`link_${mode}_${idx}`} opacity={ghostOpacity}>
               {item.isToday && (
                 <Circle
                   cx={item.x}
@@ -666,7 +720,7 @@ function SpiralChainViewInner({
                   textAnchor="middle"
                   alignmentBaseline="middle"
                   fontSize={10}
-                  fontWeight={isSelected || item.isToday ? '800' : '600'}
+                  fontFamily={isSelected || item.isToday ? FONTS.bodyBold : FONTS.bodySemiBold}
                   fill={
                     item.isToday
                       ? palette.blue
@@ -703,14 +757,14 @@ function SpiralChainViewInner({
           const pinDeg = (Math.atan2(item.y - prev.y, item.x - prev.x) * 180) / Math.PI;
           const isEdgeBridge = Boolean(item.isGhostEdge || prev.isGhostEdge);
           const pinFill = bothDone
-            ? 'url(#pinEmeraldGrad)'
+            ? palette.emerald
             : bothActive
-            ? 'url(#pinBlueGrad)'
+            ? palette.blue
             : palette.spiralFutureStroke;
 
           return (
             <G
-              key={`pin_${item.id}`}
+              key={`pin_${mode}_${idx}`}
               opacity={isEdgeBridge ? 0.42 : 1}
               transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${pinDeg.toFixed(1)})`}
             >
@@ -740,38 +794,40 @@ function SpiralChainViewInner({
           );
         })}
 
-        {/* Center Score Medallion Text */}
+        {/* Center Score Medallion Text (no period eyebrow inside Weekly medallion) */}
+        {!isWeekly && (
+          <SvgText
+            x={CX}
+            y={cy - 17}
+            textAnchor="middle"
+            fontSize={8.5}
+            fontFamily={FONTS.bodyBold}
+            fill={palette.muted}
+          >
+            {safeCenterLabel}
+          </SvgText>
+        )}
         <SvgText
           x={CX}
-          y={cy - 17}
+          y={isWeekly ? cy - 1 : cy + 9}
           textAnchor="middle"
-          fontSize={8.5}
-          fontWeight="700"
-          fill={palette.muted}
-        >
-          {safeCenterLabel}
-        </SvgText>
-        <SvgText
-          x={CX}
-          y={cy + 9}
-          textAnchor="middle"
-          fontSize={29}
-          fontWeight="800"
+          fontSize={30}
+          fontFamily={FONTS.displayBold}
           fill={palette.ink}
         >
           {String(score)}
         </SvgText>
         <SvgText
           x={CX}
-          y={cy + 22}
+          y={isWeekly ? cy + 11 : cy + 22}
           textAnchor="middle"
           fontSize={8}
-          fontWeight="700"
+          fontFamily={FONTS.bodyBold}
           fill={palette.blue}
         >
           ZİNCİR SKORU
         </SvgText>
-        <G transform={`translate(${CX - 9.5}, ${cy + 28}) scale(0.78)`}>
+        <G transform={`translate(${CX - 9.5}, ${isWeekly ? cy + 16 : cy + 28}) scale(0.78)`}>
           <Circle cx={7} cy={6} r={4.6} stroke={palette.mutedLight} strokeWidth={2} fill="none" />
           <Circle cx={16.5} cy={6} r={4.6} stroke={palette.mutedLight} strokeWidth={2} fill="none" />
         </G>

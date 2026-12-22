@@ -89,6 +89,29 @@ export interface ReminderItem {
   enabled: boolean;
 }
 
+export type CurrencyCode = 'TRY' | 'USD' | 'EUR' | 'GBP' | 'EGP' | 'AED' | 'SAR' | 'CHF';
+
+export interface CurrencyOption {
+  code: CurrencyCode;
+  symbol: string;
+  name: string;
+}
+
+export const CURRENCY_OPTIONS: CurrencyOption[] = [
+  { code: 'TRY', symbol: '₺', name: 'Türk Lirası' },
+  { code: 'USD', symbol: '$', name: 'ABD Doları' },
+  { code: 'EUR', symbol: '€', name: 'Euro' },
+  { code: 'GBP', symbol: '£', name: 'İngiliz Sterlini' },
+  { code: 'EGP', symbol: 'E£', name: 'Mısır Poundu' },
+  { code: 'AED', symbol: 'AED', name: 'BAE Dirhemi' },
+  { code: 'SAR', symbol: 'SAR', name: 'Suudi Riyali' },
+  { code: 'CHF', symbol: 'CHF', name: 'İsviçre Frangı' },
+];
+
+export function getCurrencyOption(code?: CurrencyCode): CurrencyOption {
+  return CURRENCY_OPTIONS.find((c) => c.code === code) ?? CURRENCY_OPTIONS[0];
+}
+
 export interface AppPersistedState {
   habits: HabitItem[];
   /** dateKey (YYYY-MM-DD) -> array of completed habit IDs */
@@ -102,8 +125,10 @@ export interface AppPersistedState {
   recurringPayments: RecurringPayment[];
   paymentGroups: string[];
   userName: string;
+  hasCompletedOnboarding: boolean;
   reminders: ReminderItem[];
   themeMode: ThemeMode;
+  currency: CurrencyCode;
 }
 
 export const EXPENSE_CATEGORIES: ExpenseCategory[] = [

@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
@@ -7,8 +8,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
-import { useAppStore } from '@/store/AppContext';
-import { getCardShadow } from '@/theme/colors';
+import { SoftEnterView } from '@/components/SoftEnterView';
+import { useFocusedStore } from '@/hooks/useFocusedStore';
+import type { AppContextValue } from '@/store/AppContext';
+import { getCardShadow, type ThemePalette } from '@/theme/colors';
+import { FONTS } from '@/theme/typography';
 import {
   getCategoryById,
   type ExpenseEntry,
@@ -16,7 +20,7 @@ import {
 } from '@/types/app';
 import { getCompletionRatio } from '@/utils/chainStats';
 import {
-  formatCurrencyTRY,
+  formatCurrency,
   getTodayDate,
   MONTHS_TR,
   toDateKey,
@@ -38,15 +42,117 @@ interface DayEventPill {
   kind: 'recurring' | 'expense' | 'habit';
 }
 
-export default function CalendarScreen() {
+const EMPTY_PILLS: DayEventPill[] = [];
+
+interface CalendarDayCellProps {
+  day: number;
+  isLastCol: boolean;
+  isToday: boolean;
+  isSelected: boolean;
+  pills: DayEventPill[];
+  palette: ThemePalette;
+  onSelectDay: (day: number) => void;
+}
+
+const CalendarDayCell = React.memo(function CalendarDayCell({
+  day,
+  isLastCol,
+  isToday,
+  isSelected,
+  pills,
+  palette,
+  onSelectDay,
+}: CalendarDayCellProps) {
+  const visiblePills = pills.length > 2 ? pills.slice(0, 2) : pills;
+  const overflowCount = pills.length - visiblePills.length;
+
+  return (
+    <Pressable
+      onPress={() => onSelectDay(day)}
+      style={[
+        styles.gridCell,
+        !isLastCol && {
+          borderRightWidth: StyleSheet.hairlineWidth,
+          borderRightColor: palette.gridLine,
+        },
+        isSelected && { backgroundColor: palette.blueSoft },
+      ]}
+    >
+      <View style={[styles.dayNumPill, isToday && { backgroundColor: palette.blue }]}>
+        <Text
+          rawAndroidText
+          style={[
+            styles.dayNumText,
+            {
+              color: isToday
+                ? '#FFFFFF'
+                : isSelected
+                ? palette.blue
+                : palette.inkSecondary,
+            },
+            (isToday || isSelected) && { fontFamily: FONTS.bodyBold },
+          ]}
+        >
+          {day}
+        </Text>
+      </View>
+
+      <View style={styles.cellEvents}>
+        {visiblePills.map((p) => {
+          let pillBg = palette.surfaceSoft;
+          let pillText = palette.inkSecondary;
+
+          if (p.kind === 'recurring') {
+            pillBg = p.paid ? palette.emeraldBg : palette.blue;
+            pillText = p.paid ? palette.emerald : '#FFFFFF';
+          } else if (p.kind === 'habit') {
+            pillBg = palette.emeraldBg;
+            pillText = palette.emerald;
+          } else if (p.kind === 'expense') {
+            pillBg = palette.roseSoft;
+            pillText = palette.rose;
+          }
+
+          return (
+            <View key={p.id} style={[styles.eventPill, { backgroundColor: pillBg }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.eventPillText,
+                  { color: pillText },
+                  p.paid && styles.strikeText,
+                ]}
+              >
+                {p.label}
+              </Text>
+            </View>
+          );
+        })}
+        {overflowCount > 0 && (
+          <Text style={[styles.moreText, { color: palette.muted }]}>
+            +{overflowCount}
+          </Text>
+        )}
+      </View>
+    </Pressable>
+  );
+});
+
+const CalendarScreenContent = React.memo(function CalendarScreenContent({
+  store,
+}: {
+  store: AppContextValue;
+}) {
   const insets = useSafeAreaInsets();
-  const { state, palette, toggleRecurringPaid, toggleHabitCompletion } = useAppStore();
+  const { state, palette, lastAddedId, toggleRecurringPaid, toggleHabitCompletion } = store;
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('finance');
-  const [year, setYear] = useState(today.getFullYear());
-  const [month, setMonth] = useState(today.getMonth());
+  const [{ year, month }, setYearMonth] = useState(() => ({
+    year: today.getFullYear(),
+    month: today.getMonth(),
+  }));
   const [selectedDay, setSelectedDay] = useState(today.getDate());
 
   const todayKey = useMemo(() => toDateKey(today), [today]);
@@ -130,83 +236,78 @@ export default function CalendarScreen() {
     () => new Set(dayDoneHabits.map((h) => h.id)),
     [dayDoneHabits]
   );
-  const dayHabitPct = Math.round(
-    getCompletionRatio(selectedKey, state.completions, state.habits, 'all') * 100
+  const dayHabitPct = useMemo(
+    () => Math.round(getCompletionRatio(selectedKey, state.completions, state.habits, 'all') * 100),
+    [selectedKey, state.completions, state.habits]
   );
 
-  // Precompute all calendar cell event pills for the visible month in O(N) once!
-  const pillsByDay = useMemo(() => {
+  // Cache finance & habit month cell pills INDEPENDENTLY so toggling Harcama <-> Zincir does ZERO recomputation!
+  const financePillsByDay = useMemo(() => {
     const map = new Map<number, DayEventPill[]>();
     const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
     for (let day = 1; day <= daysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
       const pills: DayEventPill[] = [];
-      if (calendarMode === 'finance') {
-        const recs = recurringByDay.get(day);
-        if (recs) {
-          for (let i = 0; i < recs.length; i += 1) {
-            const r = recs[i];
-            pills.push({
-              id: r.id,
-              label: r.title,
-              paid: r.paidMonths.includes(monthKey),
-              kind: 'recurring',
-            });
-          }
+      const recs = recurringByDay.get(day);
+      if (recs) {
+        for (let i = 0; i < recs.length; i += 1) {
+          const r = recs[i];
+          pills.push({
+            id: r.id,
+            label: r.title,
+            paid: r.paidMonths.includes(monthKey),
+            kind: 'recurring',
+          });
         }
-        const exps = expensesByDate.get(dKey);
-        if (exps) {
-          for (let i = 0; i < exps.length; i += 1) {
-            const e = exps[i];
-            pills.push({ id: e.id, label: e.title, kind: 'expense' });
-          }
-        }
-      } else if (dKey <= todayKey) {
-        const doneIds = state.completions[dKey];
-        if (doneIds && doneIds.length > 0) {
-          const doneSet = new Set(doneIds);
-          for (let i = 0; i < state.habits.length; i += 1) {
-            const h = state.habits[i];
-            if (doneSet.has(h.id)) {
-              pills.push({ id: h.id, label: h.title, kind: 'habit' });
-            }
-          }
+      }
+      const exps = expensesByDate.get(dKey);
+      if (exps) {
+        for (let i = 0; i < exps.length; i += 1) {
+          const e = exps[i];
+          pills.push({ id: e.id, label: e.title, kind: 'expense' });
         }
       }
       if (pills.length > 0) map.set(day, pills);
     }
     return map;
-  }, [
-    year,
-    month,
-    daysInMonth,
-    calendarMode,
-    monthKey,
-    todayKey,
-    recurringByDay,
-    expensesByDate,
-    state.completions,
-    state.habits,
-  ]);
+  }, [year, month, daysInMonth, monthKey, recurringByDay, expensesByDate]);
+
+  const habitPillsByDay = useMemo(() => {
+    const map = new Map<number, DayEventPill[]>();
+    const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
+      if (dKey > todayKey) break;
+      const doneIds = state.completions[dKey];
+      if (doneIds && doneIds.length > 0) {
+        const doneSet = new Set(doneIds);
+        const pills: DayEventPill[] = [];
+        for (let i = 0; i < state.habits.length; i += 1) {
+          const h = state.habits[i];
+          if (doneSet.has(h.id)) {
+            pills.push({ id: h.id, label: h.title, kind: 'habit' });
+          }
+        }
+        if (pills.length > 0) map.set(day, pills);
+      }
+    }
+    return map;
+  }, [year, month, daysInMonth, todayKey, state.completions, state.habits]);
 
   const goPrevMonth = useCallback(() => {
-    setMonth((m) => {
-      if (m === 0) {
-        setYear((y) => y - 1);
-        return 11;
-      }
-      return m - 1;
-    });
+    setYearMonth((prev) =>
+      prev.month === 0
+        ? { year: prev.year - 1, month: 11 }
+        : { year: prev.year, month: prev.month - 1 }
+    );
   }, []);
 
   const goNextMonth = useCallback(() => {
-    setMonth((m) => {
-      if (m === 11) {
-        setYear((y) => y + 1);
-        return 0;
-      }
-      return m + 1;
-    });
+    setYearMonth((prev) =>
+      prev.month === 11
+        ? { year: prev.year + 1, month: 0 }
+        : { year: prev.year, month: prev.month + 1 }
+    );
   }, []);
 
   const toggleCalendarMode = useCallback(() => {
@@ -241,7 +342,7 @@ export default function CalendarScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 152 },
+          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
         ]}
       >
         {/* Clean Header reflecting active Calendar Mode */}
@@ -252,7 +353,7 @@ export default function CalendarScreen() {
             </Text>
             <Text style={[styles.screenSubtitle, { color: palette.muted }]}>
               {calendarMode === 'finance'
-                ? `Ödeme & Harcama · ${formatCurrencyTRY(monthlyRecurringTotal)}`
+                ? `Ödeme & Harcama · ${formatCurrency(monthlyRecurringTotal, state.currency)}`
                 : `Zincir Takvimi · ${completedChainDaysInMonth} gün tamamlandı`}
             </Text>
           </View>
@@ -289,122 +390,100 @@ export default function CalendarScreen() {
             ))}
           </View>
 
-          {weeks.map((week, wIdx) => (
-            <View
-              key={`week_${wIdx}`}
-              style={[
-                styles.weekRow,
-                wIdx < weeks.length - 1 && {
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: palette.gridLine,
-                },
-              ]}
-            >
-              {week.map((day, dIdx) => {
-                const isLastCol = dIdx === 6;
-                if (day === null) {
+          {/* Keep both mode grids mounted so switching Harcama <-> Zincir is 0ms display toggle with zero view mount/unmount */}
+          <View style={calendarMode !== 'finance' && styles.hiddenPane}>
+            {weeks.map((week, wIdx) => (
+              <View
+                key={`fin_week_${wIdx}`}
+                style={[
+                  styles.weekRow,
+                  wIdx < weeks.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: palette.gridLine,
+                  },
+                ]}
+              >
+                {week.map((day, dIdx) => {
+                  const isLastCol = dIdx === 6;
+                  if (day === null) {
+                    return (
+                      <View
+                        key={`fin_empty_${wIdx}_${dIdx}`}
+                        style={[
+                          styles.gridCell,
+                          !isLastCol && {
+                            borderRightWidth: StyleSheet.hairlineWidth,
+                            borderRightColor: palette.gridLine,
+                          },
+                        ]}
+                      />
+                    );
+                  }
+
+                  const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                   return (
-                    <View
-                      key={`empty_${wIdx}_${dIdx}`}
-                      style={[
-                        styles.gridCell,
-                        !isLastCol && {
-                          borderRightWidth: StyleSheet.hairlineWidth,
-                          borderRightColor: palette.gridLine,
-                        },
-                      ]}
+                    <CalendarDayCell
+                      key={dKey}
+                      day={day}
+                      isLastCol={isLastCol}
+                      isToday={dKey === todayKey}
+                      isSelected={day === clampedDay}
+                      pills={financePillsByDay.get(day) ?? EMPTY_PILLS}
+                      palette={palette}
+                      onSelectDay={setSelectedDay}
                     />
                   );
-                }
+                })}
+              </View>
+            ))}
+          </View>
 
-                const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                const isToday = dKey === todayKey;
-                const isSelected = day === clampedDay;
-                const pills = pillsByDay.get(day) ?? [];
-                const visiblePills = pills.slice(0, 2);
-                const overflowCount = pills.length - visiblePills.length;
-
-                return (
-                  <Pressable
-                    key={dKey}
-                    onPress={() => setSelectedDay(day)}
-                    style={[
-                      styles.gridCell,
-                      !isLastCol && {
-                        borderRightWidth: StyleSheet.hairlineWidth,
-                        borderRightColor: palette.gridLine,
-                      },
-                      isSelected && { backgroundColor: palette.blueSoft },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.dayNumPill,
-                        isToday && { backgroundColor: palette.blue },
-                      ]}
-                    >
-                      <Text
+          <View style={calendarMode !== 'habits' && styles.hiddenPane}>
+            {weeks.map((week, wIdx) => (
+              <View
+                key={`hab_week_${wIdx}`}
+                style={[
+                  styles.weekRow,
+                  wIdx < weeks.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: palette.gridLine,
+                  },
+                ]}
+              >
+                {week.map((day, dIdx) => {
+                  const isLastCol = dIdx === 6;
+                  if (day === null) {
+                    return (
+                      <View
+                        key={`hab_empty_${wIdx}_${dIdx}`}
                         style={[
-                          styles.dayNumText,
-                          {
-                            color: isToday
-                              ? '#FFFFFF'
-                              : isSelected
-                              ? palette.blue
-                              : palette.inkSecondary,
+                          styles.gridCell,
+                          !isLastCol && {
+                            borderRightWidth: StyleSheet.hairlineWidth,
+                            borderRightColor: palette.gridLine,
                           },
-                          (isToday || isSelected) && { fontWeight: '800' },
                         ]}
-                      >
-                        {day}
-                      </Text>
-                    </View>
+                      />
+                    );
+                  }
 
-                    <View style={styles.cellEvents}>
-                      {visiblePills.map((p) => {
-                        let pillBg = palette.surfaceSoft;
-                        let pillText = palette.inkSecondary;
-
-                        if (p.kind === 'recurring') {
-                          pillBg = p.paid ? palette.emeraldBg : palette.blue;
-                          pillText = p.paid ? palette.emerald : '#FFFFFF';
-                        } else if (p.kind === 'habit') {
-                          pillBg = palette.emeraldBg;
-                          pillText = palette.emerald;
-                        } else if (p.kind === 'expense') {
-                          pillBg = palette.roseSoft;
-                          pillText = palette.rose;
-                        }
-
-                        return (
-                          <View
-                            key={p.id}
-                            style={[styles.eventPill, { backgroundColor: pillBg }]}
-                          >
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.eventPillText,
-                                { color: pillText },
-                                p.paid && styles.strikeText,
-                              ]}
-                            >
-                              {p.label}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                      {overflowCount > 0 && (
-                        <Text style={[styles.moreText, { color: palette.muted }]}>
-                          +{overflowCount}
-                        </Text>
-                      )}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))}
+                  const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                  return (
+                    <CalendarDayCell
+                      key={dKey}
+                      day={day}
+                      isLastCol={isLastCol}
+                      isToday={dKey === todayKey}
+                      isSelected={day === clampedDay}
+                      pills={habitPillsByDay.get(day) ?? EMPTY_PILLS}
+                      palette={palette}
+                      onSelectDay={setSelectedDay}
+                    />
+                  );
+                })}
+              </View>
+            ))}
+          </View>
         </View>
 
         {/* FULL-WIDTH MONTH NAVIGATION BAR DIRECTLY BELOW CALENDAR */}
@@ -419,17 +498,23 @@ export default function CalendarScreen() {
             onPress={goPrevMonth}
             style={({ pressed }) => [
               styles.bottomMonthBtn,
-              { backgroundColor: palette.surfaceSoft },
+              {
+                backgroundColor: palette.surfaceSoft,
+                borderColor: palette.borderSoft,
+              },
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="chevron-back" size={17} color={palette.inkSecondary} />
+            <Ionicons name="chevron-back" size={16} color={palette.inkSecondary} />
             <Text style={[styles.bottomMonthBtnText, { color: palette.inkSecondary }]}>
               {MONTHS_TR[(month + 11) % 12]}
             </Text>
           </Pressable>
 
-          <Text style={[styles.bottomMonthCurrent, { color: palette.ink }]}>
+          <Text
+            maxFontSizeMultiplier={1.1}
+            style={[styles.bottomMonthCurrent, { color: palette.ink }]}
+          >
             {MONTHS_TR[month]} {year}
           </Text>
 
@@ -437,14 +522,17 @@ export default function CalendarScreen() {
             onPress={goNextMonth}
             style={({ pressed }) => [
               styles.bottomMonthBtn,
-              { backgroundColor: palette.surfaceSoft },
+              {
+                backgroundColor: palette.surfaceSoft,
+                borderColor: palette.borderSoft,
+              },
               pressed && styles.pressed,
             ]}
           >
             <Text style={[styles.bottomMonthBtnText, { color: palette.inkSecondary }]}>
               {MONTHS_TR[(month + 1) % 12]}
             </Text>
-            <Ionicons name="chevron-forward" size={17} color={palette.inkSecondary} />
+            <Ionicons name="chevron-forward" size={16} color={palette.inkSecondary} />
           </Pressable>
         </View>
 
@@ -469,7 +557,8 @@ export default function CalendarScreen() {
             </View>
           </View>
 
-          {calendarMode === 'finance' ? (
+          {/* Keep both mode detail panes mounted so AnimatedCheckCircle SVGs never remount on mode switch */}
+          <View style={calendarMode !== 'finance' && styles.hiddenPane}>
             <>
               {dayRecurring.length > 0 && (
                 <View style={{ gap: 8, marginTop: 12 }}>
@@ -480,13 +569,14 @@ export default function CalendarScreen() {
                     const isPaid = rec.paidMonths.includes(monthKey);
                     const cat = getCategoryById(rec.category);
                     return (
-                      <View
+                      <SoftEnterView
                         key={rec.id}
+                        animate={rec.id === lastAddedId}
                         style={[
                           styles.recurringRow,
                           {
                             backgroundColor: isPaid ? palette.surfaceTint : palette.amberBg,
-                            borderColor: isPaid ? palette.border : palette.amberBorder,
+                            borderColor: isPaid ? palette.emeraldBorder : palette.amberBorder,
                           },
                         ]}
                       >
@@ -513,7 +603,7 @@ export default function CalendarScreen() {
                             {rec.title}
                           </Text>
                           <Text style={[styles.recSub, { color: palette.muted }]}>
-                            Her ayın {rec.dayOfMonth}. günü · {formatCurrencyTRY(rec.amount)}
+                            Her ayın {rec.dayOfMonth}. günü · {formatCurrency(rec.amount, state.currency)}
                           </Text>
                         </View>
                         <Pressable
@@ -536,7 +626,7 @@ export default function CalendarScreen() {
                             {isPaid ? 'Ödendi' : 'Öde'}
                           </Text>
                         </Pressable>
-                      </View>
+                      </SoftEnterView>
                     );
                   })}
                 </View>
@@ -561,7 +651,7 @@ export default function CalendarScreen() {
                           </Text>
                         </View>
                         <Text style={[styles.dayExpenseAmt, { color: palette.rose }]}>
-                          -{formatCurrencyTRY(ex.amount)}
+                          -{formatCurrency(ex.amount, state.currency)}
                         </Text>
                       </View>
                     );
@@ -575,7 +665,9 @@ export default function CalendarScreen() {
                 </Text>
               )}
             </>
-          ) : (
+          </View>
+
+          <View style={calendarMode !== 'habits' && styles.hiddenPane}>
             <View style={{ gap: 8, marginTop: 12 }}>
               <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
                 GÜNÜN ZİNCİR HALKALARI
@@ -597,7 +689,7 @@ export default function CalendarScreen() {
                       styles.habitCalRow,
                       {
                         backgroundColor: isDone ? palette.emeraldBg : palette.surfaceTint,
-                        borderColor: isDone ? palette.border : palette.borderSoft,
+                        borderColor: isDone ? palette.emeraldBorder : palette.borderSoft,
                       },
                     ]}
                   >
@@ -650,7 +742,7 @@ export default function CalendarScreen() {
               })
               )}
             </View>
-          )}
+          </View>
         </View>
       </ScrollView>
 
@@ -670,35 +762,68 @@ export default function CalendarScreen() {
           pressed && styles.modeFabPressed,
         ]}
       >
-        <BlurView
-          intensity={Platform.OS === 'ios' ? 70 : 50}
-          tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-          experimentalBlurMethod="dimezisBlurView"
-          style={[
-            styles.modeFabShell,
-            {
-              borderColor: isDark
-                ? 'rgba(96, 165, 250, 0.62)'
-                : 'rgba(0, 122, 255, 0.44)',
-            },
-          ]}
-        >
-          <LinearGradient
-            colors={switcherGradient}
-            start={{ x: 0.15, y: 0 }}
-            end={{ x: 0.85, y: 1 }}
-            style={styles.modeFabGrad}
+        {Platform.OS === 'ios' ? (
+          <BlurView
+            intensity={65}
+            tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+            style={[
+              styles.modeFabShell,
+              {
+                borderColor: isDark
+                  ? 'rgba(96, 165, 250, 0.62)'
+                  : 'rgba(0, 122, 255, 0.44)',
+              },
+            ]}
           >
-            <Ionicons
-              name={calendarMode === 'finance' ? 'link-outline' : 'wallet-outline'}
-              size={24}
-              color={isDark ? '#BAE6FD' : '#005CE6'}
-            />
-          </LinearGradient>
-        </BlurView>
+            <LinearGradient
+              colors={switcherGradient}
+              start={{ x: 0.15, y: 0 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.modeFabGrad}
+            >
+              <Ionicons
+                name={calendarMode === 'finance' ? 'link-outline' : 'wallet-outline'}
+                size={24}
+                color={isDark ? '#BAE6FD' : '#005CE6'}
+              />
+            </LinearGradient>
+          </BlurView>
+        ) : (
+          <View
+            style={[
+              styles.modeFabShell,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(24, 54, 108, 0.94)'
+                  : 'rgba(232, 244, 255, 0.96)',
+                borderColor: isDark
+                  ? 'rgba(96, 165, 250, 0.62)'
+                  : 'rgba(0, 122, 255, 0.44)',
+              },
+            ]}
+          >
+            <LinearGradient
+              colors={switcherGradient}
+              start={{ x: 0.15, y: 0 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.modeFabGrad}
+            >
+              <Ionicons
+                name={calendarMode === 'finance' ? 'link-outline' : 'wallet-outline'}
+                size={24}
+                color={isDark ? '#BAE6FD' : '#005CE6'}
+              />
+            </LinearGradient>
+          </View>
+        )}
       </Pressable>
     </LinearGradient>
   );
+});
+
+export default function CalendarScreen() {
+  const store = useFocusedStore();
+  return <CalendarScreenContent store={store} />;
 }
 
 const styles = StyleSheet.create({
@@ -717,12 +842,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   screenTitle: {
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 26,
+    fontFamily: FONTS.pageTitle,
     letterSpacing: -0.5,
   },
   screenSubtitle: {
     fontSize: 13,
+    fontFamily: FONTS.bodyMedium,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
@@ -737,7 +863,7 @@ const styles = StyleSheet.create({
   },
   countChipText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   calendarShell: {
     borderRadius: 24,
@@ -759,9 +885,13 @@ const styles = StyleSheet.create({
   weekRow: {
     flexDirection: 'row',
   },
+  hiddenPane: {
+    display: 'none',
+  },
   gridCell: {
     flex: 1,
-    minHeight: 74,
+    height: 78,
+    overflow: 'hidden',
     paddingTop: 5,
     paddingHorizontal: 2.5,
     paddingBottom: 4,
@@ -778,7 +908,8 @@ const styles = StyleSheet.create({
   },
   dayNumText: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
+    textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
   cellEvents: {
@@ -818,19 +949,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
     borderRadius: 13,
-    minWidth: 96,
+    borderWidth: 1,
+    minWidth: 84,
   },
   bottomMonthBtnText: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   bottomMonthCurrent: {
     fontSize: 13.5,
-    fontWeight: '800',
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
     textAlign: 'center',
     flex: 1,
   },
@@ -847,10 +982,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    flexShrink: 1,
+    fontSize: 16,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   habitChip: {
     paddingHorizontal: 10,
@@ -859,11 +998,11 @@ const styles = StyleSheet.create({
   },
   habitChipText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   sectionLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     letterSpacing: 0.5,
   },
   recurringRow: {

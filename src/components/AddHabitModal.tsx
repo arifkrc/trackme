@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
-import { useAppStore } from '@/store/AppContext';
+import { useTheme } from '@/store/AppContext';
+import { FONTS } from '@/theme/typography';
 import type { HabitFrequency, HabitType } from '@/types/app';
+import { triggerSoftLayout } from '@/utils/softMotion';
 
 interface AddHabitModalProps {
   visible: boolean;
@@ -17,14 +21,19 @@ interface AddHabitModalProps {
   }) => void;
 }
 
+const TYPE_OPTIONS: { id: HabitType; label: string }[] = [
+  { id: 'habit', label: 'Alışkanlık' },
+  { id: 'routine', label: 'Rutin Zinciri' },
+];
+
 const FREQ_OPTIONS: { id: HabitFrequency; label: string }[] = [
   { id: 'daily', label: 'Günlük' },
   { id: 'weekly', label: 'Haftalık' },
   { id: 'monthly', label: 'Aylık' },
 ];
 
-export function AddHabitModal({ visible, onClose, onSubmit }: AddHabitModalProps) {
-  const { palette } = useAppStore();
+function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) {
+  const { palette } = useTheme();
   const [type, setType] = useState<HabitType>('habit');
   const [frequency, setFrequency] = useState<HabitFrequency>('daily');
   const [title, setTitle] = useState('');
@@ -60,65 +69,32 @@ export function AddHabitModal({ visible, onClose, onSubmit }: AddHabitModalProps
         </Pressable>
       </View>
 
-      {/* Type: Alışkanlık vs Rutin Zinciri */}
-      <View style={[styles.segmentRow, { backgroundColor: palette.surfaceSoft }]}>
-        <Pressable
-          onPress={() => setType('habit')}
-          style={[
-            styles.segmentBtn,
-            type === 'habit' && { backgroundColor: palette.surface },
-          ]}
-        >
-          <Text
-            style={[
-              styles.segmentText,
-              { color: type === 'habit' ? palette.blue : palette.muted },
-            ]}
-          >
-            Alışkanlık
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setType('routine')}
-          style={[
-            styles.segmentBtn,
-            type === 'routine' && { backgroundColor: palette.surface },
-          ]}
-        >
-          <Text
-            style={[
-              styles.segmentText,
-              { color: type === 'routine' ? palette.blue : palette.muted },
-            ]}
-          >
-            Rutin Zinciri
-          </Text>
-        </Pressable>
-      </View>
+      {/* Type: Alışkanlık vs Rutin Zinciri (sliding pill + smooth field reveal) */}
+      <SoftSegmentedControl
+        options={TYPE_OPTIONS}
+        value={type}
+        onChange={(next) => {
+          triggerSoftLayout(260);
+          setType(next);
+        }}
+        fontSize={12.5}
+        verticalPadding={8.5}
+        style={styles.segmentWrap}
+      />
 
-      {/* Frequency: Günlük | Haftalık | Aylık */}
+      {/* Frequency: Günlük | Haftalık | Aylık (sliding pill + smooth hint reveal) */}
       <Text style={[styles.label, { color: palette.inkSecondary }]}>Tekrar Sıklığı</Text>
-      <View style={[styles.segmentRow, { backgroundColor: palette.surfaceSoft }]}>
-        {FREQ_OPTIONS.map((opt) => (
-          <Pressable
-            key={opt.id}
-            onPress={() => setFrequency(opt.id)}
-            style={[
-              styles.segmentBtn,
-              frequency === opt.id && { backgroundColor: palette.surface },
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                { color: frequency === opt.id ? palette.blue : palette.muted },
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <SoftSegmentedControl
+        options={FREQ_OPTIONS}
+        value={frequency}
+        onChange={(next) => {
+          triggerSoftLayout(240);
+          setFrequency(next);
+        }}
+        fontSize={12.5}
+        verticalPadding={8.5}
+        style={styles.segmentWrap}
+      />
 
       {frequency !== 'daily' && (
         <Text style={[styles.helperHint, { color: palette.muted }]}>
@@ -188,6 +164,8 @@ export function AddHabitModal({ visible, onClose, onSubmit }: AddHabitModalProps
   );
 }
 
+export const AddHabitModal = React.memo(AddHabitModalInner);
+
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
@@ -196,8 +174,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   closeBtn: {
     width: 30,
@@ -206,22 +185,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  segmentRow: {
-    flexDirection: 'row',
-    borderRadius: 16,
-    padding: 4,
-    gap: 5,
+  segmentWrap: {
     marginBottom: 12,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 8.5,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  segmentText: {
-    fontSize: 12.5,
-    fontWeight: '600',
   },
   helperHint: {
     fontSize: 11.5,
@@ -231,7 +196,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     marginBottom: 6,
   },
   input: {
@@ -240,6 +205,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 14,
+    fontFamily: FONTS.bodyMedium,
     marginBottom: 12,
   },
   submitBtn: {
@@ -251,7 +217,10 @@ const styles = StyleSheet.create({
   submitText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    width: '100%',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   pressed: {
     opacity: 0.88,

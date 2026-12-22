@@ -14,12 +14,13 @@ import { Platform } from 'react-native';
 import { getPalette, type ThemeMode, type ThemePalette } from '@/theme/colors';
 import type {
   AppPersistedState,
+  CurrencyCode,
   ExpenseCategoryId,
   GoalPeriod,
   HabitFrequency,
   HabitType,
 } from '@/types/app';
-import { addDays, getTodayDate, toDateKey, toMonthKey } from '@/utils/dates';
+import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
 
 const STORAGE_KEY = 'metracker_expo_state_v1';
 
@@ -36,7 +37,8 @@ function triggerHaptic(kind: 'light' | 'medium' | 'success' = 'light') {
 
 export function createEmptyState(
   userName: string,
-  themeMode: ThemeMode = 'dark'
+  themeMode: ThemeMode = 'dark',
+  currency: CurrencyCode = 'TRY'
 ): AppPersistedState {
   return {
     habits: [],
@@ -49,8 +51,10 @@ export function createEmptyState(
     recurringPayments: [],
     paymentGroups: [],
     userName: userName.trim() || 'Kullanıcı',
+    hasCompletedOnboarding: true,
     reminders: [],
     themeMode,
+    currency,
   };
 }
 
@@ -199,11 +203,13 @@ export function createInitialSeedState(): AppPersistedState {
     ],
     paymentGroups: ['YouTube', 'Apple'],
     userName: 'Arif K.',
+    hasCompletedOnboarding: false,
     reminders: [
       { id: 'rem_1', label: 'Sabah', time: '09:00', enabled: true },
       { id: 'rem_2', label: 'Akşam', time: '21:00', enabled: true },
     ],
     themeMode: 'dark',
+    currency: 'TRY',
   };
 }
 
@@ -235,12 +241,21 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-interface AppContextValue {
+type AppActionsValue = Omit<
+  AppContextValue,
+  'state' | 'palette' | 'isHydrated' | 'lastAddedId' | 'setThemeMode' | 'toggleThemeMode'
+>;
+
+const AppActionsContext = createContext<AppActionsValue | null>(null);
+
+export interface AppContextValue {
   state: AppPersistedState;
   palette: ThemePalette;
   isHydrated: boolean;
+  lastAddedId: string | null;
   setThemeMode: (mode: ThemeMode) => void;
   toggleThemeMode: () => void;
+  setCurrency: (currency: CurrencyCode) => void;
   toggleHabitCompletion: (dateKey: string, habitId: string) => void;
   toggleRoutineStep: (dateKey: string, habitId: string, stepIndex: number) => void;
   addHabit: (params: {
@@ -291,6 +306,7 @@ interface AppContextValue {
   deleteReminder: (reminderId: string) => void;
   resetWithFreshUser: (userName: string) => Promise<void>;
   resetDemoData: () => Promise<void>;
+  completeOnboarding: (userName?: string) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -298,7 +314,17 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppPersistedState>(() => createInitialSeedState());
   const [isHydrated, setIsHydrated] = useState(false);
+  const [lastAddedId, setLastAddedId] = useState<string | null>(null);
+  const lastAddedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeModal, setActiveModalRaw] = useState<ActiveModalType>('none');
+
+  const markJustAdded = useCallback((id: string) => {
+    if (lastAddedTimerRef.current) clearTimeout(lastAddedTimerRef.current);
+    setLastAddedId(id);
+    lastAddedTimerRef.current = setTimeout(() => {
+      setLastAddedId((curr) => (curr === id ? null : curr));
+    }, 850);
+  }, []);
   const [editingRecurringId, setEditingRecurringId] = useState<string | null>(null);
   const [prefillParentTitle, setPrefillParentTitle] = useState('');
 
@@ -345,6 +371,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const setCurrency = useCallback((currency: CurrencyCode) => {
+    triggerHaptic('light');
+    setState((prev) => ({ ...prev, currency }));
+  }, []);
+
   const themeValue = useMemo<ThemeContextValue>(
     () => ({ palette, setThemeMode, toggleThemeMode }),
     [palette, setThemeMode, toggleThemeMode]
@@ -360,6 +391,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setState((prev) => ({
             ...prev,
             ...parsed,
+            // Existing persisted users from prior builds shouldn't be forced through first-launch setup again
+            hasCompletedOnboarding:
+              typeof parsed.hasCompletedOnboarding === 'boolean'
+                ? parsed.hasCompletedOnboarding
+                : true,
             reminders: Array.isArray(parsed.reminders) ? parsed.reminders : prev.reminders,
             paymentGroups: Array.isArray(parsed.paymentGroups)
               ? parsed.paymentGroups
@@ -367,6 +403,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             goalHistory: Array.isArray(parsed.goalHistory)
               ? parsed.goalHistory
               : prev.goalHistory,
+            currency: parsed.currency ?? prev.currency,
           }));
         }
       })
@@ -475,12 +512,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!title) return;
       triggerHaptic('medium');
       const frequency = params.frequency ?? 'daily';
+      const newId = `h_${Date.now()}`;
+      markJustAdded(newId);
       setState((prev) => ({
         ...prev,
         habits: [
           ...prev.habits,
           {
-            id: `h_${Date.now()}`,
+            id: newId,
             title,
             type: params.type,
             frequency,
@@ -504,7 +543,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
     },
-    []
+    [markJustAdded]
   );
 
   const deleteHabit = useCallback((habitId: string) => {
@@ -520,12 +559,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const title = params.title.trim();
       if (!title) return;
       triggerHaptic('medium');
+      const newId = `g_${Date.now()}`;
+      markJustAdded(newId);
       setState((prev) => ({
         ...prev,
         goals: [
           ...prev.goals,
           {
-            id: `g_${Date.now()}`,
+            id: newId,
             title,
             period: params.period,
             current: 0,
@@ -535,7 +576,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
     },
-    []
+    [markJustAdded]
   );
 
   const incrementGoal = useCallback((goalId: string) => {
@@ -649,13 +690,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       triggerHaptic('success');
       const today = getTodayDate();
       const date = params.date ?? toDateKey(today);
-      const monthKey = toMonthKey(today.getFullYear(), today.getMonth());
+      const targetDate = params.date ? parseDateKey(params.date) : today;
+      const monthKey = toMonthKey(targetDate.getFullYear(), targetDate.getMonth());
+      const newExpId = `exp_${Date.now()}`;
+      markJustAdded(newExpId);
 
       setState((prev) => ({
         ...prev,
         expenses: [
           {
-            id: `exp_${Date.now()}`,
+            id: newExpId,
             title: params.title.trim(),
             amount: params.amount,
             category: params.category,
@@ -670,7 +714,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 id: `rec_${Date.now()}`,
                 title: params.title.trim(),
                 amount: params.amount,
-                dayOfMonth: today.getDate(),
+                dayOfMonth: targetDate.getDate(),
                 category: params.category,
                 paidMonths: [monthKey],
               },
@@ -678,7 +722,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : prev.recurringPayments,
       }));
     },
-    []
+    [markJustAdded]
   );
 
   const deleteExpense = useCallback((expenseId: string) => {
@@ -703,6 +747,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const cleanDay = Math.min(31, Math.max(1, Math.round(params.dayOfMonth)));
       const cleanParentTitle = params.parentTitle?.trim() ?? '';
       triggerHaptic('success');
+      const newRecId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      markJustAdded(newRecId);
 
       setState((prev) => {
         let nextList = [...prev.recurringPayments];
@@ -738,7 +784,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           recurringPayments: [
             ...nextList,
             {
-              id: `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+              id: newRecId,
               title: cleanTitle,
               amount: params.amount,
               dayOfMonth: cleanDay,
@@ -750,7 +796,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    []
+    [markJustAdded]
   );
 
   const updateRecurringPayment = useCallback(
@@ -875,14 +921,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const label = params.label.trim() || 'Hatırlatıcı';
     const time = params.time.trim() || '13:00';
     triggerHaptic('medium');
+    const newId = `rem_${Date.now()}`;
+    markJustAdded(newId);
     setState((prev) => ({
       ...prev,
       reminders: [
         ...prev.reminders,
-        { id: `rem_${Date.now()}`, label, time, enabled: true },
+        { id: newId, label, time, enabled: true },
       ].sort((a, b) => a.time.localeCompare(b.time)),
     }));
-  }, []);
+  }, [markJustAdded]);
 
   const toggleReminder = useCallback((reminderId: string) => {
     triggerHaptic('light');
@@ -904,14 +952,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const resetWithFreshUser = useCallback(async (userName: string) => {
     triggerHaptic('success');
-    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
-    setState((prev) => createEmptyState(userName, prev.themeMode));
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setState((prev) => {
+      const fresh = createEmptyState(userName, prev.themeMode, prev.currency);
+      // Persist immediately so closing the app right after reset never re-seeds demo data
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(fresh)).catch(() => {});
+      return fresh;
+    });
   }, []);
 
   const resetDemoData = useCallback(async () => {
     triggerHaptic('medium');
-    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
-    setState(createInitialSeedState());
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const seed = createInitialSeedState();
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(seed)).catch(() => {});
+    setState(seed);
+  }, []);
+
+  const completeOnboarding = useCallback((userName?: string) => {
+    triggerHaptic('success');
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setState((prev) => {
+      const cleaned = userName?.trim() || prev.userName;
+      // Clear mock/demo data once first-launch onboarding finishes so the user starts clean
+      const next = createEmptyState(cleaned, prev.themeMode, prev.currency);
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
   }, []);
 
   const value = useMemo<AppContextValue>(
@@ -919,8 +986,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       state,
       palette,
       isHydrated,
+      lastAddedId,
       setThemeMode,
       toggleThemeMode,
+      setCurrency,
       toggleHabitCompletion,
       toggleRoutineStep,
       addHabit,
@@ -945,13 +1014,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       resetWithFreshUser,
       resetDemoData,
+      completeOnboarding,
     }),
     [
       state,
       palette,
       isHydrated,
+      lastAddedId,
       setThemeMode,
       toggleThemeMode,
+      setCurrency,
       toggleHabitCompletion,
       toggleRoutineStep,
       addHabit,
@@ -976,16 +1048,86 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       resetWithFreshUser,
       resetDemoData,
+      completeOnboarding,
+    ]
+  );
+
+  const actionsValue = useMemo<AppActionsValue>(
+    () => ({
+      setCurrency,
+      toggleHabitCompletion,
+      toggleRoutineStep,
+      addHabit,
+      deleteHabit,
+      addGoal,
+      incrementGoal,
+      resetGoal,
+      resetGoalsByPeriod,
+      deleteGoal,
+      addIncome,
+      deleteIncome,
+      addExpense,
+      deleteExpense,
+      addRecurringPayment,
+      updateRecurringPayment,
+      toggleRecurringPaid,
+      deleteRecurringPayment,
+      addPaymentGroup,
+      deletePaymentGroup,
+      addReminder,
+      toggleReminder,
+      deleteReminder,
+      resetWithFreshUser,
+      resetDemoData,
+      completeOnboarding,
+    }),
+    [
+      setCurrency,
+      toggleHabitCompletion,
+      toggleRoutineStep,
+      addHabit,
+      deleteHabit,
+      addGoal,
+      incrementGoal,
+      resetGoal,
+      resetGoalsByPeriod,
+      deleteGoal,
+      addIncome,
+      deleteIncome,
+      addExpense,
+      deleteExpense,
+      addRecurringPayment,
+      updateRecurringPayment,
+      toggleRecurringPaid,
+      deleteRecurringPayment,
+      addPaymentGroup,
+      deletePaymentGroup,
+      addReminder,
+      toggleReminder,
+      deleteReminder,
+      resetWithFreshUser,
+      resetDemoData,
+      completeOnboarding,
     ]
   );
 
   return (
     <ThemeContext.Provider value={themeValue}>
-      <AppContext.Provider value={value}>
-        <ModalContext.Provider value={modalValue}>{children}</ModalContext.Provider>
-      </AppContext.Provider>
+      <AppActionsContext.Provider value={actionsValue}>
+        <AppContext.Provider value={value}>
+          <ModalContext.Provider value={modalValue}>{children}</ModalContext.Provider>
+        </AppContext.Provider>
+      </AppActionsContext.Provider>
     </ThemeContext.Provider>
   );
+}
+
+export function useAppActions(): AppActionsValue {
+  const ctx = useContext(AppActionsContext);
+  if (!ctx) {
+    throw new Error('useAppActions must be used inside AppProvider');
+  }
+  return ctx;
 }
 
 export function useTheme(): ThemeContextValue {

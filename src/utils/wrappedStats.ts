@@ -1,6 +1,7 @@
 import {
   getCategoryById,
   type AppPersistedState,
+  type CurrencyCode,
   type ExpenseCategory,
   type ExpenseCategoryId,
   type GoalArchiveEntry,
@@ -9,7 +10,7 @@ import {
 import { getCompletionRatio } from '@/utils/chainStats';
 import {
   addDays,
-  formatCurrencyTRY,
+  formatCurrency,
   getTodayDate,
   MONTHS_TR,
   parseDateKey,
@@ -201,12 +202,16 @@ export function computeWrappedReport(
   };
 }
 
-export function buildWrappedShareText(report: WrappedReport, userName: string): string {
+export function buildWrappedShareText(
+  report: WrappedReport,
+  userName: string,
+  currency: CurrencyCode = 'TRY'
+): string {
   return [
     `MeTracker Wrapped · ${report.periodTitle} (${userName})`,
     `Zincir Skoru: ${report.avgScore}/100 · Tamamlanan: ${report.completedDays} gün · En Uzun Seri: ${report.longestStreak} gün`,
     `En Güçlü Gün: ${report.bestWeekdayLabel} (%${report.bestWeekdayPct})`,
     `En İstikrarlı Alışkanlık: ${report.topHabitTitle} (${report.topHabitCount} kez)`,
-    `Finans: Gider ${formatCurrencyTRY(report.totalExpense)} · Tasarruf Oranı %${report.savingsRatePct}`,
+    `Finans: Gider ${formatCurrency(report.totalExpense, currency)} · Tasarruf Oranı %${report.savingsRatePct}`,
   ].join('\n');
 }

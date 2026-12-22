@@ -1,5 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,20 +18,37 @@ import { AddGoalModal } from '@/components/AddGoalModal';
 import { AddHabitModal } from '@/components/AddHabitModal';
 import { AddRecurringModal } from '@/components/AddRecurringModal';
 import { LiquidGlassDock } from '@/components/LiquidGlassDock';
-import { useAppStore, useModalStore } from '@/store/AppContext';
+import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { getTodayDate } from '@/utils/dates';
 
-export default function TabLayout() {
+type TabBarFn = NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>;
+type TabScreenOptions = NonNullable<React.ComponentProps<typeof Tabs>['screenOptions']>;
+
+// Module-level stable tabBar renderer & directional slide transition timing
+const renderDockTabBar: TabBarFn = (props) => <LiquidGlassDock {...props} />;
+const TAB_TRANSITION_SPEC = {
+  animation: 'timing' as const,
+  config: {
+    duration: 320,
+    easing: Easing.bezier(0.22, 1, 0.36, 1),
+  },
+};
+
+/**
+ * Isolated overlay subscribing ONLY to ModalContext, ThemeContext, and stable AppActions.
+ * Opening menus/modals or mutating habits/finance NEVER re-renders <Tabs> or inactive screens!
+ */
+function GlobalModalsOverlay() {
   const insets = useSafeAreaInsets();
+  const { palette } = useTheme();
   const {
-    palette,
     addHabit,
     addGoal,
     addExpense,
     addRecurringPayment,
     updateRecurringPayment,
     deleteRecurringPayment,
-  } = useAppStore();
+  } = useAppActions();
   const { activeModal, setActiveModal, editingRecurringId, prefillParentTitle } =
     useModalStore();
 
@@ -98,24 +124,12 @@ export default function TabLayout() {
     }
   }, [isQuickMenuOpen, keepMenuMounted, menuOpacity, menuScale, menuY]);
 
-  const todayDay = getTodayDate().getDate();
+  const closeModal = useCallback(() => setActiveModal('none'), [setActiveModal]);
+  const todayDay = useMemo(() => getTodayDate().getDate(), []);
   const isDark = palette.mode === 'dark';
 
   return (
-    <View style={styles.root}>
-      <Tabs
-        screenOptions={{
-          headerShown: false,
-        }}
-        tabBar={(props) => <LiquidGlassDock {...props} />}
-      >
-        <Tabs.Screen name="index" options={{ title: 'Zincir' }} />
-        <Tabs.Screen name="finance" options={{ title: 'Harcama' }} />
-        <Tabs.Screen name="calendar" options={{ title: 'Takvim' }} />
-        <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
-      </Tabs>
-
-      {/* Instant Quick-Add Popover with gentle stationary dim backdrop */}
+    <>
       {(keepMenuMounted || isQuickMenuOpen) && (
         <View style={styles.popoverOverlay} pointerEvents="box-none">
           <Animated.View
@@ -130,10 +144,7 @@ export default function TabLayout() {
               },
             ]}
           />
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setActiveModal('none')}
-          />
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeModal} />
           <Animated.View
             style={[
               styles.menuCard,
@@ -212,21 +223,20 @@ export default function TabLayout() {
         </View>
       )}
 
-      {/* Global SoftSheet Modals */}
       <AddHabitModal
         visible={activeModal === 'habit'}
-        onClose={() => setActiveModal('none')}
+        onClose={closeModal}
         onSubmit={addHabit}
       />
       <AddGoalModal
         visible={activeModal === 'goal'}
         defaultPeriod="weekly"
-        onClose={() => setActiveModal('none')}
+        onClose={closeModal}
         onSubmit={addGoal}
       />
       <AddExpenseModal
         visible={activeModal === 'expense'}
-        onClose={() => setActiveModal('none')}
+        onClose={closeModal}
         onSubmit={addExpense}
       />
       <AddRecurringModal
@@ -234,11 +244,51 @@ export default function TabLayout() {
         defaultDay={todayDay}
         editingId={editingRecurringId}
         prefillParentTitle={prefillParentTitle}
-        onClose={() => setActiveModal('none')}
+        onClose={closeModal}
         onSubmit={addRecurringPayment}
         onUpdate={updateRecurringPayment}
         onDelete={deleteRecurringPayment}
       />
+    </>
+  );
+}
+
+export default function TabLayout() {
+  const { width: screenWidth } = useWindowDimensions();
+
+  // Directional horizontal slide:
+  // Moving right in dock (e.g. Zincir -> Harcama): new screen slides right-to-left (+W -> 0), old slides left (0 -> -W)
+  // Moving left in dock (e.g. Harcama -> Zincir): new screen slides left-to-right (-W -> 0), old slides right (0 -> +W)
+  const screenOptions = useMemo<TabScreenOptions>(
+    () => ({
+      headerShown: false,
+      lazy: false,
+      transitionSpec: TAB_TRANSITION_SPEC,
+      sceneStyleInterpolator: ({ current }) => ({
+        sceneStyle: {
+          transform: [
+            {
+              translateX: current.progress.interpolate({
+                inputRange: [-1, 0, 1],
+                outputRange: [-screenWidth, 0, screenWidth],
+              }),
+            },
+          ],
+        },
+      }),
+    }),
+    [screenWidth]
+  );
+
+  return (
+    <View style={styles.root}>
+      <Tabs screenOptions={screenOptions} tabBar={renderDockTabBar}>
+        <Tabs.Screen name="index" options={{ title: 'Zincir' }} />
+        <Tabs.Screen name="finance" options={{ title: 'Harcama' }} />
+        <Tabs.Screen name="calendar" options={{ title: 'Takvim' }} />
+        <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
+      </Tabs>
+      <GlobalModalsOverlay />
     </View>
   );
 }

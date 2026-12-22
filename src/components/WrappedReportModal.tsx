@@ -1,20 +1,25 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Sharing from 'expo-sharing';
+import { captureRef } from 'react-native-view-shot';
 
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppStore } from '@/store/AppContext';
+import { FONTS } from '@/theme/typography';
 import type { GoalPeriod } from '@/types/app';
-import { formatCurrencyTRY, formatDayMonthTR, parseDateKey } from '@/utils/dates';
+import { formatCurrency, formatDayMonthTR, parseDateKey } from '@/utils/dates';
+import { triggerSoftLayout } from '@/utils/softMotion';
 import { buildWrappedShareText, computeWrappedReport } from '@/utils/wrappedStats';
 
 interface WrappedReportModalProps {
@@ -28,10 +33,11 @@ const PERIOD_TABS: { id: GoalPeriod; label: string }[] = [
   { id: 'yearly', label: 'Yıllık' },
 ];
 
-export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps) {
+function WrappedReportContent({ onClose }: { onClose: () => void }) {
   const { state, palette } = useAppStore();
   const [period, setPeriod] = useState<GoalPeriod>('monthly');
-  const [copiedNotice, setCopiedNotice] = useState(false);
+  const [shareStatus, setShareStatus] = useState<'idle' | 'capturing' | 'done'>('idle');
+  const captureViewRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const report = useMemo(
     () => computeWrappedReport(period, state),
@@ -39,26 +45,62 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
   );
 
   const handleShare = async () => {
-    const message = buildWrappedShareText(report, state.userName);
-    if (Platform.OS === 'web') {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        navigator.clipboard.writeText(message).catch(() => {});
-      }
-      setCopiedNotice(true);
-      setTimeout(() => setCopiedNotice(false), 1800);
-      return;
-    }
+    if (shareStatus === 'capturing') return;
+    setShareStatus('capturing');
+
+    // Wait one animation frame so the share pill cleanly shows the MeTracker badge in the captured PNG
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+
     try {
-      await Share.share({ message });
+      if (Platform.OS !== 'web' && captureViewRef.current) {
+        const uri = await captureRef(captureViewRef, {
+          format: 'png',
+          quality: 1,
+          result: 'tmpfile',
+        });
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          await Sharing.shareAsync(uri, {
+            mimeType: 'image/png',
+            dialogTitle: `MeTracker Wrapped · ${report.periodTitle}`,
+            UTI: 'public.png',
+          });
+          setShareStatus('done');
+          setTimeout(() => setShareStatus('idle'), 1800);
+          return;
+        }
+      }
+
+      // Fallback (web or platforms without native file sharing)
+      const message = buildWrappedShareText(report, state.userName, state.currency);
+      if (Platform.OS === 'web') {
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          await navigator.clipboard.writeText(message).catch(() => {});
+        }
+      } else {
+        await Share.share({ message });
+      }
+      setShareStatus('done');
+      setTimeout(() => setShareStatus('idle'), 1800);
     } catch {
-      // User dismissed share sheet
+      // Fallback to text share if view-shot is unavailable (e.g. unlinked dev client)
+      try {
+        const message = buildWrappedShareText(report, state.userName, state.currency);
+        if (Platform.OS !== 'web') {
+          await Share.share({ message });
+        }
+      } catch {
+        // User dismissed share sheet
+      }
+      setShareStatus('idle');
     }
   };
 
   return (
-    <SoftSheetModal visible={visible} onClose={onClose}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
-        {/* Header */}
+        {/* Modal Controls Header (outside screenshot capture) */}
         <View style={styles.header}>
           <View>
             <Text style={[styles.title, { color: palette.ink }]}>MeTracker Wrapped</Text>
@@ -74,32 +116,25 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
           </Pressable>
         </View>
 
-        {/* Period Switcher */}
-        <View style={[styles.segmentRow, { backgroundColor: palette.surfaceSoft }]}>
-          {PERIOD_TABS.map((tab) => {
-            const active = period === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                onPress={() => setPeriod(tab.id)}
-                style={[
-                  styles.segmentBtn,
-                  active && { backgroundColor: palette.surface },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.segmentText,
-                    { color: active ? palette.blue : palette.muted },
-                  ]}
-                >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {/* Period Switcher (sliding pill) */}
+        <SoftSegmentedControl
+          options={PERIOD_TABS}
+          value={period}
+          onChange={(next) => {
+            triggerSoftLayout(240);
+            setPeriod(next);
+          }}
+        />
 
+        {/* Screenshot Capture Canvas: captures the exact Wrapped modal visual state as a PNG */}
+        <View
+          ref={captureViewRef}
+          collapsable={false}
+          style={[
+            styles.captureCanvas,
+            { backgroundColor: palette.surfaceElevated },
+          ]}
+        >
         {/* Shareable Wrapped Hero Card */}
         <LinearGradient
           colors={['#1E40AF', '#007AFF', '#38BDF8']}
@@ -109,7 +144,9 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
         >
           <View style={styles.heroTopRow}>
             <View>
-              <Text style={styles.heroEyebrow}>ZİNCİR WRAPPED</Text>
+              <Text style={styles.heroEyebrow}>
+                ZİNCİR WRAPPED · {report.periodTitle.toUpperCase()}
+              </Text>
               <Text style={styles.heroScore}>
                 {report.avgScore}
                 <Text style={styles.heroScoreUnit}>/100</Text>
@@ -117,15 +154,26 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
             </View>
             <Pressable
               onPress={handleShare}
+              disabled={shareStatus === 'capturing'}
               style={({ pressed }) => [styles.sharePill, pressed && styles.pressed]}
             >
               <Ionicons
-                name={copiedNotice ? 'checkmark' : 'share-outline'}
+                name={
+                  shareStatus === 'capturing'
+                    ? 'link'
+                    : shareStatus === 'done'
+                    ? 'checkmark'
+                    : 'image-outline'
+                }
                 size={14}
                 color="#FFFFFF"
               />
               <Text style={styles.sharePillText}>
-                {copiedNotice ? 'Kopyalandı' : 'Paylaş'}
+                {shareStatus === 'capturing'
+                  ? 'MeTracker'
+                  : shareStatus === 'done'
+                  ? 'Paylaşıldı'
+                  : 'Paylaş'}
               </Text>
             </Pressable>
           </View>
@@ -269,13 +317,13 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
             <View style={[styles.finBox, { backgroundColor: palette.surface }]}>
               <Text style={[styles.finLabel, { color: palette.muted }]}>Gelir</Text>
               <Text style={[styles.finVal, { color: palette.emerald }]}>
-                {formatCurrencyTRY(report.totalIncome)}
+                {formatCurrency(report.totalIncome, state.currency)}
               </Text>
             </View>
             <View style={[styles.finBox, { backgroundColor: palette.surface }]}>
               <Text style={[styles.finLabel, { color: palette.muted }]}>Gider</Text>
               <Text style={[styles.finVal, { color: palette.rose }]}>
-                {formatCurrencyTRY(report.totalExpense)}
+                {formatCurrency(report.totalExpense, state.currency)}
               </Text>
             </View>
           </View>
@@ -291,7 +339,7 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
                     </Text>
                   </View>
                   <Text style={[styles.topCatVal, { color: palette.ink }]}>
-                    {formatCurrencyTRY(c.total)}{' '}
+                    {formatCurrency(c.total, state.currency)}{' '}
                     <Text style={{ color: palette.muted, fontWeight: '500' }}>%{c.pct}</Text>
                   </Text>
                 </View>
@@ -299,15 +347,42 @@ export function WrappedReportModal({ visible, onClose }: WrappedReportModalProps
             </View>
           )}
         </View>
+
+        <Text style={[styles.captureFooter, { color: palette.mutedLight }]}>
+          MeTracker · {state.userName}
+        </Text>
+        </View>
       </ScrollView>
-    </SoftSheetModal>
   );
 }
+
+export const WrappedReportModal = React.memo(function WrappedReportModal({
+  visible,
+  onClose,
+}: WrappedReportModalProps) {
+  return (
+    <SoftSheetModal visible={visible} onClose={onClose}>
+      <WrappedReportContent onClose={onClose} />
+    </SoftSheetModal>
+  );
+});
 
 const styles = StyleSheet.create({
   scrollBody: {
     gap: 12,
     paddingBottom: 6,
+  },
+  captureCanvas: {
+    gap: 12,
+    borderRadius: 24,
+    padding: 4,
+  },
+  captureFooter: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    textAlign: 'center',
+    letterSpacing: 0.3,
+    paddingTop: 2,
   },
   header: {
     flexDirection: 'row',
@@ -315,12 +390,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   title: {
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: -0.3,
+    fontSize: 19,
+    fontFamily: FONTS.pageTitle,
+    includeFontPadding: false,
   },
   subtitle: {
     fontSize: 12,
+    fontFamily: FONTS.bodyMedium,
     marginTop: 1,
   },
   closeBtn: {
@@ -339,12 +415,15 @@ const styles = StyleSheet.create({
   segmentBtn: {
     flex: 1,
     paddingVertical: 7,
+    paddingHorizontal: 4,
     borderRadius: 11,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   segmentText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
+    letterSpacing: -0.2,
   },
   heroBanner: {
     borderRadius: 22,
@@ -358,21 +437,21 @@ const styles = StyleSheet.create({
   },
   heroEyebrow: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     color: '#BAE6FD',
     letterSpacing: 1,
   },
   heroScore: {
-    fontSize: 34,
-    fontWeight: '800',
+    fontSize: 36,
+    fontFamily: FONTS.displayBold,
     color: '#FFFFFF',
-    lineHeight: 38,
+    lineHeight: 40,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
   heroScoreUnit: {
     fontSize: 16,
-    fontWeight: '600',
+    fontFamily: FONTS.displayMedium,
     color: '#DBEAFE',
   },
   sharePill: {
@@ -387,7 +466,7 @@ const styles = StyleSheet.create({
   sharePillText: {
     color: '#FFFFFF',
     fontSize: 11.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   pressed: {
     opacity: 0.8,
@@ -404,16 +483,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   heroMetricNum: {
-    fontSize: 16,
-    fontWeight: '800',
+    width: '100%',
+    textAlign: 'center',
+    fontSize: 17,
+    fontFamily: FONTS.displayBold,
     color: '#FFFFFF',
     fontVariant: ['tabular-nums'],
   },
   heroMetricLbl: {
+    width: '100%',
+    textAlign: 'center',
     fontSize: 10.5,
+    fontFamily: FONTS.bodyMedium,
     color: '#E0F2FE',
     marginTop: 1,
-    fontWeight: '500',
   },
   insightsRow: {
     flexDirection: 'row',
@@ -436,15 +519,15 @@ const styles = StyleSheet.create({
   },
   insightLabel: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   insightVal: {
-    fontSize: 13.5,
-    fontWeight: '800',
+    fontSize: 14,
+    fontFamily: FONTS.displayBold,
   },
   insightSub: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   sectionCard: {
     borderRadius: 20,
@@ -458,11 +541,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   sectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 14.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   sectionHint: {
     fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
   },
   emptyText: {
     fontSize: 12,
@@ -520,11 +605,11 @@ const styles = StyleSheet.create({
   },
   finLabel: {
     fontSize: 11,
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   finVal: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
+    fontFamily: FONTS.displayBold,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },

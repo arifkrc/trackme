@@ -4,15 +4,16 @@ import {
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
   TextInput,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppStore } from '@/store/AppContext';
-import { EXPENSE_CATEGORIES, type ExpenseCategoryId } from '@/types/app';
+import { FONTS } from '@/theme/typography';
+import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
 
 interface AddExpenseModalProps {
   visible: boolean;
@@ -25,8 +26,9 @@ interface AddExpenseModalProps {
   }) => void;
 }
 
-export function AddExpenseModal({ visible, onClose, onSubmit }: AddExpenseModalProps) {
-  const { palette } = useAppStore();
+function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalProps) {
+  const { state, palette } = useAppStore();
+  const currencySymbol = getCurrencyOption(state.currency).symbol;
   const [amountRaw, setAmountRaw] = useState('');
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseCategoryId>('market');
@@ -57,7 +59,9 @@ export function AddExpenseModal({ visible, onClose, onSubmit }: AddExpenseModalP
           </Pressable>
         </View>
 
-        <Text style={[styles.label, { color: palette.inkSecondary }]}>Ücret (₺)</Text>
+        <Text style={[styles.label, { color: palette.inkSecondary }]}>
+          Ücret ({currencySymbol})
+        </Text>
         <TextInput
           value={amountRaw}
           onChangeText={setAmountRaw}
@@ -163,6 +167,8 @@ export function AddExpenseModal({ visible, onClose, onSubmit }: AddExpenseModalP
   );
 }
 
+export const AddExpenseModal = React.memo(AddExpenseModalInner);
+
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
@@ -171,8 +177,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   closeBtn: {
     width: 30,
@@ -252,7 +259,10 @@ const styles = StyleSheet.create({
   submitText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    width: '100%',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   pressed: {
     opacity: 0.88,

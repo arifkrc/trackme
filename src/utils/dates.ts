@@ -1,3 +1,5 @@
+import { type CurrencyCode, getCurrencyOption } from '@/types/app';
+
 export const MONTHS_TR = [
   'Ocak',
   'Şubat',
@@ -29,6 +31,16 @@ export const MONTHS_SHORT_TR = [
 ] as const;
 
 export const DAYS_SHORT_TR = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'] as const;
+
+export const DAYS_FULL_TR = [
+  'Pazar',
+  'Pazartesi',
+  'Salı',
+  'Çarşamba',
+  'Perşembe',
+  'Cuma',
+  'Cumartesi',
+] as const;
 
 export const WEEKDAYS_CAL_TR = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'] as const;
 
@@ -63,14 +75,33 @@ export function diffDays(a: Date, b: Date): number {
   return Math.round((utcA - utcB) / 86400000);
 }
 
-export function formatCurrencyTRY(value: number): string {
+export function formatCurrency(value: number, currency: CurrencyCode = 'TRY'): string {
   const rounded = Math.round(Number(value) || 0);
   const absFormatted = Math.abs(rounded)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return rounded < 0 ? `-₺${absFormatted}` : `₺${absFormatted}`;
+  const opt = getCurrencyOption(currency);
+  const sign = rounded < 0 ? '-' : '';
+  // Use suffix for 3-letter ISO labels (AED, SAR, CHF) and prefix for compact symbols (₺, $, €, £, E£)
+  if (opt.symbol.length >= 3) {
+    return `${sign}${absFormatted} ${opt.symbol}`;
+  }
+  return `${sign}${opt.symbol}${absFormatted}`;
+}
+
+export function formatCurrencyTRY(value: number): string {
+  return formatCurrency(value, 'TRY');
 }
 
 export function formatDayMonthTR(date: Date): string {
   return `${date.getDate()} ${MONTHS_TR[date.getMonth()]}`;
+}
+
+/** ISO 8601 week number of the year (Monday-based, 1..53). */
+export function getWeekOfYear(date: Date): number {
+  const utc = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  return Math.ceil(((utc.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 }

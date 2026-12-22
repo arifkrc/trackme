@@ -1,91 +1,261 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
+import {
+  AnimatedHabitCard,
+  type HabitMotionState,
+} from '@/components/AnimatedHabitCard';
+import { SoftEnterView } from '@/components/SoftEnterView';
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { type ChainViewMode, SpiralChainView } from '@/components/SpiralChainView';
-import { useAppStore, useModalStore } from '@/store/AppContext';
+import { useFocusedStore } from '@/hooks/useFocusedStore';
+import { type AppContextValue, useModalStore } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
+import { FONTS } from '@/theme/typography';
 import type { GoalPeriod, HabitItem } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
 import {
   addDays,
+  DAYS_FULL_TR,
   DAYS_SHORT_TR,
   diffDays,
   formatDayMonthTR,
   getTodayDate,
+  getWeekOfYear,
   MONTHS_TR,
   parseDateKey,
   toDateKey,
 } from '@/utils/dates';
-import {
-  getFrequencyLabelTR,
-  getHabitFrequency,
-  getHabitsForDate,
-} from '@/utils/habitVisibility';
+import { getHabitsForDate } from '@/utils/habitVisibility';
+import { APPLE_EASE, triggerSoftLayout } from '@/utils/softMotion';
 
-export default function HabitsScreen() {
+const MODE_ORDER: Record<ChainViewMode, number> = { weekly: 0, monthly: 1, yearly: 2 };
+const GOAL_ORDER: Record<GoalPeriod, number> = { weekly: 0, monthly: 1, yearly: 2 };
+
+const CHAIN_MODE_OPTIONS = [
+  { id: 'weekly' as const, label: 'Haftalık' },
+  { id: 'monthly' as const, label: 'Aylık' },
+  { id: 'yearly' as const, label: 'Yıllık' },
+];
+
+const GOAL_PERIOD_OPTIONS = [
+  { id: 'weekly' as const, label: 'Haftalık' },
+  { id: 'monthly' as const, label: 'Aylık' },
+  { id: 'yearly' as const, label: 'Yıllık' },
+];
+
+interface FlipEvent {
+  nonce: number;
+  todoFromIndex: number;
+  todoDeltaY: number;
+  doneFromIndex: number;
+  doneDeltaY: number;
+}
+
+const EMPTY_FLIP: FlipEvent = {
+  nonce: 0,
+  todoFromIndex: 999,
+  todoDeltaY: 0,
+  doneFromIndex: 999,
+  doneDeltaY: 0,
+};
+
+const HabitsScreenContent = React.memo(function HabitsScreenContent({
+  store,
+}: {
+  store: AppContextValue;
+}) {
   const insets = useSafeAreaInsets();
   const {
     state,
     palette,
+    lastAddedId,
     toggleHabitCompletion,
     toggleRoutineStep,
     incrementGoal,
     resetGoal,
     resetGoalsByPeriod,
-  } = useAppStore();
+  } = store;
   const { setActiveModal } = useModalStore();
 
-  // Default: Haftalık (Weekly) chain view!
+  // Default: Haftalık (Weekly) chain view — direct single-frame switch (SpiralChainView caches geo & nodes)
   const [chainMode, setChainMode] = useState<ChainViewMode>('weekly');
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('weekly');
   const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
-  const [completingKeys, setCompletingKeys] = useState<Record<string, boolean>>({});
-  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const [motionMap, setMotionMap] = useState<Record<string, HabitMotionState>>({});
+  const [flipEvent, setFlipEvent] = useState<FlipEvent>(EMPTY_FLIP);
+  const flipNonceRef = useRef(0);
+
+  // Directional native-driver animations for Day Swipe, Goal Tabs, and Chain Pull/Tug
+  const [daySlideX] = useState(() => new Animated.Value(0));
+  const [dayOpacity] = useState(() => new Animated.Value(1));
+  const [goalSlideX] = useState(() => new Animated.Value(0));
+  const [goalOpacity] = useState(() => new Animated.Value(1));
+  const [chainPullX] = useState(() => new Animated.Value(0));
+  const [chainPullRot] = useState(() => new Animated.Value(0));
+  const [chainPullScale] = useState(() => new Animated.Value(1));
+  const [chainPullOpacity] = useState(() => new Animated.Value(1));
+
+  const triggerDaySlide = useCallback(
+    (dir: -1 | 1) => {
+      daySlideX.stopAnimation();
+      dayOpacity.stopAnimation();
+      daySlideX.setValue(dir * 42);
+      dayOpacity.setValue(0.22);
+      Animated.parallel([
+        Animated.timing(daySlideX, {
+          toValue: 0,
+          duration: 270,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(dayOpacity, {
+          toValue: 1,
+          duration: 220,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    },
+    [daySlideX, dayOpacity]
+  );
+
+  const triggerGoalSlide = useCallback(
+    (dir: -1 | 1) => {
+      goalSlideX.stopAnimation();
+      goalOpacity.stopAnimation();
+      goalSlideX.setValue(dir * 36);
+      goalOpacity.setValue(0.18);
+      Animated.parallel([
+        Animated.timing(goalSlideX, {
+          toValue: 0,
+          duration: 260,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(goalOpacity, {
+          toValue: 1,
+          duration: 210,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    },
+    [goalSlideX, goalOpacity]
+  );
+
+  const triggerChainPull = useCallback(
+    (dir: -1 | 1, modeForPull: ChainViewMode) => {
+      chainPullX.stopAnimation();
+      chainPullRot.stopAnimation();
+      chainPullScale.stopAnimation();
+      chainPullOpacity.stopAnimation();
+
+      const isSpiral = modeForPull !== 'weekly';
+      chainPullX.setValue(dir * (isSpiral ? 34 : 68));
+      chainPullRot.setValue(isSpiral ? dir * 8 : 0);
+      chainPullScale.setValue(isSpiral ? 0.955 : 0.985);
+      chainPullOpacity.setValue(0.32);
+
+      Animated.parallel([
+        Animated.timing(chainPullX, {
+          toValue: 0,
+          duration: 320,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(chainPullRot, {
+          toValue: 0,
+          duration: 330,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(chainPullScale, {
+          toValue: 1,
+          duration: 320,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(chainPullOpacity, {
+          toValue: 1,
+          duration: 240,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    },
+    [chainPullX, chainPullRot, chainPullScale, chainPullOpacity]
+  );
+
+  const chainRotateInterpolate = useMemo(
+    () =>
+      chainPullRot.interpolate({
+        inputRange: [-12, 0, 12],
+        outputRange: ['-12deg', '0deg', '12deg'],
+      }),
+    [chainPullRot]
+  );
+
+  const goDayBy = useCallback(
+    (delta: number) => {
+      if (delta === 0) return;
+      triggerDaySlide(delta > 0 ? 1 : -1);
+      setSelectedDayOffset((p) => p + delta);
+    },
+    [triggerDaySlide]
+  );
+
+  const jumpToToday = useCallback(() => {
+    setSelectedDayOffset((prev) => {
+      if (prev !== 0) {
+        const dir: -1 | 1 = prev > 0 ? -1 : 1;
+        triggerDaySlide(dir);
+        triggerChainPull(dir, chainMode);
+      }
+      return 0;
+    });
+  }, [triggerDaySlide, triggerChainPull, chainMode]);
+  const pendingTimersRef = useRef<
+    Map<
+      string,
+      {
+        timer: ReturnType<typeof setTimeout>;
+        dateKey: string;
+        habitId: string;
+        kind: 'completing' | 'unchecking';
+      }
+    >
+  >(new Map());
+  const returnTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const toggleHabitRef = useRef(toggleHabitCompletion);
+  useEffect(() => {
+    toggleHabitRef.current = toggleHabitCompletion;
+  }, [toggleHabitCompletion]);
 
   useEffect(() => {
-    const timers = timersRef.current;
+    const pendingMap = pendingTimersRef.current;
+    const returnMap = returnTimersRef.current;
     return () => {
-      timers.forEach((t) => clearTimeout(t));
+      // Flush any in-flight completion/undo on unmount so a quick tab switch never drops a tap
+      pendingMap.forEach((entry) => {
+        clearTimeout(entry.timer);
+        toggleHabitRef.current(entry.dateKey, entry.habitId);
+      });
+      pendingMap.clear();
+      returnMap.forEach((t) => clearTimeout(t));
+      returnMap.clear();
     };
   }, []);
 
-  const handleToggleHabitAnimated = useCallback(
-    (dateKey: string, habitId: string, currentlyDone: boolean) => {
-      if (currentlyDone) {
-        toggleHabitCompletion(dateKey, habitId);
-        return;
-      }
-      const key = `${dateKey}::${habitId}`;
-      setCompletingKeys((prev) => {
-        if (prev[key]) return prev;
-        return { ...prev, [key]: true };
-      });
-      const timer = setTimeout(() => {
-        toggleHabitCompletion(dateKey, habitId);
-        setCompletingKeys((prev) => {
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
-      }, 410);
-      timersRef.current.push(timer);
-    },
-    [toggleHabitCompletion]
-  );
-
-  const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
   const selectedDate = useMemo(
     () => addDays(today, selectedDayOffset),
@@ -96,15 +266,138 @@ export default function HabitsScreen() {
   const nextDate = useMemo(() => addDays(selectedDate, 1), [selectedDate]);
   const isFutureDay = selectedDayOffset > 0;
 
+  // Hold heavy SpiralChainView + 90-day stats frozen while a habit card is mid-flight
+  // so ZERO SVG reconciliation or streak loops ever run during the 60/120fps card glide!
+  const isHabitInFlight = Object.keys(motionMap).length > 0;
+  const [settledCompletions, setSettledCompletions] = useState(state.completions);
+  if (!isHabitInFlight && settledCompletions !== state.completions) {
+    setSettledCompletions(state.completions);
+  }
+
+  const deferredCompletions = useDeferredValue(settledCompletions);
+  const deferredHabits = useDeferredValue(state.habits);
+  const deferredChainMode = useDeferredValue(chainMode);
+  const deferredSelectedDate = useDeferredValue(selectedDate);
+  const deferredSelectedKey = useDeferredValue(selectedKey);
+
   const stats = useMemo(
-    () => computeChainStats(state.completions, state.habits, 'all'),
-    [state.completions, state.habits]
+    () => computeChainStats(deferredCompletions, deferredHabits, 'all'),
+    [deferredCompletions, deferredHabits]
   );
 
   const { todoHabits, doneHabits } = useMemo(
     () => getHabitsForDate(selectedKey, state.habits, state.completions),
     [selectedKey, state.habits, state.completions]
   );
+
+  // Refs for latest list indices inside FLIP timers without recreating callbacks
+  const todoHabitsRef = useRef(todoHabits);
+  const doneHabitsRef = useRef(doneHabits);
+  const allHabitsRef = useRef(state.habits);
+  useEffect(() => {
+    todoHabitsRef.current = todoHabits;
+    doneHabitsRef.current = doneHabits;
+    allHabitsRef.current = state.habits;
+  }, [todoHabits, doneHabits, state.habits]);
+
+  const handleToggleHabitAnimated = useCallback(
+    (dateKey: string, habitId: string, currentlyDone: boolean) => {
+      const key = `${dateKey}::${habitId}`;
+      const existing = pendingTimersRef.current.get(key);
+
+      // Tapping again while focusing/gliding cancels immediately & springs straight back!
+      if (existing) {
+        clearTimeout(existing.timer);
+        pendingTimersRef.current.delete(key);
+        setMotionMap((prev) => {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        return;
+      }
+
+      if (currentlyDone) {
+        // Undo from Yapılanlar: lift IN FRONT & glide smoothly over the front back to Yapılacaklar
+        setMotionMap((prev) => ({ ...prev, [key]: 'unchecking' }));
+        const timer = setTimeout(() => {
+          pendingTimersRef.current.delete(key);
+
+          // Compute exact FLIP shift indices before state commit (zero LayoutAnimation stutter!)
+          const doneIdx = doneHabitsRef.current.findIndex((h) => h.id === habitId);
+          const allOrder = allHabitsRef.current;
+          const targetOrderIdx = allOrder.findIndex((h) => h.id === habitId);
+          let insertTodoIdx = 0;
+          for (let i = 0; i < todoHabitsRef.current.length; i += 1) {
+            const idx = allOrder.findIndex((h) => h.id === todoHabitsRef.current[i].id);
+            if (idx >= 0 && idx < targetOrderIdx) insertTodoIdx += 1;
+          }
+
+          flipNonceRef.current += 1;
+          setFlipEvent({
+            nonce: flipNonceRef.current,
+            todoFromIndex: insertTodoIdx + 1,
+            todoDeltaY: -66,
+            doneFromIndex: doneIdx >= 0 ? doneIdx : 999,
+            doneDeltaY: 66,
+          });
+          toggleHabitRef.current(dateKey, habitId);
+          setMotionMap((prev) => ({ ...prev, [key]: 'returning' }));
+
+          const prevRet = returnTimersRef.current.get(key);
+          if (prevRet) clearTimeout(prevRet);
+          const retTimer = setTimeout(() => {
+            returnTimersRef.current.delete(key);
+            setMotionMap((prev) => {
+              if (prev[key] !== 'returning') return prev;
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            });
+          }, 240);
+          returnTimersRef.current.set(key, retTimer);
+        }, 145);
+        pendingTimersRef.current.set(key, { timer, dateKey, habitId, kind: 'unchecking' });
+        return;
+      }
+
+      // Complete from Yapılacaklar: instant crisp focus -> glide BEHIND while siblings wave -> FLIP settle
+      setMotionMap((prev) => ({ ...prev, [key]: 'completing' }));
+      const timer = setTimeout(() => {
+        pendingTimersRef.current.delete(key);
+        const removedTodoIdx = todoHabitsRef.current.findIndex((h) => h.id === habitId);
+
+        flipNonceRef.current += 1;
+        setFlipEvent({
+          nonce: flipNonceRef.current,
+          todoFromIndex: removedTodoIdx >= 0 ? removedTodoIdx : 999,
+          todoDeltaY: 66,
+          doneFromIndex: 999,
+          doneDeltaY: 0,
+        });
+        toggleHabitRef.current(dateKey, habitId);
+        setMotionMap((prev) => ({ ...prev, [key]: 'arrivedDone' }));
+
+        const prevRet = returnTimersRef.current.get(key);
+        if (prevRet) clearTimeout(prevRet);
+        const retTimer = setTimeout(() => {
+          returnTimersRef.current.delete(key);
+          setMotionMap((prev) => {
+            if (prev[key] !== 'arrivedDone') return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }, 230);
+        returnTimersRef.current.set(key, retTimer);
+      }, 255);
+      pendingTimersRef.current.set(key, { timer, dateKey, habitId, kind: 'completing' });
+    },
+    []
+  );
+
+  const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const visibleTotalCount = todoHabits.length + doneHabits.length;
   const filteredGoals = useMemo(
     () => state.goals.filter((g) => g.period === goalPeriod),
@@ -141,6 +434,8 @@ export default function HabitsScreen() {
 
   const stepChainPeriod = useCallback(
     (dir: -1 | 1) => {
+      triggerChainPull(dir, chainMode);
+      triggerDaySlide(dir);
       if (chainMode === 'weekly') {
         setSelectedDayOffset((p) => p + dir * 7);
       } else if (chainMode === 'monthly') {
@@ -159,7 +454,7 @@ export default function HabitsScreen() {
         setSelectedDayOffset(diffDays(nextYearDate, today));
       }
     },
-    [chainMode, selectedDate, today]
+    [chainMode, selectedDate, today, triggerChainPull, triggerDaySlide]
   );
 
   const panResponder = useMemo(
@@ -169,162 +464,92 @@ export default function HabitsScreen() {
           Math.abs(gesture.dx) > 22 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
         onPanResponderRelease: (_evt, gesture) => {
           if (gesture.dx < -45) {
-            setSelectedDayOffset((prev) => prev + 1);
+            goDayBy(1);
           } else if (gesture.dx > 45) {
-            setSelectedDayOffset((prev) => prev - 1);
+            goDayBy(-1);
           }
         },
       }),
-    []
+    [goDayBy]
   );
 
   const handleSelectSpiralDate = useCallback(
     (dateKey: string) => {
       const clicked = parseDateKey(dateKey);
-      setSelectedDayOffset(diffDays(clicked, today));
+      const nextOffset = diffDays(clicked, today);
+      setSelectedDayOffset((prev) => {
+        if (nextOffset !== prev) {
+          triggerDaySlide(nextOffset > prev ? 1 : -1);
+        }
+        return nextOffset;
+      });
     },
-    [today]
+    [today, triggerDaySlide]
   );
 
-  const renderHabitRow = (habit: HabitItem, isDone: boolean) => {
-    const isRoutine = habit.type === 'routine' && Array.isArray(habit.steps);
-    const freq = getHabitFrequency(habit);
-    const isExpanded = expandedRoutineId === habit.id;
-    const isCompleting = Boolean(completingKeys[`${selectedKey}::${habit.id}`]);
-    const visualDone = isDone || isCompleting;
-    const stepArr =
-      state.routineStepState[selectedKey]?.[habit.id] ??
-      (isRoutine && habit.steps ? habit.steps.map(() => isDone) : []);
+  const handleToggleRoutineExpand = useCallback((habitId: string) => {
+    triggerSoftLayout(260);
+    setExpandedRoutineId((prev) => (prev === habitId ? null : habitId));
+  }, []);
+
+  const handleHabitCardToggle = useCallback(
+    (habitId: string, isDone: boolean) => {
+      handleToggleHabitAnimated(selectedKey, habitId, isDone);
+    },
+    [handleToggleHabitAnimated, selectedKey]
+  );
+
+  const handleHabitStepToggle = useCallback(
+    (habitId: string, stepIndex: number) => {
+      toggleRoutineStep(selectedKey, habitId, stepIndex);
+    },
+    [toggleRoutineStep, selectedKey]
+  );
+
+  // Find index of any currently-completing habit in Yapılacaklar so cards below it ripple in a wave
+  const completingTodoIdx = useMemo(() => {
+    for (let i = 0; i < todoHabits.length; i += 1) {
+      if (motionMap[`${selectedKey}::${todoHabits[i].id}`] === 'completing') {
+        return i;
+      }
+    }
+    return -1;
+  }, [todoHabits, motionMap, selectedKey]);
+
+  const renderHabitRow = (habit: HabitItem, isDone: boolean, rowIndex: number) => {
+    const stepState = state.routineStepState[selectedKey]?.[habit.id];
+    const motionState: HabitMotionState =
+      motionMap[`${selectedKey}::${habit.id}`] ??
+      (habit.id === lastAddedId ? 'entering' : 'idle');
+    const waveIndex =
+      !isDone && completingTodoIdx >= 0 && rowIndex > completingTodoIdx
+        ? rowIndex - completingTodoIdx - 1
+        : -1;
+    const flipFromY = !isDone
+      ? rowIndex >= flipEvent.todoFromIndex
+        ? flipEvent.todoDeltaY
+        : 0
+      : rowIndex >= flipEvent.doneFromIndex
+      ? flipEvent.doneDeltaY
+      : 0;
 
     return (
-      <View
+      <AnimatedHabitCard
         key={habit.id}
-        style={[
-          styles.habitCard,
-          {
-            backgroundColor: isCompleting
-              ? palette.emeraldBg
-              : isDone
-              ? palette.surfaceTint
-              : palette.surface,
-            borderColor: isCompleting
-              ? palette.emerald
-              : isDone
-              ? palette.border
-              : palette.borderSoft,
-          },
-        ]}
-      >
-        <View style={styles.habitRow}>
-          <Pressable
-            disabled={isFutureDay || isCompleting}
-            onPress={() => handleToggleHabitAnimated(selectedKey, habit.id, isDone)}
-            hitSlop={6}
-            style={styles.checkPressArea}
-          >
-            <AnimatedCheckCircle
-              checked={visualDone}
-              size={25}
-              activeColor={palette.emerald}
-              inactiveBorderColor={isFutureDay ? palette.borderSoft : palette.blue}
-            />
-          </Pressable>
-
-          <View style={styles.habitTextWrap}>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.habitTitle,
-                { color: visualDone ? palette.mutedLight : palette.ink },
-                visualDone && styles.strikeText,
-              ]}
-            >
-              {habit.title}
-            </Text>
-            <View style={styles.habitMetaRow}>
-              {freq !== 'daily' && (
-                <View
-                  style={[
-                    styles.freqBadge,
-                    {
-                      backgroundColor:
-                        freq === 'weekly' ? palette.blueSoft : palette.amberBg,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.freqBadgeText,
-                      {
-                        color: freq === 'weekly' ? palette.blue : palette.amberText,
-                      },
-                    ]}
-                  >
-                    {getFrequencyLabelTR(freq)}
-                  </Text>
-                </View>
-              )}
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.habitMeta,
-                  { color: isRoutine ? palette.blue : palette.mutedLight },
-                ]}
-              >
-                {isRoutine && habit.steps
-                  ? `Rutin · ${stepArr.filter(Boolean).length}/${habit.steps.length} adım`
-                  : habit.tag}
-              </Text>
-            </View>
-          </View>
-
-          {isRoutine && (
-            <Pressable
-              onPress={() => setExpandedRoutineId(isExpanded ? null : habit.id)}
-              style={[styles.expandChip, { backgroundColor: palette.blueSoft }]}
-            >
-              <Text style={[styles.expandChipText, { color: palette.blue }]}>
-                {isExpanded ? 'Gizle' : 'Adımlar'}
-              </Text>
-            </Pressable>
-          )}
-        </View>
-
-        {isRoutine && isExpanded && habit.steps && (
-          <View style={[styles.stepsList, { borderTopColor: palette.border }]}>
-            {habit.steps.map((step, idx) => {
-              const checked = Boolean(stepArr[idx]);
-              return (
-                <Pressable
-                  key={`${habit.id}_step_${idx}`}
-                  disabled={isFutureDay}
-                  onPress={() => toggleRoutineStep(selectedKey, habit.id, idx)}
-                  style={[
-                    styles.stepRow,
-                    { backgroundColor: checked ? palette.emeraldBg : palette.surfaceTint },
-                  ]}
-                >
-                  <AnimatedCheckCircle
-                    checked={checked}
-                    size={21}
-                    activeColor={palette.emerald}
-                    inactiveBorderColor={isFutureDay ? palette.borderSoft : palette.blue}
-                  />
-                  <Text
-                    style={[
-                      styles.stepLabel,
-                      { color: checked ? palette.mutedLight : palette.inkSecondary },
-                      checked && styles.strikeText,
-                    ]}
-                  >
-                    {step}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-      </View>
+        habit={habit}
+        isDone={isDone}
+        motionState={motionState}
+        waveIndex={waveIndex}
+        flipNonce={flipEvent.nonce}
+        flipFromY={flipFromY}
+        isFutureDay={isFutureDay}
+        isExpanded={expandedRoutineId === habit.id}
+        stepState={stepState}
+        palette={palette}
+        onToggleHabit={handleHabitCardToggle}
+        onToggleExpand={handleToggleRoutineExpand}
+        onToggleStep={handleHabitStepToggle}
+      />
     );
   };
 
@@ -337,7 +562,7 @@ export default function HabitsScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 128 },
+          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
         ]}
       >
         {/* Clean Minimal Header (No top filter pills!) */}
@@ -345,7 +570,7 @@ export default function HabitsScreen() {
           <View style={{ flex: 1 }}>
             <Text style={[styles.screenTitle, { color: palette.ink }]}>Zinciri Kırma</Text>
             <Text style={[styles.screenSubtitle, { color: palette.muted }]}>
-              {formatDayMonthTR(today)} · {Math.ceil(today.getDate() / 7)}. Hafta
+              {formatDayMonthTR(today)} {DAYS_FULL_TR[today.getDay()]} · {getWeekOfYear(today)}. Hafta
             </Text>
           </View>
           <View
@@ -369,47 +594,41 @@ export default function HabitsScreen() {
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
         >
-          <View style={[styles.modeTabs, { backgroundColor: palette.surfaceSoft }]}>
-            {(
-              [
-                { id: 'weekly', label: 'Haftalık' },
-                { id: 'monthly', label: 'Aylık' },
-                { id: 'yearly', label: 'Yıllık' },
-              ] as const
-            ).map((tab) => {
-              const active = chainMode === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setChainMode(tab.id)}
-                  style={[
-                    styles.modeTabBtn,
-                    active && { backgroundColor: palette.surface },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modeTabText,
-                      { color: active ? palette.blue : palette.muted },
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <SpiralChainView
-            mode={chainMode}
-            anchorDate={selectedDate}
-            completions={state.completions}
-            habits={state.habits}
-            selectedDateKey={selectedKey}
-            score={stats.score}
-            centerLabel={centerLabel}
-            onSelectDateKey={handleSelectSpiralDate}
+          <SoftSegmentedControl
+            options={CHAIN_MODE_OPTIONS}
+            value={chainMode}
+            onChange={(next) => {
+              const dir: -1 | 1 = MODE_ORDER[next] >= MODE_ORDER[chainMode] ? 1 : -1;
+              triggerChainPull(dir, next);
+              setChainMode(next);
+            }}
+            style={styles.modeTabsWrap}
           />
+
+          <View style={styles.chainViewport}>
+            <Animated.View
+              style={{
+                width: '100%',
+                opacity: chainPullOpacity,
+                transform: [
+                  { translateX: chainPullX },
+                  { rotate: chainRotateInterpolate },
+                  { scale: chainPullScale },
+                ],
+              }}
+            >
+              <SpiralChainView
+                mode={deferredChainMode}
+                anchorDate={deferredSelectedDate}
+                completions={deferredCompletions}
+                habits={deferredHabits}
+                selectedDateKey={deferredSelectedKey}
+                score={stats.score}
+                centerLabel={centerLabel}
+                onSelectDateKey={handleSelectSpiralDate}
+              />
+            </Animated.View>
+          </View>
         </View>
 
         {/* FULL-WIDTH PREV / NEXT CHAIN PERIOD NAVIGATION BAR (One-Handed UX) */}
@@ -424,21 +643,28 @@ export default function HabitsScreen() {
             onPress={() => stepChainPeriod(-1)}
             style={({ pressed }) => [
               styles.bottomNavBtn,
-              { backgroundColor: palette.surfaceSoft },
+              {
+                backgroundColor: palette.surfaceSoft,
+                borderColor: palette.borderSoft,
+              },
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="chevron-back" size={17} color={palette.inkSecondary} />
+            <Ionicons name="chevron-back" size={16} color={palette.inkSecondary} />
             <Text style={[styles.bottomNavBtnText, { color: palette.inkSecondary }]}>
               Önceki
             </Text>
           </Pressable>
 
           <Pressable
-            onPress={() => setSelectedDayOffset(0)}
+            onPress={jumpToToday}
             style={styles.bottomNavCenter}
           >
-            <Text numberOfLines={1} style={[styles.bottomNavTitle, { color: palette.ink }]}>
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.1}
+              style={[styles.bottomNavTitle, { color: palette.ink }]}
+            >
               {chainNavCenterLabel}
             </Text>
           </Pressable>
@@ -447,14 +673,17 @@ export default function HabitsScreen() {
             onPress={() => stepChainPeriod(1)}
             style={({ pressed }) => [
               styles.bottomNavBtn,
-              { backgroundColor: palette.surfaceSoft },
+              {
+                backgroundColor: palette.surfaceSoft,
+                borderColor: palette.borderSoft,
+              },
               pressed && styles.pressed,
             ]}
           >
             <Text style={[styles.bottomNavBtnText, { color: palette.inkSecondary }]}>
               Sonraki
             </Text>
-            <Ionicons name="chevron-forward" size={17} color={palette.inkSecondary} />
+            <Ionicons name="chevron-forward" size={16} color={palette.inkSecondary} />
           </Pressable>
         </View>
 
@@ -469,21 +698,31 @@ export default function HabitsScreen() {
         >
           <View style={styles.dayNavRow}>
             <Pressable
-              onPress={() => setSelectedDayOffset((p) => p - 1)}
-              style={[styles.dayNavBtn, { backgroundColor: palette.surfaceSoft }]}
+              onPress={() => goDayBy(-1)}
+              style={[
+                styles.dayNavBtn,
+                {
+                  backgroundColor: palette.surfaceSoft,
+                  borderColor: palette.borderSoft,
+                },
+              ]}
             >
-              <Ionicons name="chevron-back" size={15} color={palette.inkSecondary} />
+              <Ionicons name="chevron-back" size={14} color={palette.inkSecondary} />
               <Text style={[styles.dayNavText, { color: palette.inkSecondary }]}>
                 {prevDate.getDate()} {DAYS_SHORT_TR[prevDate.getDay()]}
               </Text>
             </Pressable>
 
             <View style={styles.dayCenter}>
-              <Text numberOfLines={1} style={[styles.dayCenterTitle, { color: palette.ink }]}>
+              <Text
+                maxFontSizeMultiplier={1.1}
+                style={[styles.dayCenterTitle, { color: palette.ink }]}
+              >
                 {dayTitle}
               </Text>
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.1}
                 style={[
                   styles.dayCenterSub,
                   {
@@ -499,64 +738,80 @@ export default function HabitsScreen() {
             </View>
 
             <Pressable
-              onPress={() => setSelectedDayOffset((p) => p + 1)}
-              style={[styles.dayNavBtn, { backgroundColor: palette.surfaceSoft }]}
+              onPress={() => goDayBy(1)}
+              style={[
+                styles.dayNavBtn,
+                {
+                  backgroundColor: palette.surfaceSoft,
+                  borderColor: palette.borderSoft,
+                },
+              ]}
             >
               <Text style={[styles.dayNavText, { color: palette.inkSecondary }]}>
                 {nextDate.getDate()} {DAYS_SHORT_TR[nextDate.getDay()]}
               </Text>
-              <Ionicons name="chevron-forward" size={15} color={palette.inkSecondary} />
+              <Ionicons name="chevron-forward" size={14} color={palette.inkSecondary} />
             </Pressable>
           </View>
 
           {selectedDayOffset !== 0 && (
             <Pressable
-              onPress={() => setSelectedDayOffset(0)}
+              onPress={jumpToToday}
               style={[styles.todayChip, { backgroundColor: palette.blueSoft }]}
             >
               <Text style={[styles.todayChipText, { color: palette.blue }]}>Bugüne Dön</Text>
             </Pressable>
           )}
 
-          {/* Yapılacaklar */}
-          <View style={styles.sectionHeaderRow}>
-            <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
-              {isFutureDay ? 'PLANLANANLAR' : 'YAPILACAKLAR'} ({todoHabits.length})
-            </Text>
-            <Text style={[styles.swipeHint, { color: palette.mutedLight }]}>← Kaydır →</Text>
-          </View>
-
-          {state.habits.length === 0 ? (
-            <View style={[styles.allDoneBanner, { backgroundColor: palette.surfaceSoft }]}>
-              <Ionicons name="add-circle-outline" size={17} color={palette.blue} />
-              <Text style={[styles.allDoneText, { color: palette.muted }]}>
-                Henüz alışkanlık yok. Ortadaki + ile ilk halkayı ekle
-              </Text>
-            </View>
-          ) : todoHabits.length === 0 ? (
-            <View style={[styles.allDoneBanner, { backgroundColor: palette.emeraldBg }]}>
-              <Ionicons name="checkmark-circle" size={17} color={palette.emerald} />
-              <Text style={[styles.allDoneText, { color: palette.emerald }]}>
-                Harika! Bu günün tüm halkaları tamamlandı
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.listGap}>
-              {todoHabits.map((h) => renderHabitRow(h, false))}
-            </View>
-          )}
-
-          {/* Yapılanlar */}
-          {doneHabits.length > 0 && (
-            <View style={[styles.doneSection, { borderTopColor: palette.borderSoft }]}>
-              <Text style={[styles.sectionLabel, { color: palette.mutedLight, marginBottom: 8 }]}>
-                YAPILANLAR ({doneHabits.length})
-              </Text>
-              <View style={styles.listGap}>
-                {doneHabits.map((h) => renderHabitRow(h, true))}
+          {/* Directional sliding container for Yapılacaklar & Yapılanlar */}
+          <View style={styles.slideViewport}>
+            <Animated.View
+              style={{
+                opacity: dayOpacity,
+                transform: [{ translateX: daySlideX }],
+              }}
+            >
+              {/* Yapılacaklar */}
+              <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+                  {isFutureDay ? 'PLANLANANLAR' : 'YAPILACAKLAR'} ({todoHabits.length})
+                </Text>
+                <Text style={[styles.swipeHint, { color: palette.mutedLight }]}>← Kaydır →</Text>
               </View>
-            </View>
-          )}
+
+              {state.habits.length === 0 ? (
+                <View style={[styles.allDoneBanner, { backgroundColor: palette.surfaceSoft }]}>
+                  <Ionicons name="add-circle-outline" size={17} color={palette.blue} />
+                  <Text style={[styles.allDoneText, { color: palette.muted }]}>
+                    Henüz alışkanlık yok. Ortadaki + ile ilk halkayı ekle
+                  </Text>
+                </View>
+              ) : todoHabits.length === 0 ? (
+                <View style={[styles.allDoneBanner, { backgroundColor: palette.emeraldBg }]}>
+                  <Ionicons name="checkmark-circle" size={17} color={palette.emerald} />
+                  <Text style={[styles.allDoneText, { color: palette.emerald }]}>
+                    Harika! Bu günün tüm halkaları tamamlandı
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.listGap}>
+                  {todoHabits.map((h, idx) => renderHabitRow(h, false, idx))}
+                </View>
+              )}
+
+              {/* Yapılanlar */}
+              {doneHabits.length > 0 && (
+                <View style={[styles.doneSection, { borderTopColor: palette.borderSoft }]}>
+                  <Text style={[styles.sectionLabel, { color: palette.muted, marginBottom: 8 }]}>
+                    YAPILANLAR ({doneHabits.length})
+                  </Text>
+                  <View style={styles.listGap}>
+                    {doneHabits.map((h, idx) => renderHabitRow(h, true, idx))}
+                  </View>
+                </View>
+              )}
+            </Animated.View>
+          </View>
         </View>
 
         {/* RESETTABLE WEEKLY / MONTHLY / YEARLY GOALS */}
@@ -587,113 +842,120 @@ export default function HabitsScreen() {
             </View>
           </View>
 
-          <View style={[styles.goalTabs, { backgroundColor: palette.surfaceSoft }]}>
-            {(
-              [
-                { id: 'weekly', label: 'Haftalık' },
-                { id: 'monthly', label: 'Aylık' },
-                { id: 'yearly', label: 'Yıllık' },
-              ] as const
-            ).map((tab) => {
-              const active = goalPeriod === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setGoalPeriod(tab.id)}
-                  style={[
-                    styles.goalTabBtn,
-                    active && { backgroundColor: palette.surface },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.goalTabText,
-                      { color: active ? palette.blue : palette.muted },
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SoftSegmentedControl
+            options={GOAL_PERIOD_OPTIONS}
+            value={goalPeriod}
+            onChange={(next) => {
+              const dir: -1 | 1 = GOAL_ORDER[next] >= GOAL_ORDER[goalPeriod] ? 1 : -1;
+              triggerGoalSlide(dir);
+              setGoalPeriod(next);
+            }}
+            style={styles.goalTabsWrap}
+          />
 
-          {filteredGoals.length === 0 ? (
-            <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
-              Bu dönem için henüz hedef eklenmedi.
-            </Text>
-          ) : (
-            <View style={styles.listGap}>
-              {filteredGoals.map((goal) => {
-                const pct = Math.min(100, Math.round((goal.current / goal.target) * 100));
-                const isCompleted = goal.current >= goal.target;
-                return (
-                  <View
-                    key={goal.id}
-                    style={[
-                      styles.goalCard,
-                      { backgroundColor: palette.surfaceTint, borderColor: palette.border },
-                    ]}
-                  >
-                    <View style={styles.goalTopRow}>
-                      <Text style={[styles.goalTitle, { color: palette.ink }]}>
-                        {goal.title}
-                      </Text>
-                      <View style={styles.goalRight}>
-                        <Text
-                          style={[
-                            styles.goalProgressText,
-                            { color: isCompleted ? palette.emerald : palette.blue },
-                          ]}
+          <View style={styles.slideViewport}>
+            <Animated.View
+              style={{
+                opacity: goalOpacity,
+                transform: [{ translateX: goalSlideX }],
+              }}
+            >
+              {filteredGoals.length === 0 ? (
+                <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
+                  Bu dönem için henüz hedef eklenmedi.
+                </Text>
+              ) : (
+                <View style={styles.listGap}>
+                  {filteredGoals.map((goal) => {
+                    const pct = Math.min(100, Math.round((goal.current / goal.target) * 100));
+                    const isCompleted = goal.current >= goal.target;
+                    return (
+                      <SoftEnterView
+                        key={goal.id}
+                        animate={goal.id === lastAddedId}
+                        style={[
+                          styles.goalCard,
+                          {
+                            backgroundColor: palette.surfaceTint,
+                            borderColor: isCompleted ? palette.emeraldBorder : palette.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.goalTopRow}>
+                          <Text style={[styles.goalTitle, { color: palette.ink }]}>
+                            {goal.title}
+                          </Text>
+                          <View style={styles.goalRight}>
+                            <Text
+                              style={[
+                                styles.goalProgressText,
+                                { color: isCompleted ? palette.emerald : palette.blue },
+                              ]}
+                            >
+                              {goal.current}/{goal.target} {goal.unit}
+                            </Text>
+                            {goal.current > 0 && (
+                              <Pressable
+                                accessibilityLabel="Hedefi sıfırla"
+                                onPress={() => resetGoal(goal.id)}
+                                style={[
+                                  styles.iconActionBtn,
+                                  { backgroundColor: palette.surfaceSoft },
+                                ]}
+                              >
+                                <Ionicons name="refresh-outline" size={13} color={palette.muted} />
+                              </Pressable>
+                            )}
+                            <Pressable
+                              accessibilityLabel="Hedefi artır"
+                              onPress={() => incrementGoal(goal.id)}
+                              style={[
+                                styles.iconActionBtn,
+                                {
+                                  backgroundColor: isCompleted
+                                    ? palette.emeraldBg
+                                    : palette.blueSoft,
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name={isCompleted ? 'checkmark' : 'add'}
+                                size={15}
+                                color={isCompleted ? palette.emerald : palette.blue}
+                              />
+                            </Pressable>
+                          </View>
+                        </View>
+                        <View
+                          style={[styles.progressTrack, { backgroundColor: palette.surfaceSoft }]}
                         >
-                          {goal.current}/{goal.target} {goal.unit}
-                        </Text>
-                        {goal.current > 0 && (
-                          <Pressable
-                            accessibilityLabel="Hedefi sıfırla"
-                            onPress={() => resetGoal(goal.id)}
-                            style={[styles.iconActionBtn, { backgroundColor: palette.surfaceSoft }]}
-                          >
-                            <Ionicons name="refresh-outline" size={13} color={palette.muted} />
-                          </Pressable>
-                        )}
-                        <Pressable
-                          accessibilityLabel="Hedefi artır"
-                          onPress={() => incrementGoal(goal.id)}
-                          style={[
-                            styles.iconActionBtn,
-                            { backgroundColor: isCompleted ? palette.emeraldBg : palette.blueSoft },
-                          ]}
-                        >
-                          <Ionicons
-                            name={isCompleted ? 'checkmark' : 'add'}
-                            size={15}
-                            color={isCompleted ? palette.emerald : palette.blue}
+                          <LinearGradient
+                            colors={
+                              isCompleted
+                                ? [palette.emerald, palette.emerald]
+                                : [palette.blueSky, palette.blue]
+                            }
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 0 }}
+                            style={[styles.progressFill, { width: `${pct}%` }]}
                           />
-                        </Pressable>
-                      </View>
-                    </View>
-                    <View style={[styles.progressTrack, { backgroundColor: palette.surfaceSoft }]}>
-                      <LinearGradient
-                        colors={
-                          isCompleted
-                            ? [palette.emerald, palette.emerald]
-                            : [palette.blueSky, palette.blue]
-                        }
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 0 }}
-                        style={[styles.progressFill, { width: `${pct}%` }]}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
+                        </View>
+                      </SoftEnterView>
+                    );
+                  })}
+                </View>
+              )}
+            </Animated.View>
+          </View>
         </View>
       </ScrollView>
     </LinearGradient>
   );
+});
+
+export default function HabitsScreen() {
+  const store = useFocusedStore();
+  return <HabitsScreenContent store={store} />;
 }
 
 const styles = StyleSheet.create({
@@ -711,12 +973,13 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   screenTitle: {
-    fontSize: 26,
-    fontWeight: '800',
+    fontSize: 27,
+    fontFamily: FONTS.pageTitle,
     letterSpacing: -0.5,
   },
   screenSubtitle: {
     fontSize: 13,
+    fontFamily: FONTS.bodyMedium,
     marginTop: 2,
   },
   streakBadge: {
@@ -730,7 +993,7 @@ const styles = StyleSheet.create({
   },
   streakBadgeText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   card: {
@@ -738,22 +1001,32 @@ const styles = StyleSheet.create({
     padding: 15,
     borderWidth: 1,
   },
-  modeTabs: {
-    flexDirection: 'row',
-    borderRadius: 15,
-    padding: 4,
-    gap: 4,
+  modeTabsWrap: {
     marginBottom: 4,
+  },
+  chainViewport: {
+    width: '100%',
+    overflow: 'hidden',
+  },
+  slideViewport: {
+    width: '100%',
+    overflow: 'hidden',
+  },
+  goalTabsWrap: {
+    marginBottom: 12,
   },
   modeTabBtn: {
     flex: 1,
     paddingVertical: 7,
+    paddingHorizontal: 4,
     borderRadius: 11,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   modeTabText: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+    letterSpacing: -0.2,
   },
   bottomNavBar: {
     flexDirection: 'row',
@@ -768,15 +1041,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 8.5,
     borderRadius: 13,
-    minWidth: 88,
+    borderWidth: 1,
+    minWidth: 78,
   },
   bottomNavBtnText: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   bottomNavCenter: {
     flex: 1,
@@ -784,8 +1059,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   bottomNavTitle: {
+    width: '100%',
+    textAlign: 'center',
     fontSize: 13,
-    fontWeight: '800',
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   pressed: {
     opacity: 0.78,
@@ -800,29 +1079,38 @@ const styles = StyleSheet.create({
   dayNavBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 10,
+    gap: 2,
+    paddingHorizontal: 8,
     paddingVertical: 7,
     borderRadius: 12,
+    borderWidth: 1,
     flexShrink: 0,
   },
   dayNavText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
   dayCenter: {
     flex: 1,
     alignItems: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   dayCenterTitle: {
-    fontSize: 15,
-    fontWeight: '800',
+    width: '100%',
+    textAlign: 'center',
+    fontSize: 15.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   dayCenterSub: {
+    width: '100%',
+    textAlign: 'center',
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
     marginTop: 1,
     fontVariant: ['tabular-nums'],
   },
@@ -835,7 +1123,7 @@ const styles = StyleSheet.create({
   },
   todayChipText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -845,13 +1133,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   sectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.6,
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+    letterSpacing: 0.5,
   },
   swipeHint: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   listGap: {
     gap: 8,
@@ -867,7 +1156,7 @@ const styles = StyleSheet.create({
   },
   allDoneText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   doneSection: {
     marginTop: 14,
@@ -961,12 +1250,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 10,
   },
   goalsHeaderActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flexShrink: 0,
   },
   resetPeriodChip: {
     flexDirection: 'row',
@@ -978,15 +1269,19 @@ const styles = StyleSheet.create({
   },
   resetPeriodText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    flex: 1,
+    fontSize: 16,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
+    paddingRight: 6,
   },
   linkAction: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   goalTabs: {
     flexDirection: 'row',
@@ -998,12 +1293,15 @@ const styles = StyleSheet.create({
   goalTabBtn: {
     flex: 1,
     paddingVertical: 7,
+    paddingHorizontal: 4,
     borderRadius: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   goalTabText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+    letterSpacing: -0.2,
   },
   emptyText: {
     textAlign: 'center',
@@ -1025,7 +1323,7 @@ const styles = StyleSheet.create({
   goalTitle: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   goalRight: {
     flexDirection: 'row',
@@ -1034,7 +1332,7 @@ const styles = StyleSheet.create({
   },
   goalProgressText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.displaySemiBold,
     fontVariant: ['tabular-nums'],
   },
   iconActionBtn: {

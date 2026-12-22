@@ -1,13 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-
-const RADIUS = 10;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS; // ~62.83
-const CHECK_PATH_LENGTH = 18;
+import { APPLE_EASE } from '@/utils/softMotion';
 
 interface AnimatedCheckCircleProps {
   checked: boolean;
@@ -18,10 +13,9 @@ interface AnimatedCheckCircleProps {
 }
 
 /**
- * Tactile animated completion checkbox:
- * 1. Emerald border sweeps 360deg around the circle
- * 2. Soft fill blooms + gentle outer ripple
- * 3. Checkmark draws smoothly from bottom vertex upward
+ * 100% native-driver (UI thread) tactile completion checkbox — zero SVG view allocations!
+ * Uses pre-cached Ionicons checkmark glyph instead of mounting native RNSVG views per row,
+ * guaranteeing instant 60/120fps tap response and zero unmount/remount stutter.
  */
 function AnimatedCheckCircleInner({
   checked,
@@ -32,13 +26,9 @@ function AnimatedCheckCircleInner({
 }: AnimatedCheckCircleProps) {
   const prevCheckedRef = useRef(checked);
 
-  const [ringOffset] = useState(
-    () => new Animated.Value(checked ? 0 : CIRCUMFERENCE)
-  );
+  const [fillScale] = useState(() => new Animated.Value(checked ? 1 : 0.01));
   const [fillOpacity] = useState(() => new Animated.Value(checked ? 1 : 0));
-  const [checkOffset] = useState(
-    () => new Animated.Value(checked ? 0 : CHECK_PATH_LENGTH)
-  );
+  const [checkProgress] = useState(() => new Animated.Value(checked ? 1 : 0));
   const [popScale] = useState(() => new Animated.Value(1));
   const [rippleScale] = useState(() => new Animated.Value(0.85));
   const [rippleOpacity] = useState(() => new Animated.Value(0));
@@ -48,95 +38,98 @@ function AnimatedCheckCircleInner({
     prevCheckedRef.current = checked;
 
     if (checked && !wasChecked) {
-      ringOffset.setValue(CIRCUMFERENCE);
+      fillScale.stopAnimation();
+      fillOpacity.stopAnimation();
+      checkProgress.stopAnimation();
+      popScale.stopAnimation();
+      rippleScale.stopAnimation();
+      rippleOpacity.stopAnimation();
+
+      fillScale.setValue(0.25);
       fillOpacity.setValue(0);
-      checkOffset.setValue(CHECK_PATH_LENGTH);
+      checkProgress.setValue(0);
       rippleScale.setValue(0.85);
-      rippleOpacity.setValue(0.5);
+      rippleOpacity.setValue(0.55);
 
       Animated.parallel([
-        // 1. Borderline ring sweep
-        Animated.timing(ringOffset, {
-          toValue: 0,
-          duration: 270,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
-          useNativeDriver: false,
+        Animated.timing(fillScale, {
+          toValue: 1,
+          duration: 165,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
         }),
-        // 2. Soft fill bloom
+        Animated.timing(fillOpacity, {
+          toValue: 1,
+          duration: 130,
+          useNativeDriver: true,
+        }),
         Animated.sequence([
-          Animated.delay(75),
-          Animated.timing(fillOpacity, {
+          Animated.delay(35),
+          Animated.timing(checkProgress, {
             toValue: 1,
-            duration: 210,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: false,
+            duration: 160,
+            easing: APPLE_EASE,
+            useNativeDriver: true,
           }),
         ]),
-        // 3. Bottom-up checkmark stroke drawing
         Animated.sequence([
-          Animated.delay(115),
-          Animated.timing(checkOffset, {
-            toValue: 0,
-            duration: 260,
-            easing: Easing.bezier(0.22, 1, 0.36, 1),
-            useNativeDriver: false,
-          }),
-        ]),
-        // 4. Gentle tactile pop
-        Animated.sequence([
-          Animated.delay(90),
           Animated.timing(popScale, {
-            toValue: 1.13,
+            toValue: 1.14,
+            duration: 100,
+            easing: APPLE_EASE,
+            useNativeDriver: true,
+          }),
+          Animated.timing(popScale, {
+            toValue: 1,
             duration: 130,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-          Animated.timing(popScale, {
-            toValue: 1,
-            duration: 150,
-            easing: Easing.out(Easing.cubic),
+            easing: APPLE_EASE,
             useNativeDriver: true,
           }),
         ]),
-        // 5. Soft outer completion ripple
-        Animated.parallel([
-          Animated.timing(rippleScale, {
-            toValue: 1.52,
-            duration: 400,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-          Animated.timing(rippleOpacity, {
-            toValue: 0,
-            duration: 400,
-            easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
-          }),
-        ]),
+        Animated.timing(rippleScale, {
+          toValue: 1.54,
+          duration: 250,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(rippleOpacity, {
+          toValue: 0,
+          duration: 250,
+          useNativeDriver: true,
+        }),
       ]).start();
     } else if (!checked && wasChecked) {
       Animated.parallel([
-        Animated.timing(checkOffset, {
-          toValue: CHECK_PATH_LENGTH,
-          duration: 140,
-          easing: Easing.in(Easing.quad),
-          useNativeDriver: false,
+        Animated.timing(fillScale, {
+          toValue: 0.2,
+          duration: 130,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
         }),
         Animated.timing(fillOpacity, {
           toValue: 0,
-          duration: 150,
-          easing: Easing.in(Easing.quad),
-          useNativeDriver: false,
+          duration: 120,
+          useNativeDriver: true,
         }),
-        Animated.timing(ringOffset, {
-          toValue: CIRCUMFERENCE,
-          duration: 180,
-          easing: Easing.in(Easing.quad),
-          useNativeDriver: false,
+        Animated.timing(checkProgress, {
+          toValue: 0,
+          duration: 110,
+          useNativeDriver: true,
         }),
       ]).start();
     }
-  }, [checked, ringOffset, fillOpacity, checkOffset, popScale, rippleScale, rippleOpacity]);
+  }, [checked, fillScale, fillOpacity, checkProgress, popScale, rippleScale, rippleOpacity]);
+
+  const checkTranslateY = checkProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [4, 0],
+  });
+  const checkScale = checkProgress.interpolate({
+    inputRange: [0, 0.7, 1],
+    outputRange: [0.45, 1.08, 1],
+  });
+
+  const radius = size / 2;
 
   return (
     <View style={[styles.wrap, { width: size, height: size }]}>
@@ -147,58 +140,47 @@ function AnimatedCheckCircleInner({
           {
             width: size,
             height: size,
-            borderRadius: size / 2,
+            borderRadius: radius,
             borderColor: activeColor,
             opacity: rippleOpacity,
             transform: [{ scale: rippleScale }],
           },
         ]}
       />
-      <Animated.View style={{ transform: [{ scale: popScale }] }}>
-        <Svg width={size} height={size} viewBox="0 0 24 24">
-          {/* Base inactive outline */}
-          <Circle
-            cx={12}
-            cy={12}
-            r={RADIUS}
-            fill="none"
-            stroke={inactiveBorderColor}
-            strokeWidth={2}
-          />
-          {/* Animated fill bloom */}
-          <AnimatedCircle
-            cx={12}
-            cy={12}
-            r={RADIUS}
-            fill={activeColor}
-            fillOpacity={fillOpacity}
-          />
-          {/* Animated emerald border sweep */}
-          <AnimatedCircle
-            cx={12}
-            cy={12}
-            r={RADIUS}
-            fill="none"
-            stroke={activeColor}
-            strokeWidth={2.2}
-            strokeLinecap="round"
-            strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
-            strokeDashoffset={ringOffset}
-            rotation={-90}
-            origin="12, 12"
-          />
-          {/* Animated bottom-up checkmark stroke */}
-          <AnimatedPath
-            d="M 6.5 12.6 L 10.3 16.3 L 17.8 8.0"
-            fill="none"
-            stroke={checkColor}
-            strokeWidth={2.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray={`${CHECK_PATH_LENGTH} ${CHECK_PATH_LENGTH}`}
-            strokeDashoffset={checkOffset}
-          />
-        </Svg>
+      <Animated.View
+        style={[
+          styles.baseRing,
+          {
+            width: size,
+            height: size,
+            borderRadius: radius,
+            borderColor: inactiveBorderColor,
+            transform: [{ scale: popScale }],
+          },
+        ]}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            styles.fillCircle,
+            {
+              borderRadius: radius,
+              backgroundColor: activeColor,
+              opacity: fillOpacity,
+              transform: [{ scale: fillScale }],
+            },
+          ]}
+        />
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            opacity: checkProgress,
+            transform: [{ translateY: checkTranslateY }, { scale: checkScale }],
+          }}
+        >
+          <Ionicons name="checkmark" size={Math.round(size * 0.64)} color={checkColor} />
+        </Animated.View>
       </Animated.View>
     </View>
   );
@@ -215,5 +197,14 @@ const styles = StyleSheet.create({
   ripple: {
     position: 'absolute',
     borderWidth: 1.5,
+  },
+  baseRing: {
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  fillCircle: {
+    margin: -2,
   },
 });

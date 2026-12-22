@@ -39,38 +39,42 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
   const [scale] = useState(() => new Animated.Value(0.985));
 
   useEffect(() => {
+    let rafId: number | null = null;
     if (visible) {
       backdropOpacity.setValue(0);
       sheetOpacity.setValue(0);
       translateY.setValue(52);
       scale.setValue(0.985);
 
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 1,
-          duration: 250,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(sheetOpacity, {
-          toValue: 1,
-          duration: 230,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 310,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
-          useNativeDriver: true,
-        }),
-        Animated.timing(scale, {
-          toValue: 1,
-          duration: 310,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
-          useNativeDriver: true,
-        }),
-      ]).start();
+      // Start on next animation frame after native Modal mounts so frame 1 never drops
+      rafId = requestAnimationFrame(() => {
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 250,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetOpacity, {
+            toValue: 1,
+            duration: 230,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: 0,
+            duration: 310,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+            useNativeDriver: true,
+          }),
+          Animated.timing(scale, {
+            toValue: 1,
+            duration: 310,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+            useNativeDriver: true,
+          }),
+        ]).start();
+      });
     } else if (keepMounted) {
       Animated.parallel([
         Animated.timing(backdropOpacity, {
@@ -101,6 +105,9 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
         if (finished) setKeepMounted(false);
       });
     }
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [visible, keepMounted, backdropOpacity, sheetOpacity, translateY, scale]);
 
   if (!keepMounted && !visible) return null;
@@ -141,10 +148,8 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
               styles.sheet,
               {
                 backgroundColor: palette.surfaceElevated,
-                borderColor: isDark
-                  ? 'rgba(148, 197, 255, 0.22)'
-                  : 'rgba(219, 234, 254, 0.96)',
-                shadowColor: isDark ? '#000000' : '#0D3482',
+                borderColor: palette.border,
+                shadowColor: isDark ? '#000000' : '#111827',
                 opacity: sheetOpacity,
                 transform: [{ translateY }, { scale }],
               },

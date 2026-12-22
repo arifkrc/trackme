@@ -1,52 +1,97 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
   TextInput,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { OnboardingGuide } from '@/components/OnboardingGuide';
+import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { WrappedReportModal } from '@/components/WrappedReportModal';
-import { useAppStore } from '@/store/AppContext';
+import { useFocusedStore } from '@/hooks/useFocusedStore';
+import type { AppContextValue } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
+import { FONTS } from '@/theme/typography';
+import { CURRENCY_OPTIONS, getCurrencyOption } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
-import { formatCurrencyTRY, getTodayDate } from '@/utils/dates';
+import { formatCurrency, getTodayDate } from '@/utils/dates';
 
 const REMINDER_PRESETS = [
-  { label: 'Sabah', time: '08:30' },
-  { label: 'Öğle', time: '13:00' },
-  { label: 'Akşam', time: '20:30' },
-  { label: 'Gece', time: '22:30' },
+  { label: 'Sabah', digits: '0830' },
+  { label: 'Öğle', digits: '1300' },
+  { label: 'Akşam', digits: '2030' },
+  { label: 'Gece', digits: '2230' },
 ];
 
-export default function ProfileScreen() {
+/**
+ * Keeps only numeric digits (max 4 -> HHMM) and enforces valid 24-hour clock bounds (00:00-23:59).
+ * Deleting works smoothly without getting trapped on ':'.
+ */
+function sanitizeTimeDigits(raw: string, prev: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < prev.length) {
+    return digits.slice(0, 4);
+  }
+  let out = '';
+  for (let i = 0; i < digits.length && out.length < 4; i += 1) {
+    const ch = digits[i];
+    if (out.length === 0) {
+      out += ch <= '2' ? ch : `0${ch}`;
+    } else if (out.length === 1) {
+      if (out[0] === '2' && ch > '3') continue;
+      out += ch;
+    } else if (out.length === 2) {
+      if (ch > '5') continue;
+      out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return out.slice(0, 4);
+}
+
+const ProfileScreenContent = React.memo(function ProfileScreenContent({
+  store,
+}: {
+  store: AppContextValue;
+}) {
   const insets = useSafeAreaInsets();
   const {
     state,
     palette,
+    lastAddedId,
     toggleThemeMode,
+    setCurrency,
     addPaymentGroup,
     deletePaymentGroup,
     addReminder,
     toggleReminder,
     deleteReminder,
     resetWithFreshUser,
-  } = useAppStore();
+  } = store;
 
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
-  const [remLabel, setRemLabel] = useState('Öğle');
-  const [remTime, setRemTime] = useState('13:00');
+  const [remLabel, setRemLabel] = useState('');
+  const [remTimeDigits, setRemTimeDigits] = useState('');
+  const [timeFocused, setTimeFocused] = useState(false);
+  const timeInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [freshName, setFreshName] = useState('');
   const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [scoreGuideOpen, setScoreGuideOpen] = useState(false);
+  const [usageGuideOpen, setUsageGuideOpen] = useState(false);
+  const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+
+  const activeCurrency = getCurrencyOption(state.currency);
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
@@ -79,11 +124,14 @@ export default function ProfileScreen() {
 
   const activeRemindersCount = state.reminders.filter((r) => r.enabled).length;
 
+  const isReminderTimeComplete = remTimeDigits.length === 4;
+
   const handleSaveReminder = () => {
-    const cleanTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(remTime.trim())
-      ? remTime.trim()
-      : '13:00';
+    if (!isReminderTimeComplete) return;
+    const cleanTime = `${remTimeDigits.slice(0, 2)}:${remTimeDigits.slice(2, 4)}`;
     addReminder({ label: remLabel.trim() || 'Hatırlatıcı', time: cleanTime });
+    setRemLabel('');
+    setRemTimeDigits('');
     setReminderModalOpen(false);
   };
 
@@ -111,7 +159,7 @@ export default function ProfileScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 128 },
+          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
         ]}
       >
         <View>
@@ -224,7 +272,13 @@ export default function ProfileScreen() {
                 Günlük Hatırlatıcılar ({activeRemindersCount})
               </Text>
             </View>
-            <Pressable onPress={() => setReminderModalOpen(true)}>
+            <Pressable
+              onPress={() => {
+                setRemLabel('');
+                setRemTimeDigits('');
+                setReminderModalOpen(true);
+              }}
+            >
               <Text style={[styles.linkAction, { color: palette.blue }]}>+ Ekle</Text>
             </Pressable>
           </View>
@@ -236,13 +290,14 @@ export default function ProfileScreen() {
               </Text>
             ) : (
               state.reminders.map((rem) => (
-                <View
+                <SoftEnterView
                   key={rem.id}
+                  animate={rem.id === lastAddedId}
                   style={[
                     styles.reminderRow,
                     {
                       backgroundColor: palette.surfaceTint,
-                      borderColor: rem.enabled ? palette.border : palette.borderSoft,
+                      borderColor: rem.enabled ? palette.emeraldBorder : palette.borderSoft,
                     },
                   ]}
                 >
@@ -279,7 +334,7 @@ export default function ProfileScreen() {
                   >
                     <Ionicons name="close" size={15} color={palette.mutedLight} />
                   </Pressable>
-                </View>
+                </SoftEnterView>
               ))
             )}
           </View>
@@ -297,7 +352,7 @@ export default function ProfileScreen() {
           <View style={styles.infoRow}>
             <Text style={[styles.infoLabel, { color: palette.muted }]}>Bu Ay Net Kalan</Text>
             <Text style={[styles.infoValue, { color: palette.blue }]}>
-              {formatCurrencyTRY(totalIncome - totalExpense)}
+              {formatCurrency(totalIncome - totalExpense, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
@@ -305,7 +360,7 @@ export default function ProfileScreen() {
               Sabit Aylık Ödemeler ({state.recurringPayments.length})
             </Text>
             <Text style={[styles.infoValue, { color: palette.ink }]}>
-              {formatCurrencyTRY(recurringTotal)}
+              {formatCurrency(recurringTotal, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
@@ -343,10 +398,27 @@ export default function ProfileScreen() {
             />
           </View>
 
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
-            <Text style={[styles.infoLabel, { color: palette.muted }]}>Para Birimi</Text>
-            <Text style={[styles.infoValue, { color: palette.ink }]}>TRY (₺)</Text>
-          </View>
+          <Pressable
+            onPress={() => setCurrencyModalOpen(true)}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="cash-outline" size={16} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>Para Birimi</Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <View style={[styles.currencyPill, { backgroundColor: palette.blueSoft }]}>
+                <Text style={[styles.currencyPillText, { color: palette.blue }]}>
+                  {activeCurrency.code} ({activeCurrency.symbol})
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
+          </Pressable>
 
           {/* Manageable Parent Payment Groups (used inside Recurring Payment modal) */}
           <View
@@ -431,6 +503,42 @@ export default function ProfileScreen() {
               </Pressable>
             </View>
           </View>
+
+          {/* Usage Guide Row */}
+          <Pressable
+            onPress={() => setUsageGuideOpen(true)}
+            style={({ pressed }) => [
+              styles.guideRow,
+              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="book-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Kullanım Rehberi
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+          </Pressable>
+
+          {/* Chain Score Calculation Guide Row */}
+          <Pressable
+            onPress={() => setScoreGuideOpen(true)}
+            style={({ pressed }) => [
+              styles.guideRow,
+              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="help-circle-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Zincir Skoru Nasıl Hesaplanır?
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+          </Pressable>
         </View>
 
         {/* Reset Demo Data Button -> Opens Name Prompt for Fresh 0-Data Start */}
@@ -468,13 +576,13 @@ export default function ProfileScreen() {
 
         <View style={styles.presetRow}>
           {REMINDER_PRESETS.map((p) => {
-            const active = remLabel === p.label && remTime === p.time;
+            const active = remLabel === p.label && remTimeDigits === p.digits;
             return (
               <Pressable
                 key={p.label}
                 onPress={() => {
                   setRemLabel(p.label);
-                  setRemTime(p.time);
+                  setRemTimeDigits(p.digits);
                 }}
                 style={[
                   styles.presetChip,
@@ -497,7 +605,7 @@ export default function ProfileScreen() {
         </View>
 
         <View style={styles.inputRow}>
-          <View style={{ flex: 1.4 }}>
+          <View style={{ flex: 1.35 }}>
             <Text style={[styles.inputLabel, { color: palette.inkSecondary }]}>Başlık</Text>
             <TextInput
               value={remLabel}
@@ -516,30 +624,108 @@ export default function ProfileScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.inputLabel, { color: palette.inkSecondary }]}>Saat (SS:DD)</Text>
-            <TextInput
-              value={remTime}
-              onChangeText={setRemTime}
-              placeholder="09:00"
-              placeholderTextColor={palette.mutedLight}
+            <Pressable
+              onPress={() => timeInputRef.current?.focus()}
               style={[
-                styles.input,
+                styles.timeBox,
                 {
                   backgroundColor: palette.surfaceTint,
-                  borderColor: palette.border,
-                  color: palette.blue,
-                  fontWeight: '700',
+                  borderColor: timeFocused ? palette.blue : palette.border,
                 },
               ]}
-            />
+            >
+              <TextInput
+                ref={timeInputRef}
+                value={remTimeDigits}
+                onChangeText={(txt) =>
+                  setRemTimeDigits((prev) => sanitizeTimeDigits(txt, prev))
+                }
+                onFocus={() => setTimeFocused(true)}
+                onBlur={() => setTimeFocused(false)}
+                keyboardType="number-pad"
+                maxLength={4}
+                caretHidden
+                contextMenuHidden
+                style={styles.hiddenTimeInput}
+              />
+              <View style={styles.timeDigitsRow} pointerEvents="none">
+                {[0, 1].map((idx) => {
+                  const d = remTimeDigits[idx];
+                  const isActiveSlot = timeFocused && remTimeDigits.length === idx;
+                  return (
+                    <Text
+                      key={`h_${idx}`}
+                      rawAndroidText
+                      style={[
+                        styles.timeDigitChar,
+                        { color: d !== undefined ? palette.blue : palette.mutedLight },
+                        isActiveSlot && {
+                          borderBottomWidth: 2,
+                          borderBottomColor: palette.blue,
+                        },
+                      ]}
+                    >
+                      {d ?? (idx === 0 ? '0' : '9')}
+                    </Text>
+                  );
+                })}
+                <Text
+                  rawAndroidText
+                  style={[
+                    styles.timeColon,
+                    { color: remTimeDigits.length >= 2 ? palette.blue : palette.mutedLight },
+                  ]}
+                >
+                  :
+                </Text>
+                {[2, 3].map((idx) => {
+                  const d = remTimeDigits[idx];
+                  const isActiveSlot = timeFocused && remTimeDigits.length === idx;
+                  return (
+                    <Text
+                      key={`m_${idx}`}
+                      rawAndroidText
+                      style={[
+                        styles.timeDigitChar,
+                        { color: d !== undefined ? palette.blue : palette.mutedLight },
+                        isActiveSlot && {
+                          borderBottomWidth: 2,
+                          borderBottomColor: palette.blue,
+                        },
+                      ]}
+                    >
+                      {d ?? '0'}
+                    </Text>
+                  );
+                })}
+              </View>
+              {remTimeDigits.length > 0 && (
+                <Pressable
+                  accessibilityLabel="Saati temizle"
+                  onPress={() => {
+                    setRemTimeDigits('');
+                    timeInputRef.current?.focus();
+                  }}
+                  hitSlop={8}
+                  style={styles.timeClearBtn}
+                >
+                  <Ionicons name="close-circle" size={16} color={palette.mutedLight} />
+                </Pressable>
+              )}
+            </Pressable>
           </View>
         </View>
 
         <Pressable
           onPress={handleSaveReminder}
+          disabled={!isReminderTimeComplete}
           style={({ pressed }) => [
             styles.submitBtn,
-            { backgroundColor: palette.blue },
-            pressed && styles.pressed,
+            {
+              backgroundColor: palette.blue,
+              opacity: isReminderTimeComplete ? 1 : 0.45,
+            },
+            pressed && isReminderTimeComplete && styles.pressed,
           ]}
         >
           <Text style={styles.submitText}>Hatırlatıcı Ekle</Text>
@@ -598,8 +784,199 @@ export default function ProfileScreen() {
         visible={wrappedOpen}
         onClose={() => setWrappedOpen(false)}
       />
+
+      {/* Chain Score Calculation Guide Modal */}
+      <SoftSheetModal
+        visible={scoreGuideOpen}
+        onClose={() => setScoreGuideOpen(false)}
+      >
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+          <View style={styles.modalHeader}>
+            <Text style={[styles.modalTitle, { color: palette.ink }]}>
+              Zincir Skoru Rehberi
+            </Text>
+            <Pressable
+              onPress={() => setScoreGuideOpen(false)}
+              style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+            >
+              <Ionicons name="close" size={18} color={palette.muted} />
+            </Pressable>
+          </View>
+
+          <Text style={[styles.modalDesc, { color: palette.muted, marginBottom: 0 }]}>
+            Zincir Skoru 0 ile 100 arasında hesaplanır ve iki temel bileşenin toplamından
+            oluşur:
+          </Text>
+
+          <View
+            style={[
+              styles.guideCard,
+              { backgroundColor: palette.surfaceTint, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.guideCardHead}>
+              <Text style={[styles.guideCardTitle, { color: palette.ink }]}>
+                1. Son 30 Günlük İstikrar
+              </Text>
+              <View style={[styles.guideBadge, { backgroundColor: palette.blueSoft }]}>
+                <Text style={[styles.guideBadgeText, { color: palette.blue }]}>
+                  En fazla 80 puan
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.guideCardBody, { color: palette.muted }]}>
+              Son 30 gündeki günlük tamamlanma oranlarının ortalaması 80 ile çarpılır.
+              Haftalık ve aylık rutinleri tamamladığın güne ekstra artı katkı sağlar,
+              yapmadığın diğer günleri düşürmez.
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.guideCard,
+              { backgroundColor: palette.surfaceTint, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.guideCardHead}>
+              <Text style={[styles.guideCardTitle, { color: palette.ink }]}>
+                2. Aktif Seri Bonusu
+              </Text>
+              <View style={[styles.guideBadge, { backgroundColor: palette.emeraldBg }]}>
+                <Text style={[styles.guideBadgeText, { color: palette.emerald }]}>
+                  En fazla 20 puan
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.guideCardBody, { color: palette.muted }]}>
+              Günlük hedeflerinin en az %50&apos;sini tamamladığın her ardışık gün serini
+              büyütür. 21 günlük kesintisiz seride tam +20 bonus puana ulaşırsın.
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.guideCard,
+              { backgroundColor: palette.surfaceTint, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.guideCardTitle, { color: palette.ink, marginBottom: 6 }]}>
+              Halka Durumları
+            </Text>
+            <View style={styles.legendList}>
+              <View style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: palette.emerald }]} />
+                <Text style={[styles.guideCardBody, { color: palette.inkSecondary, flex: 1 }]}>
+                  <Text style={{ fontWeight: '700' }}>Yeşil halka:</Text> Günlük hedeflerin
+                  %75 ve üzeri tamamlandı.
+                </Text>
+              </View>
+              <View style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: palette.blue }]} />
+                <Text style={[styles.guideCardBody, { color: palette.inkSecondary, flex: 1 }]}>
+                  <Text style={{ fontWeight: '700' }}>Mavi halka:</Text> Kısmi ilerleme
+                  (%1–%74).
+                </Text>
+              </View>
+              <View style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: palette.rose }]} />
+                <Text style={[styles.guideCardBody, { color: palette.inkSecondary, flex: 1 }]}>
+                  <Text style={{ fontWeight: '700' }}>Kırık kırmızı halka:</Text> Geçmiş
+                  günde hiç tamamlanma yapılmadı (%0) — zincir koptu.
+                </Text>
+              </View>
+            </View>
+          </View>
+        </ScrollView>
+      </SoftSheetModal>
+      {/* Currency Selector Soft Modal */}
+      <SoftSheetModal
+        visible={currencyModalOpen}
+        onClose={() => setCurrencyModalOpen(false)}
+      >
+        <View style={styles.modalHeader}>
+          <Text style={[styles.modalTitle, { color: palette.ink }]}>Para Birimi Seç</Text>
+          <Pressable
+            onPress={() => setCurrencyModalOpen(false)}
+            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.currencyList}
+        >
+          {CURRENCY_OPTIONS.map((opt) => {
+            const selected = opt.code === activeCurrency.code;
+            return (
+              <Pressable
+                key={opt.code}
+                onPress={() => {
+                  setCurrency(opt.code);
+                  setCurrencyModalOpen(false);
+                }}
+                style={({ pressed }) => [
+                  styles.currencyOptionRow,
+                  {
+                    backgroundColor: selected ? palette.blueSoft : palette.surfaceTint,
+                    borderColor: selected ? palette.blue : palette.borderSoft,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.currencySymbolBox,
+                    {
+                      backgroundColor: selected ? palette.blue : palette.surfaceSoft,
+                    },
+                  ]}
+                >
+                  <Text
+                    rawAndroidText
+                    style={[
+                      styles.currencySymbolText,
+                      {
+                        color: selected ? '#FFFFFF' : palette.blue,
+                        fontSize: opt.symbol.length > 2 ? 10 : 14,
+                      },
+                    ]}
+                  >
+                    {opt.symbol}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.currencyOptionCode, { color: palette.ink }]}>
+                    {opt.code}
+                  </Text>
+                  <Text style={[styles.currencyOptionName, { color: palette.muted }]}>
+                    {opt.name}
+                  </Text>
+                </View>
+                {selected && (
+                  <Ionicons name="checkmark-circle" size={20} color={palette.blue} />
+                )}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </SoftSheetModal>
+
+      {/* Replayable Usage Guide (4 Screen Summary Cards) */}
+      <OnboardingGuide
+        visible={usageGuideOpen}
+        mode="guide"
+        onComplete={() => setUsageGuideOpen(false)}
+        onClose={() => setUsageGuideOpen(false)}
+      />
     </LinearGradient>
   );
+});
+
+export default function ProfileScreen() {
+  const store = useFocusedStore();
+  return <ProfileScreenContent store={store} />;
 }
 
 const styles = StyleSheet.create({
@@ -611,12 +988,13 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   screenTitle: {
-    fontSize: 26,
-    fontWeight: '800',
+    fontSize: 27,
+    fontFamily: FONTS.pageTitle,
     letterSpacing: -0.5,
   },
   screenSubtitle: {
     fontSize: 13,
+    fontFamily: FONTS.bodyMedium,
     marginTop: 2,
   },
   heroCard: {
@@ -637,27 +1015,35 @@ const styles = StyleSheet.create({
   avatarText: {
     color: '#FFFFFF',
     fontSize: 20,
-    fontWeight: '800',
+    fontFamily: FONTS.displayBold,
   },
   userName: {
-    fontSize: 17,
-    fontWeight: '800',
+    fontSize: 18,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   userSub: {
     fontSize: 12,
+    fontFamily: FONTS.bodyMedium,
     marginTop: 2,
   },
   scoreCol: {
     alignItems: 'flex-end',
+    minWidth: 64,
+    flexShrink: 0,
   },
   scoreVal: {
-    fontSize: 24,
-    fontWeight: '800',
+    width: '100%',
+    textAlign: 'right',
+    fontSize: 26,
+    fontFamily: FONTS.displayBold,
     fontVariant: ['tabular-nums'],
   },
   scoreSub: {
-    fontSize: 11,
-    fontWeight: '600',
+    width: '100%',
+    textAlign: 'right',
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
   },
   statsRow: {
     flexDirection: 'row',
@@ -667,18 +1053,23 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: 20,
     paddingVertical: 14,
-    alignItems: 'center',
+    paddingHorizontal: 13,
+    alignItems: 'flex-start',
     borderWidth: 1,
   },
   statNum: {
-    fontSize: 18,
-    fontWeight: '800',
+    width: '100%',
+    textAlign: 'left',
+    fontSize: 21,
+    fontFamily: FONTS.displayBold,
     fontVariant: ['tabular-nums'],
   },
   statLabel: {
-    fontSize: 11,
-    marginTop: 2,
-    fontWeight: '500',
+    width: '100%',
+    textAlign: 'left',
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyMedium,
+    marginTop: 3,
   },
   wrappedCard: {
     flexDirection: 'row',
@@ -697,12 +1088,14 @@ const styles = StyleSheet.create({
   },
   wrappedTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: 16,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   wrappedSub: {
     color: '#E0F2FE',
     fontSize: 11.5,
+    fontFamily: FONTS.bodyRegular,
     marginTop: 2,
   },
   card: {
@@ -716,16 +1109,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 16,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
     marginBottom: 8,
   },
   linkAction: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   emptyRemText: {
     fontSize: 12,
+    fontFamily: FONTS.bodyRegular,
     textAlign: 'center',
     paddingVertical: 8,
   },
@@ -745,13 +1141,13 @@ const styles = StyleSheet.create({
   },
   remTimeText: {
     fontSize: 13,
-    fontWeight: '800',
+    fontFamily: FONTS.displayBold,
     fontVariant: ['tabular-nums'],
   },
   remLabel: {
     flex: 1,
     fontSize: 13.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   remDelBtn: {
     padding: 4,
@@ -760,31 +1156,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
+    gap: 10,
+    paddingVertical: 11,
   },
   settingLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    paddingRight: 8,
   },
   infoLabel: {
-    fontSize: 13,
-    fontWeight: '500',
+    flexShrink: 1,
+    fontSize: 13.5,
+    fontFamily: FONTS.bodyMedium,
+    includeFontPadding: false,
   },
   infoValue: {
+    flexShrink: 0,
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
   resetBtn: {
     borderRadius: 18,
     paddingVertical: 13,
+    paddingHorizontal: 16,
     alignItems: 'center',
     borderWidth: 1,
   },
   resetBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
+    width: '100%',
+    textAlign: 'center',
+    fontSize: 13.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   pressed: {
     opacity: 0.78,
@@ -796,11 +1203,14 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   modalDesc: {
     fontSize: 12.5,
+    fontFamily: FONTS.bodyRegular,
     lineHeight: 18,
     marginBottom: 14,
     marginTop: -4,
@@ -824,8 +1234,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   presetChipText: {
+    width: '100%',
+    textAlign: 'center',
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   inputRow: {
     flexDirection: 'row',
@@ -844,15 +1257,64 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginBottom: 14,
   },
+  timeBox: {
+    borderWidth: 1,
+    borderRadius: 16,
+    height: 45,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  hiddenTimeInput: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    opacity: 0.01,
+    fontSize: 16,
+  },
+  timeDigitsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1.5,
+  },
+  timeDigitChar: {
+    fontSize: 17,
+    fontFamily: FONTS.displayBold,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+    minWidth: 11,
+    textAlign: 'center',
+  },
+  timeColon: {
+    fontSize: 17,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    marginHorizontal: 2,
+    marginTop: -1,
+  },
+  timeClearBtn: {
+    position: 'absolute',
+    right: 8,
+    padding: 2,
+  },
   submitBtn: {
     borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
   },
   submitText: {
+    width: '100%',
+    textAlign: 'center',
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   groupsSection: {
     paddingTop: 12,
@@ -915,6 +1377,105 @@ const styles = StyleSheet.create({
   addGroupBtnText: {
     color: '#FFFFFF',
     fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  guideRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingVertical: 12,
+    marginTop: 6,
+  },
+  guideCard: {
+    borderRadius: 18,
+    padding: 13,
+    borderWidth: 1,
+    gap: 6,
+  },
+  guideCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  guideCardTitle: {
+    fontSize: 13.5,
     fontWeight: '700',
+  },
+  guideBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  guideBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  guideCardBody: {
+    fontSize: 12,
+    lineHeight: 17.5,
+  },
+  legendList: {
+    gap: 7,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  legendDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  currencyValueWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  currencyPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  currencyPillText: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyBold,
+  },
+  currencyList: {
+    gap: 8,
+    paddingBottom: 6,
+  },
+  currencyOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  currencySymbolBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  currencySymbolText: {
+    fontFamily: FONTS.displayBold,
+    textAlign: 'center',
+  },
+  currencyOptionCode: {
+    fontSize: 14,
+    fontFamily: FONTS.displayBold,
+  },
+  currencyOptionName: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyMedium,
+    marginTop: 1,
   },
 });

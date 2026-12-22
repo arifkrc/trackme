@@ -6,9 +6,9 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import type { Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
@@ -17,6 +17,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
 import { useModalStore, useTheme } from '@/store/AppContext';
+import { FONTS } from '@/theme/typography';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -27,8 +28,9 @@ const TAB_META: Record<string, { label: string; icon: IconName; activeIcon: Icon
   profile: { label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
 };
 
-const DOCK_PADDING = 6;
-const CENTER_SLOT_WIDTH = 58;
+const DOCK_PADDING = 5;
+const DOCK_HEIGHT = 57;
+const CENTER_SLOT_WIDTH = 56;
 
 function getTabOffsetX(tabIndex: number, tabWidth: number): number {
   if (tabIndex < 2) return tabIndex * tabWidth;
@@ -139,17 +141,15 @@ export function LiquidGlassDock({
       >
         <Ionicons
           name={focused ? meta.activeIcon : meta.icon}
-          size={20}
+          size={24}
           color={focused ? palette.blue : palette.muted}
         />
         <Text
           numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.82}
+          maxFontSizeMultiplier={1.08}
           style={[
             styles.tabLabel,
             { color: focused ? palette.blue : palette.muted },
-            focused && styles.tabLabelActive,
           ]}
         >
           {meta.label}
@@ -160,6 +160,19 @@ export function LiquidGlassDock({
 
   const renderDockContent = () => (
     <View style={styles.innerRow} onLayout={handleLayout}>
+      {/* Inner top specular glass rim so the dock gleams while the outer border stays sharp on every background */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.dockTopSpecular,
+          {
+            backgroundColor: isDark
+              ? 'rgba(191, 219, 254, 0.26)'
+              : 'rgba(255, 255, 255, 0.92)',
+          },
+        ]}
+      />
+
       {/* Sliding Liquid Water-Droplet Active Pill */}
       {tabWidth > 0 && (
         <Animated.View
@@ -299,29 +312,44 @@ export function LiquidGlassDock({
                 styles.centerOrbShell,
                 {
                   borderColor: isDark
-                    ? 'rgba(186, 230, 253, 0.42)'
-                    : 'rgba(255, 255, 255, 0.96)',
+                    ? 'rgba(147, 197, 253, 0.52)'
+                    : 'rgba(0, 102, 230, 0.28)',
                 },
               ]}
             >
               {renderCenterOrbInner()}
             </GlassView>
-          ) : (
+          ) : Platform.OS === 'ios' ? (
             <BlurView
-              intensity={Platform.OS === 'ios' ? 70 : 50}
+              intensity={65}
               tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-              experimentalBlurMethod="dimezisBlurView"
               style={[
                 styles.centerOrbShell,
                 {
                   borderColor: isDark
-                    ? 'rgba(186, 230, 253, 0.42)'
-                    : 'rgba(255, 255, 255, 0.96)',
+                    ? 'rgba(147, 197, 253, 0.52)'
+                    : 'rgba(0, 102, 230, 0.28)',
                 },
               ]}
             >
               {renderCenterOrbInner()}
             </BlurView>
+          ) : (
+            <View
+              style={[
+                styles.centerOrbShell,
+                {
+                  backgroundColor: isDark
+                    ? 'rgba(19, 34, 62, 0.92)'
+                    : 'rgba(235, 246, 255, 0.94)',
+                  borderColor: isDark
+                    ? 'rgba(147, 197, 253, 0.52)'
+                    : 'rgba(0, 102, 230, 0.28)',
+                },
+              ]}
+            >
+              {renderCenterOrbInner()}
+            </View>
           )}
         </Pressable>
       </View>
@@ -332,42 +360,53 @@ export function LiquidGlassDock({
 const styles = StyleSheet.create({
   outerContainer: {
     position: 'absolute',
-    left: 14,
-    right: 14,
+    left: 22,
+    right: 22,
     alignItems: 'center',
     zIndex: 50,
   },
   dockAnchor: {
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 364,
     position: 'relative',
     alignItems: 'center',
   },
   shadowShell: {
     width: '100%',
-    borderRadius: 32,
+    borderRadius: 28,
     ...Platform.select({
       ios: {
-        shadowOffset: { width: 0, height: 14 },
+        shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.22,
-        shadowRadius: 24,
+        shadowRadius: 20,
       },
       android: {
         elevation: 12,
       },
       default: {
-        shadowOffset: { width: 0, height: 12 },
+        shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.18,
-        shadowRadius: 24,
+        shadowRadius: 20,
       },
     }),
   },
   glassSurface: {
-    borderRadius: 32,
+    height: DOCK_HEIGHT,
+    borderRadius: 28,
     overflow: 'hidden',
-    borderWidth: 1.2,
+    borderWidth: 1.4,
+  },
+  dockTopSpecular: {
+    position: 'absolute',
+    top: 0,
+    left: 22,
+    right: 22,
+    height: 1.2,
+    borderRadius: 99,
+    zIndex: 1,
   },
   innerRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     padding: DOCK_PADDING,
@@ -381,7 +420,7 @@ const styles = StyleSheet.create({
   },
   dropletPill: {
     flex: 1,
-    borderRadius: 25,
+    borderRadius: 23,
     borderWidth: 1,
     overflow: 'hidden',
     ...Platform.select({
@@ -406,26 +445,28 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
+    flexBasis: 0,
+    height: DOCK_HEIGHT - DOCK_PADDING * 2,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    gap: 2,
+    gap: 1.5,
     zIndex: 2,
   },
   centerSpacer: {
     width: CENTER_SLOT_WIDTH,
   },
   tabLabel: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    letterSpacing: -0.1,
-  },
-  tabLabelActive: {
-    fontWeight: '700',
+    width: '100%',
+    textAlign: 'center',
+    fontSize: 9.5,
+    lineHeight: 12,
+    fontFamily: FONTS.bodySemiBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   centerOrbWrap: {
     position: 'absolute',
-    top: -3,
+    top: -13,
     zIndex: 20,
     ...Platform.select({
       ios: {

@@ -3,15 +3,16 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppStore } from '@/store/AppContext';
-import { EXPENSE_CATEGORIES, type ExpenseCategoryId } from '@/types/app';
+import { FONTS } from '@/theme/typography';
+import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
 
 interface AddRecurringModalProps {
   visible: boolean;
@@ -37,8 +38,7 @@ interface AddRecurringModalProps {
   onDelete?: (id: string) => void;
 }
 
-export function AddRecurringModal({
-  visible,
+function AddRecurringModalContent({
   defaultDay,
   editingId,
   prefillParentTitle = '',
@@ -46,9 +46,10 @@ export function AddRecurringModal({
   onSubmit,
   onUpdate,
   onDelete,
-}: AddRecurringModalProps) {
+}: Omit<AddRecurringModalProps, 'visible'>) {
   const { state, palette } = useAppStore();
 
+  const currencySymbol = getCurrencyOption(state.currency).symbol;
   const editingItem = useMemo(
     () => (editingId ? state.recurringPayments.find((r) => r.id === editingId) ?? null : null),
     [editingId, state.recurringPayments]
@@ -142,7 +143,6 @@ export function AddRecurringModal({
   };
 
   return (
-    <SoftSheetModal visible={visible} onClose={handleClose}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <Text style={[styles.title, { color: palette.ink }]}>
@@ -253,7 +253,9 @@ export function AddRecurringModal({
         <View style={styles.row}>
           <View style={styles.flexOne}>
             <Text style={[styles.label, { color: palette.inkSecondary }]}>
-              {editingOwnsChildren ? 'Ana Üyelik Tutarı (₺)' : 'Tutar (₺)'}
+              {editingOwnsChildren
+                ? `Ana Üyelik Tutarı (${currencySymbol})`
+                : `Tutar (${currencySymbol})`}
             </Text>
             <TextInput
               value={amountRaw}
@@ -361,9 +363,20 @@ export function AddRecurringModal({
           </Pressable>
         </View>
       </ScrollView>
-    </SoftSheetModal>
   );
 }
+
+export const AddRecurringModal = React.memo(function AddRecurringModal({
+  visible,
+  onClose,
+  ...rest
+}: AddRecurringModalProps) {
+  return (
+    <SoftSheetModal visible={visible} onClose={onClose}>
+      <AddRecurringModalContent onClose={onClose} {...rest} />
+    </SoftSheetModal>
+  );
+});
 
 const styles = StyleSheet.create({
   header: {
@@ -373,8 +386,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   closeBtn: {
     width: 32,
@@ -455,7 +469,10 @@ const styles = StyleSheet.create({
   submitText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    width: '100%',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   pressed: {
     opacity: 0.82,

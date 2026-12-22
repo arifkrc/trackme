@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppStore } from '@/store/AppContext';
-import type { GoalPeriod } from '@/types/app';
+import { FONTS } from '@/theme/typography';
+import { getCurrencyOption, type GoalPeriod } from '@/types/app';
 
 interface AddGoalModalProps {
   visible: boolean;
@@ -19,13 +22,14 @@ const PERIOD_OPTIONS: { id: GoalPeriod; label: string }[] = [
   { id: 'yearly', label: 'Yıllık' },
 ];
 
-export function AddGoalModal({
+function AddGoalModalInner({
   visible,
   defaultPeriod,
   onClose,
   onSubmit,
 }: AddGoalModalProps) {
-  const { palette } = useAppStore();
+  const { state, palette } = useAppStore();
+  const currencySymbol = getCurrencyOption(state.currency).symbol;
   const [periodOverride, setPeriodOverride] = useState<GoalPeriod | null>(null);
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('10');
@@ -62,27 +66,14 @@ export function AddGoalModal({
         </Pressable>
       </View>
 
-      <View style={[styles.segmentRow, { backgroundColor: palette.surfaceSoft }]}>
-        {PERIOD_OPTIONS.map((opt) => (
-          <Pressable
-            key={opt.id}
-            onPress={() => setPeriodOverride(opt.id)}
-            style={[
-              styles.segmentBtn,
-              period === opt.id && { backgroundColor: palette.surface },
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                { color: period === opt.id ? palette.blue : palette.muted },
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <SoftSegmentedControl
+        options={PERIOD_OPTIONS}
+        value={period}
+        onChange={setPeriodOverride}
+        fontSize={12}
+        verticalPadding={8}
+        style={styles.segmentWrap}
+      />
 
       <Text style={[styles.label, { color: palette.inkSecondary }]}>Hedef Başlığı</Text>
       <TextInput
@@ -124,7 +115,7 @@ export function AddGoalModal({
           <TextInput
             value={unit}
             onChangeText={setUnit}
-            placeholder="gün, kitap, ₺"
+            placeholder={`gün, kitap, ${currencySymbol}`}
             placeholderTextColor={palette.mutedLight}
             style={[
               styles.input,
@@ -152,6 +143,8 @@ export function AddGoalModal({
   );
 }
 
+export const AddGoalModal = React.memo(AddGoalModalInner);
+
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
@@ -160,8 +153,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
   },
   closeBtn: {
     width: 30,
@@ -170,22 +164,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  segmentRow: {
-    flexDirection: 'row',
-    borderRadius: 16,
-    padding: 4,
-    gap: 4,
+  segmentWrap: {
     marginBottom: 14,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  segmentText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
   row: {
     flexDirection: 'row',
@@ -216,7 +196,10 @@ const styles = StyleSheet.create({
   submitText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    width: '100%',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   pressed: {
     opacity: 0.88,

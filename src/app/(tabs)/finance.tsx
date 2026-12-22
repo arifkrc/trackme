@@ -4,18 +4,23 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
+import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAppStore, useModalStore } from '@/store/AppContext';
+import { SoftEnterView } from '@/components/SoftEnterView';
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
+import { useFocusedStore } from '@/hooks/useFocusedStore';
+import { type AppContextValue, useModalStore } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
+import { FONTS } from '@/theme/typography';
 import {
   getCategoryById,
+  getCurrencyOption,
   type ExpenseCategoryId,
   type ExpenseEntry,
   type RecurringPayment,
@@ -23,7 +28,8 @@ import {
 import {
   addDays,
   DAYS_SHORT_TR,
-  formatCurrencyTRY,
+  diffDays,
+  formatCurrency,
   formatDayMonthTR,
   getTodayDate,
   MONTHS_TR,
@@ -31,23 +37,49 @@ import {
   toDateKey,
   toMonthKey,
 } from '@/utils/dates';
+import { triggerSoftLayout } from '@/utils/softMotion';
 
 type PeriodView = 'day' | 'week' | 'month';
 
-export default function FinanceScreen() {
+const FINANCE_PERIOD_OPTIONS = [
+  { id: 'day' as const, label: 'Gün' },
+  { id: 'week' as const, label: 'Hafta' },
+  { id: 'month' as const, label: 'Ay' },
+];
+
+const FinanceScreenContent = React.memo(function FinanceScreenContent({
+  store,
+}: {
+  store: AppContextValue;
+}) {
   const insets = useSafeAreaInsets();
-  const { state, palette, addIncome, deleteExpense, deleteRecurringPayment, toggleRecurringPaid } =
-    useAppStore();
+  const {
+    state,
+    palette,
+    lastAddedId,
+    addIncome,
+    deleteExpense,
+    deleteRecurringPayment,
+    toggleRecurringPaid,
+  } = store;
   const { openRecurringModal } = useModalStore();
 
   const [period, setPeriod] = useState<PeriodView>('day');
   const [dayOffset, setDayOffset] = useState(0);
   const [showOverview, setShowOverview] = useState(false);
+  const [hideIncomeValues, setHideIncomeValues] = useState(false);
+  const [monthExpensesExpanded, setMonthExpensesExpanded] = useState(false);
   const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({
     r_yt: true,
   });
   const [incomeAmount, setIncomeAmount] = useState('');
   const [incomeTitle, setIncomeTitle] = useState('');
+
+  const currencySymbol = getCurrencyOption(state.currency).symbol;
+  const fmtMoney = useCallback(
+    (val: number) => formatCurrency(val, state.currency),
+    [state.currency]
+  );
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
@@ -98,6 +130,7 @@ export default function FinanceScreen() {
   );
 
   const toggleExpandParent = useCallback((id: string) => {
+    triggerSoftLayout(260);
     setExpandedParentIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
@@ -235,9 +268,31 @@ export default function FinanceScreen() {
     (dir: -1 | 1) => {
       if (period === 'day') setDayOffset((p) => p + dir);
       else if (period === 'week') setDayOffset((p) => p + dir * 7);
-      else setDayOffset((p) => p + dir * 30);
+      else {
+        setMonthExpensesExpanded(false);
+        const nextMonthDate = new Date(
+          selectedDate.getFullYear(),
+          selectedDate.getMonth() + dir,
+          Math.min(selectedDate.getDate(), 28)
+        );
+        setDayOffset(diffDays(nextMonthDate, today));
+      }
     },
-    [period]
+    [period, selectedDate, today]
+  );
+
+  const isMonthExpandable = period === 'month' && scopedExpenses.length > 5;
+  const isMonthCollapsed = isMonthExpandable && !monthExpensesExpanded;
+  const displayedExpenses = isMonthCollapsed
+    ? scopedExpenses.slice(0, 5)
+    : scopedExpenses;
+  const sixthFadeExpense = isMonthCollapsed ? scopedExpenses[5] : null;
+  const fadeOverlayColors = useMemo<readonly [string, string, string]>(
+    () =>
+      palette.mode === 'dark'
+        ? ['rgba(24, 28, 36, 0.08)', 'rgba(24, 28, 36, 0.80)', '#181C24']
+        : ['rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0.80)', '#FFFFFF'],
+    [palette.mode]
   );
 
   return (
@@ -250,7 +305,7 @@ export default function FinanceScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 128 },
+          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
         ]}
       >
         {/* Minimal Header + Genel Özet Toggle */}
@@ -262,7 +317,10 @@ export default function FinanceScreen() {
             </Text>
           </View>
           <Pressable
-            onPress={() => setShowOverview((v) => !v)}
+            onPress={() => {
+              triggerSoftLayout(280);
+              setShowOverview((v) => !v);
+            }}
             style={[
               styles.overviewToggle,
               {
@@ -297,7 +355,15 @@ export default function FinanceScreen() {
             ]}
           >
             <View style={[styles.currencyBadge, { backgroundColor: palette.blueSoft }]}>
-              <Text style={[styles.currencyBadgeText, { color: palette.blue }]}>₺</Text>
+              <Text
+                rawAndroidText
+                style={[
+                  styles.currencyBadgeText,
+                  { color: palette.blue, fontSize: currencySymbol.length > 2 ? 10 : 15 },
+                ]}
+              >
+                {currencySymbol}
+              </Text>
             </View>
             <TextInput
               value={incomeAmount}
@@ -336,24 +402,42 @@ export default function FinanceScreen() {
 
           {totalIncome > 0 && (
             <View style={styles.incomeSummaryLine}>
-              <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
-                Toplam:{' '}
-                <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
-                  {formatCurrencyTRY(totalIncome)}
+              <View style={styles.incomeSummaryLeft}>
+                <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+                  Toplam:{' '}
+                  <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
+                    {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
+                  </Text>
                 </Text>
-              </Text>
-              <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
-              <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
-                Kalan:{' '}
-                <Text
-                  style={[
-                    styles.incomeSummaryVal,
-                    { color: balance < 0 ? palette.rose : palette.blue },
-                  ]}
-                >
-                  {formatCurrencyTRY(balance)}
+                <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
+                <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+                  Kalan:{' '}
+                  <Text
+                    style={[
+                      styles.incomeSummaryVal,
+                      { color: balance < 0 ? palette.rose : palette.blue },
+                    ]}
+                  >
+                    {hideIncomeValues ? '•••••' : fmtMoney(balance)}
+                  </Text>
                 </Text>
-              </Text>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  hideIncomeValues ? 'Toplam ve kalanı göster' : 'Toplam ve kalanı gizle'
+                }
+                onPress={() => setHideIncomeValues((v) => !v)}
+                hitSlop={8}
+                style={({ pressed }) => [styles.hideBalanceBtn, pressed && styles.pressed]}
+              >
+                <Ionicons
+                  name={hideIncomeValues ? 'eye-off-outline' : 'eye-outline'}
+                  size={16}
+                  color={palette.muted}
+                />
+              </Pressable>
             </View>
           )}
         </View>
@@ -369,7 +453,7 @@ export default function FinanceScreen() {
             <View style={styles.balanceTopRow}>
               <View>
                 <Text style={styles.balanceLabel}>Genel Net Bakiye</Text>
-                <Text style={styles.balanceAmount}>{formatCurrencyTRY(balance)}</Text>
+                <Text style={styles.balanceAmount}>{fmtMoney(balance)}</Text>
               </View>
               <View style={styles.monthTag}>
                 <Text style={styles.monthTagText}>%{Math.max(0, 100 - spendPct)} kalan</Text>
@@ -379,12 +463,12 @@ export default function FinanceScreen() {
             <View style={styles.balanceGrid}>
               <View style={styles.balanceSubBox}>
                 <Text style={styles.balanceSubLabel}>Toplam Gelir</Text>
-                <Text style={styles.balanceSubValue}>{formatCurrencyTRY(totalIncome)}</Text>
+                <Text style={styles.balanceSubValue}>{fmtMoney(totalIncome)}</Text>
               </View>
               <View style={styles.balanceSubBox}>
                 <Text style={styles.balanceSubLabel}>Toplam Gider</Text>
                 <Text style={styles.balanceSubValue}>
-                  {formatCurrencyTRY(totalExpenseAll)}
+                  {fmtMoney(totalExpenseAll)}
                 </Text>
               </View>
             </View>
@@ -399,7 +483,7 @@ export default function FinanceScreen() {
                   <View key={inc.id} style={styles.overviewIncomeRow}>
                     <Text style={styles.overviewIncomeTitle}>{inc.title}</Text>
                     <Text style={styles.overviewIncomeVal}>
-                      +{formatCurrencyTRY(inc.amount)}
+                      +{fmtMoney(inc.amount)}
                     </Text>
                   </View>
                 ))}
@@ -416,36 +500,16 @@ export default function FinanceScreen() {
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
         >
-          <View style={[styles.periodSegment, { backgroundColor: palette.surfaceSoft }]}>
-            {(
-              [
-                { id: 'day', label: 'Gün' },
-                { id: 'week', label: 'Hafta' },
-                { id: 'month', label: 'Ay' },
-              ] as const
-            ).map((tab) => {
-              const active = period === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setPeriod(tab.id)}
-                  style={[
-                    styles.periodBtn,
-                    active && { backgroundColor: palette.surface },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.periodBtnText,
-                      { color: active ? palette.blue : palette.muted },
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SoftSegmentedControl
+            options={FINANCE_PERIOD_OPTIONS}
+            value={period}
+            onChange={(next) => {
+              setPeriod(next);
+              setMonthExpensesExpanded(false);
+            }}
+            fontSize={12.5}
+            style={styles.periodSegmentWrap}
+          />
 
           {/* Period Metric Hero (Prev/Next moved below chart for one-handed UX) */}
           <View style={styles.metricRow}>
@@ -458,13 +522,13 @@ export default function FinanceScreen() {
                   : `${MONTHS_TR[selectedDate.getMonth()]} Aylık Toplam`}
               </Text>
               <Text style={[styles.metricHero, { color: palette.ink }]}>
-                {formatCurrencyTRY(scopedTotal)}
+                {fmtMoney(scopedTotal)}
               </Text>
               <Text style={[styles.metricSub, { color: palette.blue }]}>
                 {period === 'day'
-                  ? `Haftalık günlük ort. ${formatCurrencyTRY(weekDailyAvg)}`
+                  ? `Haftalık günlük ort. ${fmtMoney(weekDailyAvg)}`
                   : period === 'week'
-                  ? `Günlük ortalama ${formatCurrencyTRY(weekDailyAvg)}`
+                  ? `Günlük ortalama ${fmtMoney(weekDailyAvg)}`
                   : `${scopedExpenses.length} işlem kaydedildi`}
               </Text>
             </View>
@@ -561,11 +625,14 @@ export default function FinanceScreen() {
             onPress={() => stepPeriod(-1)}
             style={({ pressed }) => [
               styles.bottomNavBtn,
-              { backgroundColor: palette.surfaceSoft },
+              {
+                backgroundColor: palette.surfaceSoft,
+                borderColor: palette.borderSoft,
+              },
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="chevron-back" size={17} color={palette.inkSecondary} />
+            <Ionicons name="chevron-back" size={16} color={palette.inkSecondary} />
             <Text style={[styles.bottomNavBtnText, { color: palette.inkSecondary }]}>
               Önceki
             </Text>
@@ -575,7 +642,11 @@ export default function FinanceScreen() {
             onPress={() => setDayOffset(0)}
             style={styles.bottomNavCenter}
           >
-            <Text numberOfLines={1} style={[styles.bottomNavTitle, { color: palette.ink }]}>
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.1}
+              style={[styles.bottomNavTitle, { color: palette.ink }]}
+            >
               {period === 'day'
                 ? formatDayMonthTR(selectedDate)
                 : period === 'week'
@@ -588,14 +659,17 @@ export default function FinanceScreen() {
             onPress={() => stepPeriod(1)}
             style={({ pressed }) => [
               styles.bottomNavBtn,
-              { backgroundColor: palette.surfaceSoft },
+              {
+                backgroundColor: palette.surfaceSoft,
+                borderColor: palette.borderSoft,
+              },
               pressed && styles.pressed,
             ]}
           >
             <Text style={[styles.bottomNavBtnText, { color: palette.inkSecondary }]}>
               Sonraki
             </Text>
-            <Ionicons name="chevron-forward" size={17} color={palette.inkSecondary} />
+            <Ionicons name="chevron-forward" size={16} color={palette.inkSecondary} />
           </Pressable>
         </View>
 
@@ -622,7 +696,7 @@ export default function FinanceScreen() {
                       </Text>
                     </View>
                     <Text style={[styles.catBreakAmt, { color: palette.ink }]}>
-                      {formatCurrencyTRY(total)}{' '}
+                      {fmtMoney(total)}{' '}
                       <Text style={{ color: palette.muted, fontWeight: '500' }}>%{pct}</Text>
                     </Text>
                   </View>
@@ -658,9 +732,37 @@ export default function FinanceScreen() {
                 ? 'Haftanın Harcamaları'
                 : 'Ayın Harcamaları'}
             </Text>
-            <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
-              {scopedExpenses.length} kayıt
-            </Text>
+            <View style={styles.cardHeaderRight}>
+              <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
+                {scopedExpenses.length} kayıt
+              </Text>
+              {isMonthExpandable && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    monthExpensesExpanded
+                      ? 'Ayın harcamalarını daralt'
+                      : 'Ayın tüm harcamalarını göster'
+                  }
+                  onPress={() => {
+                    triggerSoftLayout(280);
+                    setMonthExpensesExpanded((v) => !v);
+                  }}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.expandArrowBtn,
+                    { backgroundColor: palette.blueSoft, borderColor: palette.border },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name={monthExpensesExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={palette.blue}
+                  />
+                </Pressable>
+              )}
+            </View>
           </View>
 
           {scopedExpenses.length === 0 ? (
@@ -674,12 +776,13 @@ export default function FinanceScreen() {
             </View>
           ) : (
             <View>
-              {scopedExpenses.map((ex, index) => {
+              {displayedExpenses.map((ex, index) => {
                 const cat = getCategoryById(ex.category);
                 const dateObj = parseDateKey(ex.date);
                 return (
-                  <View
+                  <SoftEnterView
                     key={ex.id}
+                    animate={ex.id === lastAddedId}
                     style={[
                       styles.expenseRow,
                       index > 0 && {
@@ -702,7 +805,7 @@ export default function FinanceScreen() {
                     </View>
                     <View style={styles.expenseRight}>
                       <Text style={[styles.expenseAmount, { color: palette.rose }]}>
-                        -{formatCurrencyTRY(ex.amount)}
+                        -{fmtMoney(ex.amount)}
                       </Text>
                       <Pressable
                         onPress={() => deleteExpense(ex.id)}
@@ -712,9 +815,69 @@ export default function FinanceScreen() {
                         <Ionicons name="close" size={14} color={palette.mutedLight} />
                       </Pressable>
                     </View>
-                  </View>
+                  </SoftEnterView>
                 );
               })}
+
+              {sixthFadeExpense && (() => {
+                const cat = getCategoryById(sixthFadeExpense.category);
+                const dateObj = parseDateKey(sixthFadeExpense.date);
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Ayın tüm harcamalarını genişlet"
+                    onPress={() => {
+                      triggerSoftLayout(280);
+                      setMonthExpensesExpanded(true);
+                    }}
+                    style={[
+                      styles.fadeRowWrap,
+                      { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+                    ]}
+                  >
+                    <View pointerEvents="none" style={[styles.expenseRow, { opacity: 0.62 }]}>
+                      <View style={[styles.catIconBox, { backgroundColor: palette.blueSoft }]}>
+                        <Ionicons name={cat.icon} size={19} color={palette.blue} />
+                      </View>
+                      <View style={styles.expenseMid}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.expenseTitle, { color: palette.ink }]}
+                        >
+                          {sixthFadeExpense.title}
+                        </Text>
+                        <Text style={[styles.expenseMeta, { color: palette.mutedLight }]}>
+                          {cat.label} · {formatDayMonthTR(dateObj)}
+                        </Text>
+                      </View>
+                      <View style={styles.expenseRight}>
+                        <Text style={[styles.expenseAmount, { color: palette.rose }]}>
+                          -{fmtMoney(sixthFadeExpense.amount)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={fadeOverlayColors}
+                      locations={[0, 0.58, 1]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 0, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.bottomExpandArrow,
+                        { backgroundColor: palette.blueSoft, borderColor: palette.border },
+                      ]}
+                    >
+                      <Ionicons name="chevron-down" size={15} color={palette.blue} />
+                    </View>
+                  </Pressable>
+                );
+              })()}
             </View>
           )}
         </View>
@@ -731,7 +894,7 @@ export default function FinanceScreen() {
             <View style={{ flex: 1 }}>
               <Text style={[styles.cardTitle, { color: palette.ink }]}>Sabit Ödemeler</Text>
               <Text style={[styles.fixedSub, { color: palette.muted }]}>
-                Aylık toplam {formatCurrencyTRY(totalRecurringMonthly)}
+                Aylık toplam {fmtMoney(totalRecurringMonthly)}
               </Text>
             </View>
             <Pressable onPress={() => openRecurringModal()}>
@@ -755,13 +918,20 @@ export default function FinanceScreen() {
                 const parentPaid = parent.paidMonths.includes(currentMonthKey);
 
                 return (
-                  <View
+                  <SoftEnterView
                     key={parent.id}
+                    animate={
+                      parent.id === lastAddedId ||
+                      children.some((c) => c.id === lastAddedId)
+                    }
                     style={[
                       styles.fixedGroupBox,
                       {
                         backgroundColor: palette.surfaceTint,
-                        borderColor: palette.border,
+                        borderColor:
+                          !hasChildren && parentPaid
+                            ? palette.emeraldBorder
+                            : palette.border,
                       },
                     ]}
                   >
@@ -805,7 +975,7 @@ export default function FinanceScreen() {
                         <Text style={[styles.fixedMeta, { color: palette.muted }]}>
                           {hasChildren
                             ? parent.amount > 0
-                              ? `Ana ${formatCurrencyTRY(parent.amount)} + ${children.length} alt üyelik`
+                              ? `Ana ${fmtMoney(parent.amount)} + ${children.length} alt üyelik`
                               : `${children.length} alt abonelik`
                             : `Her ayın ${parent.dayOfMonth}. günü${parentPaid ? ' · Ödendi' : ''}`}
                         </Text>
@@ -813,7 +983,7 @@ export default function FinanceScreen() {
 
                       <View style={styles.fixedRight}>
                         <Text style={[styles.fixedAmount, { color: palette.ink }]}>
-                          {formatCurrencyTRY(groupTotal)}
+                          {fmtMoney(groupTotal)}
                         </Text>
                         <Pressable
                           onPress={() => openRecurringModal({ editingId: parent.id })}
@@ -881,7 +1051,7 @@ export default function FinanceScreen() {
                                 { color: parentPaid ? palette.emerald : palette.ink },
                               ]}
                             >
-                              {formatCurrencyTRY(parent.amount)}
+                              {fmtMoney(parent.amount)}
                             </Text>
                           </Pressable>
                         )}
@@ -923,7 +1093,7 @@ export default function FinanceScreen() {
                                     { color: childPaid ? palette.emerald : palette.ink },
                                   ]}
                                 >
-                                  {formatCurrencyTRY(child.amount)}
+                                  {fmtMoney(child.amount)}
                                 </Text>
                                 <Pressable
                                   onPress={() => openRecurringModal({ editingId: child.id })}
@@ -959,7 +1129,7 @@ export default function FinanceScreen() {
                         </Pressable>
                       </View>
                     )}
-                  </View>
+                  </SoftEnterView>
                 );
               })}
             </View>
@@ -968,6 +1138,11 @@ export default function FinanceScreen() {
       </ScrollView>
     </LinearGradient>
   );
+});
+
+export default function FinanceScreen() {
+  const store = useFocusedStore();
+  return <FinanceScreenContent store={store} />;
 }
 
 const styles = StyleSheet.create({
@@ -985,12 +1160,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   screenTitle: {
-    fontSize: 26,
-    fontWeight: '800',
+    fontSize: 27,
+    fontFamily: FONTS.pageTitle,
     letterSpacing: -0.5,
   },
   screenSubtitle: {
     fontSize: 13,
+    fontFamily: FONTS.bodyMedium,
     marginTop: 2,
   },
   overviewToggle: {
@@ -1004,7 +1180,7 @@ const styles = StyleSheet.create({
   },
   overviewToggleText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   incomeBlock: {
     gap: 6,
@@ -1012,17 +1188,29 @@ const styles = StyleSheet.create({
   incomeSummaryLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'space-between',
     gap: 8,
     paddingLeft: 8,
     paddingRight: 8,
   },
+  incomeSummaryLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  hideBalanceBtn: {
+    padding: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   incomeSummaryLabel: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodyMedium,
   },
   incomeSummaryVal: {
-    fontWeight: '800',
+    fontFamily: FONTS.displayBold,
     fontVariant: ['tabular-nums'],
   },
   incomeSummaryDot: {
@@ -1052,7 +1240,7 @@ const styles = StyleSheet.create({
   incomeAmountInput: {
     width: 74,
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     paddingVertical: 6,
     fontVariant: ['tabular-nums'],
   },
@@ -1176,22 +1364,8 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
   },
-  periodSegment: {
-    flexDirection: 'row',
-    borderRadius: 15,
-    padding: 4,
-    gap: 4,
+  periodSegmentWrap: {
     marginBottom: 14,
-  },
-  periodBtn: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: 11,
-    alignItems: 'center',
-  },
-  periodBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
   },
   metricRow: {
     flexDirection: 'row',
@@ -1202,18 +1376,18 @@ const styles = StyleSheet.create({
   },
   metricCaption: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   metricHero: {
-    fontSize: 30,
-    fontWeight: '800',
-    letterSpacing: -0.7,
+    fontSize: 31,
+    fontFamily: FONTS.displayBold,
+    letterSpacing: -0.6,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
   metricSub: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
@@ -1230,15 +1404,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 8.5,
     borderRadius: 13,
-    minWidth: 88,
+    borderWidth: 1,
+    minWidth: 78,
   },
   bottomNavBtnText: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   bottomNavCenter: {
     flex: 1,
@@ -1246,8 +1422,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   bottomNavTitle: {
+    width: '100%',
+    textAlign: 'center',
     fontSize: 13,
-    fontWeight: '800',
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   chartWrap: {
     marginTop: 4,
@@ -1314,13 +1494,45 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 8,
   },
+  cardHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  expandArrowBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fadeRowWrap: {
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  bottomExpandArrow: {
+    position: 'absolute',
+    right: 0,
+    bottom: 4,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    flexShrink: 1,
+    paddingRight: 8,
+    fontSize: 16,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+    letterSpacing: 0,
   },
   cardCount: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   emptyBox: {
     alignItems: 'center',
@@ -1330,7 +1542,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   expenseRow: {
     flexDirection: 'row',
@@ -1350,10 +1562,11 @@ const styles = StyleSheet.create({
   },
   expenseTitle: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   expenseMeta: {
     fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
     marginTop: 2,
   },
   expenseRight: {
