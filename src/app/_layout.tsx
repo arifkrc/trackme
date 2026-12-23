@@ -36,7 +36,14 @@ const OnboardingGate = React.memo(function OnboardingGate() {
 });
 
 const RootNavigator = React.memo(function RootNavigator() {
+  const isHydrated = useAppSelector((snap) => snap.isHydrated);
   const { palette } = useTheme();
+
+  // Hold splash backdrop until AsyncStorage hydration finishes -> single clean Frame-1 mount (zero demo flicker!)
+  if (!isHydrated) {
+    return <View style={{ flex: 1, backgroundColor: '#0F1115' }} />;
+  }
+
   return (
     <>
       <StatusBar style={palette.mode === 'dark' ? 'light' : 'dark'} />

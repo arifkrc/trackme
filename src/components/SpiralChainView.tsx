@@ -4,7 +4,6 @@ import {
   type LayoutChangeEvent,
   Pressable,
   StyleSheet,
-  View,
 } from 'react-native';
 import Svg, {
   Circle,

@@ -8,7 +8,6 @@ import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import type { HabitFrequency, HabitType } from '@/types/app';
-import { triggerSoftLayout } from '@/utils/softMotion';
 
 interface AddHabitModalProps {
   visible: boolean;
@@ -73,10 +72,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       <SoftSegmentedControl
         options={TYPE_OPTIONS}
         value={type}
-        onChange={(next) => {
-          triggerSoftLayout(260);
-          setType(next);
-        }}
+        onChange={setType}
         fontSize={12.5}
         verticalPadding={8.5}
         style={styles.segmentWrap}
@@ -87,10 +83,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       <SoftSegmentedControl
         options={FREQ_OPTIONS}
         value={frequency}
-        onChange={(next) => {
-          triggerSoftLayout(240);
-          setFrequency(next);
-        }}
+        onChange={setFrequency}
         fontSize={12.5}
         verticalPadding={8.5}
         style={styles.segmentWrap}

@@ -144,6 +144,7 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
           <Animated.View
+            renderToHardwareTextureAndroid
             style={[
               styles.sheet,
               {

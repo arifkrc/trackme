@@ -362,7 +362,10 @@ const StoreBridgeContext = createContext<StoreBridge | null>(null);
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AppPersistedState>(() => createInitialSeedState());
+  // Start with a lightweight blank shell; only build the 355-day seed if AsyncStorage is empty!
+  const [state, setState] = useState<AppPersistedState>(() =>
+    createEmptyState('', 'dark', 'TRY')
+  );
   const [isHydrated, setIsHydrated] = useState(false);
   const [lastAddedId, setLastAddedId] = useState<string | null>(null);
   const lastAddedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -551,9 +554,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
             return hydrated;
           });
+        } else {
+          // Brand-new install: lazily build initial demo seed state once
+          setState(createInitialSeedState());
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setState(createInitialSeedState());
+      })
       .finally(() => {
         if (active) setIsHydrated(true);
       });

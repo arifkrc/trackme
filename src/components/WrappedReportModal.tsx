@@ -19,7 +19,6 @@ import { useAppStore } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import type { GoalPeriod } from '@/types/app';
 import { formatCurrency, formatDayMonthTR, parseDateKey } from '@/utils/dates';
-import { triggerSoftLayout } from '@/utils/softMotion';
 import { buildWrappedShareText, computeWrappedReport } from '@/utils/wrappedStats';
 
 interface WrappedReportModalProps {
@@ -120,10 +119,7 @@ function WrappedReportContent({ onClose }: { onClose: () => void }) {
         <SoftSegmentedControl
           options={PERIOD_TABS}
           value={period}
-          onChange={(next) => {
-            triggerSoftLayout(240);
-            setPeriod(next);
-          }}
+          onChange={setPeriod}
         />
 
         {/* Screenshot Capture Canvas: captures the exact Wrapped modal visual state as a PNG */}

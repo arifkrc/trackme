@@ -37,7 +37,6 @@ import {
   toDateKey,
   toMonthKey,
 } from '@/utils/dates';
-import { triggerSoftLayout } from '@/utils/softMotion';
 
 type PeriodView = 'day' | 'week' | 'month';
 
@@ -262,7 +261,6 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   );
 
   const toggleExpandParent = useCallback((id: string) => {
-    triggerSoftLayout(260);
     setExpandedParentIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
@@ -440,10 +438,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             </Text>
           </View>
           <Pressable
-            onPress={() => {
-              triggerSoftLayout(280);
-              setShowOverview((v) => !v);
-            }}
+            onPress={() => setShowOverview((v) => !v)}
             style={[
               styles.overviewToggle,
               {
@@ -781,10 +776,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       ? 'Ayın harcamalarını daralt'
                       : 'Ayın tüm harcamalarını göster'
                   }
-                  onPress={() => {
-                    triggerSoftLayout(280);
-                    setMonthExpensesExpanded((v) => !v);
-                  }}
+                  onPress={() => setMonthExpensesExpanded((v) => !v)}
                   hitSlop={8}
                   style={({ pressed }) => [
                     styles.expandArrowBtn,
@@ -863,10 +855,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Ayın tüm harcamalarını genişlet"
-                    onPress={() => {
-                      triggerSoftLayout(280);
-                      setMonthExpensesExpanded(true);
-                    }}
+                    onPress={() => setMonthExpensesExpanded(true)}
                     style={[
                       styles.fadeRowWrap,
                       { borderTopWidth: 1, borderTopColor: palette.borderSoft },

@@ -46,7 +46,7 @@ import {
   toDateKey,
 } from '@/utils/dates';
 import { getHabitsForDate } from '@/utils/habitVisibility';
-import { APPLE_EASE, triggerSoftLayout } from '@/utils/softMotion';
+import { APPLE_EASE } from '@/utils/softMotion';
 
 const MODE_ORDER: Record<ChainViewMode, number> = { weekly: 0, monthly: 1, yearly: 2 };
 const GOAL_ORDER: Record<GoalPeriod, number> = { weekly: 0, monthly: 1, yearly: 2 };
@@ -498,7 +498,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   );
 
   const handleToggleRoutineExpand = useCallback((habitId: string) => {
-    triggerSoftLayout(260);
     setExpandedRoutineId((prev) => (prev === habitId ? null : habitId));
   }, []);
 
