@@ -16,6 +16,7 @@ interface AddHabitModalProps {
     title: string;
     type: HabitType;
     frequency: HabitFrequency;
+    intervalDays?: number;
     steps?: string[];
   }) => void;
 }
@@ -35,8 +36,26 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
   const { palette } = useTheme();
   const [type, setType] = useState<HabitType>('habit');
   const [frequency, setFrequency] = useState<HabitFrequency>('daily');
+  const [intervalRaw, setIntervalRaw] = useState('1');
   const [title, setTitle] = useState('');
   const [stepsRaw, setStepsRaw] = useState('');
+
+  const parsedInterval = Math.max(1, Math.min(365, parseInt(intervalRaw, 10) || 1));
+
+  const stepInterval = (delta: number) => {
+    const next = Math.max(1, Math.min(365, parsedInterval + delta));
+    setIntervalRaw(String(next));
+  };
+
+  const handleIntervalChange = (txt: string) => {
+    const digits = txt.replace(/\D/g, '').slice(0, 3);
+    if (!digits) {
+      setIntervalRaw('');
+      return;
+    }
+    const num = parseInt(digits, 10);
+    setIntervalRaw(String(Math.min(365, num)));
+  };
 
   const handleSave = () => {
     const trimmed = title.trim();
@@ -48,11 +67,18 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
             .map((s) => s.trim())
             .filter(Boolean)
         : undefined;
-    onSubmit({ title: trimmed, type, frequency, steps });
+    onSubmit({
+      title: trimmed,
+      type,
+      frequency,
+      intervalDays: frequency === 'daily' ? parsedInterval : undefined,
+      steps,
+    });
     setTitle('');
     setStepsRaw('');
     setType('habit');
     setFrequency('daily');
+    setIntervalRaw('1');
     onClose();
   };
 
@@ -89,7 +115,78 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
         style={styles.segmentWrap}
       />
 
-      {frequency !== 'daily' && (
+      {frequency === 'daily' ? (
+        <View
+          style={[
+            styles.intervalCard,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <View style={styles.intervalTextCol}>
+            <Text style={[styles.intervalTitle, { color: palette.ink }]}>
+              Kaç günde bir tekrarlansın?
+            </Text>
+            <Text style={[styles.intervalSub, { color: palette.muted }]}>
+              {parsedInterval === 1
+                ? 'Her gün tekrarlanır (maks. 365 gün)'
+                : `Her ${parsedInterval} günde bir takvime ve listeye eklenir`}
+            </Text>
+          </View>
+          <View style={styles.stepperWrap}>
+            <Pressable
+              accessibilityLabel="Gün sayısını azalt"
+              disabled={parsedInterval <= 1}
+              onPress={() => stepInterval(-1)}
+              style={({ pressed }) => [
+                styles.stepBtn,
+                {
+                  backgroundColor: palette.surfaceSoft,
+                  borderColor: palette.borderSoft,
+                  opacity: parsedInterval <= 1 ? 0.4 : 1,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="remove" size={16} color={palette.ink} />
+            </Pressable>
+            <TextInput
+              value={intervalRaw}
+              onChangeText={handleIntervalChange}
+              onBlur={() => setIntervalRaw(String(parsedInterval))}
+              keyboardType="number-pad"
+              maxLength={3}
+              selectTextOnFocus
+              style={[
+                styles.intervalInput,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  color: palette.blue,
+                },
+              ]}
+            />
+            <Pressable
+              accessibilityLabel="Gün sayısını artır"
+              disabled={parsedInterval >= 365}
+              onPress={() => stepInterval(1)}
+              style={({ pressed }) => [
+                styles.stepBtn,
+                {
+                  backgroundColor: palette.surfaceSoft,
+                  borderColor: palette.borderSoft,
+                  opacity: parsedInterval >= 365 ? 0.4 : 1,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="add" size={16} color={palette.ink} />
+            </Pressable>
+          </View>
+        </View>
+      ) : (
         <Text style={[styles.helperHint, { color: palette.muted }]}>
           {frequency === 'weekly'
             ? 'Bu hafta tamamlanana kadar listede kalır; tamamladığın günün zincirine ve takvimine eklenir.'
@@ -186,6 +283,56 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     marginBottom: 12,
     marginTop: -4,
+  },
+  intervalCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  intervalTextCol: {
+    flex: 1,
+  },
+  intervalTitle: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodySemiBold,
+  },
+  intervalSub: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
+    marginTop: 2,
+    lineHeight: 14.5,
+  },
+  stepperWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  stepBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  intervalInput: {
+    width: 48,
+    height: 32,
+    borderRadius: 11,
+    borderWidth: 1,
+    textAlign: 'center',
+    fontSize: 14,
+    fontFamily: FONTS.displayBold,
+    fontVariant: ['tabular-nums'],
+    paddingVertical: 0,
+    paddingHorizontal: 4,
   },
   label: {
     fontSize: 12,

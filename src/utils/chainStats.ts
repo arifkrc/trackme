@@ -1,5 +1,6 @@
 import type { HabitItem } from '@/types/app';
 import { addDays, getTodayDate, toDateKey } from '@/utils/dates';
+import { getHabitIntervalDays, isHabitDueOnDate } from '@/utils/habitVisibility';
 
 export interface ChainStats {
   streak: number;
@@ -10,7 +11,9 @@ export interface ChainStats {
 
 interface HabitLookup {
   idSet: Set<string>;
-  denominator: number;
+  alwaysDailyCount: number;
+  intervalHabits: HabitItem[];
+  fallbackCount: number;
 }
 
 const habitLookupCache = new WeakMap<HabitItem[], HabitLookup>();
@@ -20,17 +23,24 @@ function getHabitLookup(habits: HabitItem[]): HabitLookup {
   if (cached) return cached;
 
   const idSet = new Set<string>();
-  let dailyCount = 0;
+  let alwaysDailyCount = 0;
+  const intervalHabits: HabitItem[] = [];
   for (let i = 0; i < habits.length; i += 1) {
     const h = habits[i];
     idSet.add(h.id);
     if ((h.frequency ?? 'daily') === 'daily') {
-      dailyCount += 1;
+      if (getHabitIntervalDays(h) > 1) {
+        intervalHabits.push(h);
+      } else {
+        alwaysDailyCount += 1;
+      }
     }
   }
   cached = {
     idSet,
-    denominator: dailyCount > 0 ? dailyCount : habits.length,
+    alwaysDailyCount,
+    intervalHabits,
+    fallbackCount: habits.length,
   };
   habitLookupCache.set(habits, cached);
   return cached;
@@ -49,12 +59,20 @@ export function getCompletionRatio(
   }
   if (habits.length === 0) return 0;
 
-  // O(done.length) lookup using WeakMap-cached Set & denominator (zero allocations!)
-  const { idSet, denominator } = getHabitLookup(habits);
+  // O(done.length) lookup using WeakMap-cached Set & dynamic due interval habits
+  const { idSet, alwaysDailyCount, intervalHabits, fallbackCount } = getHabitLookup(habits);
   let validDoneCount = 0;
   for (let i = 0; i < done.length; i += 1) {
     if (idSet.has(done[i])) validDoneCount += 1;
   }
+
+  let dueCount = alwaysDailyCount;
+  for (let i = 0; i < intervalHabits.length; i += 1) {
+    if (isHabitDueOnDate(intervalHabits[i], dateKey)) {
+      dueCount += 1;
+    }
+  }
+  const denominator = dueCount > 0 ? dueCount : fallbackCount;
 
   return Math.min(1, validDoneCount / denominator);
 }

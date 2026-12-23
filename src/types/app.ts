@@ -13,6 +13,10 @@ export interface HabitItem {
   title: string;
   type: HabitType;
   frequency?: HabitFrequency;
+  /** For 'daily' habits/routines: repeat every N days (1..365, default 1 = every day). */
+  intervalDays?: number;
+  /** Anchor date (YYYY-MM-DD) when intervalDays > 1 started. */
+  startDate?: string;
   tag: string;
   color: string;
   steps?: string[];

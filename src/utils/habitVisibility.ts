@@ -1,14 +1,40 @@
 import type { HabitFrequency, HabitItem } from '@/types/app';
-import { addDays, parseDateKey, toDateKey } from '@/utils/dates';
+import { addDays, diffDays, getTodayDate, parseDateKey, toDateKey } from '@/utils/dates';
 
 export function getHabitFrequency(habit: HabitItem): HabitFrequency {
   return habit.frequency ?? 'daily';
+}
+
+/**
+ * Returns the repeat interval in days (1..365) for a daily habit/routine.
+ * Weekly and monthly habits always return 1 (they use period-based completion).
+ */
+export function getHabitIntervalDays(habit: HabitItem): number {
+  if (getHabitFrequency(habit) !== 'daily') return 1;
+  const raw = Math.round(Number(habit.intervalDays) || 1);
+  return Math.max(1, Math.min(365, raw));
 }
 
 export function getFrequencyLabelTR(freq: HabitFrequency): string {
   if (freq === 'weekly') return 'Haftalık';
   if (freq === 'monthly') return 'Aylık';
   return 'Günlük';
+}
+
+export function getIntervalLabelTR(intervalDays: number): string {
+  return intervalDays > 1 ? `${intervalDays} günde bir` : 'Her gün';
+}
+
+/**
+ * Checks whether a daily interval habit (`intervalDays > 1`) is scheduled on `dateKey`.
+ * For standard daily (`intervalDays === 1`) or weekly/monthly habits, returns true.
+ */
+export function isHabitDueOnDate(habit: HabitItem, dateKey: string): boolean {
+  const interval = getHabitIntervalDays(habit);
+  if (interval <= 1) return true;
+  const anchor = habit.startDate ? parseDateKey(habit.startDate) : getTodayDate();
+  const delta = diffDays(parseDateKey(dateKey), anchor);
+  return delta >= 0 && delta % interval === 0;
 }
 
 /**
@@ -64,10 +90,11 @@ export interface DayHabitLists {
 
 /**
  * Splits habits into Yapılacaklar and Yapılanlar for a specific `dateKey`:
- * - Daily habits appear on every day (either in Yapılacaklar or Yapılanlar).
+ * - Daily habits (interval 1) appear on every day.
+ * - Daily interval habits (every N days, 2..365) appear ONLY on their scheduled dates
+ *   (or on a date where explicitly completed).
  * - Weekly / Monthly habits appear in Yapılacaklar until completed in that week/month.
- * - Once completed on `completedKey`, they appear in Yapılanlar ONLY on `completedKey`
- *   (and automatically show up on that day's chain & calendar!).
+ * - Once completed on `completedKey`, they appear in Yapılanlar ONLY on `completedKey`.
  */
 export function getHabitsForDate(
   dateKey: string,
@@ -81,10 +108,9 @@ export function getHabitsForDate(
     const completedOn = findCompletedDateInPeriod(habit, dateKey, completions);
     if (completedOn === dateKey) {
       doneHabits.push(habit);
-    } else if (completedOn === null) {
+    } else if (completedOn === null && isHabitDueOnDate(habit, dateKey)) {
       todoHabits.push(habit);
     }
-    // If completed on a different day within the same week/month, omit from Yapılacaklar
   }
 
   return { todoHabits, doneHabits };

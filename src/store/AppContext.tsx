@@ -298,6 +298,7 @@ export interface AppContextValue {
     title: string;
     type: HabitType;
     frequency?: HabitFrequency;
+    intervalDays?: number;
     tag?: string;
     steps?: string[];
   }) => void;
@@ -695,6 +696,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       title: string;
       type: HabitType;
       frequency?: HabitFrequency;
+      intervalDays?: number;
       tag?: string;
       steps?: string[];
     }) => {
@@ -702,7 +704,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!title) return;
       triggerHaptic('medium');
       const frequency = params.frequency ?? 'daily';
+      const clampedInterval =
+        frequency === 'daily'
+          ? Math.max(1, Math.min(365, Math.round(Number(params.intervalDays) || 1)))
+          : 1;
       const newId = `h_${Date.now()}`;
+      const startDate = clampedInterval > 1 ? toDateKey(getTodayDate()) : undefined;
       markJustAdded(newId);
       setState((prev) => ({
         ...prev,
@@ -713,6 +720,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             title,
             type: params.type,
             frequency,
+            intervalDays: clampedInterval > 1 ? clampedInterval : undefined,
+            startDate,
             tag:
               params.tag ||
               (frequency === 'weekly'

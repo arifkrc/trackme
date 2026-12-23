@@ -30,7 +30,10 @@ import {
 import {
   getFrequencyLabelTR,
   getHabitFrequency,
+  getHabitIntervalDays,
   getHabitsForDate,
+  getIntervalLabelTR,
+  isHabitDueOnDate,
 } from '@/utils/habitVisibility';
 
 type CalendarMode = 'finance' | 'habits';
@@ -39,7 +42,7 @@ interface DayEventPill {
   id: string;
   label: string;
   paid?: boolean;
-  kind: 'recurring' | 'expense' | 'habit';
+  kind: 'recurring' | 'expense' | 'habit' | 'habitScheduled';
 }
 
 const EMPTY_PILLS: DayEventPill[] = [];
@@ -108,6 +111,9 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
           } else if (p.kind === 'habit') {
             pillBg = palette.emeraldBg;
             pillText = palette.emerald;
+          } else if (p.kind === 'habitScheduled') {
+            pillBg = palette.blueSoft;
+            pillText = palette.blue;
           } else if (p.kind === 'expense') {
             pillBg = palette.roseSoft;
             pillText = palette.rose;
@@ -287,21 +293,35 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   const habitPillsByDay = useMemo(() => {
     const map = new Map<number, DayEventPill[]>();
     const ymPrefix = `${habitYear}-${String(habitMonth + 1).padStart(2, '0')}-`;
+    const intervalHabits = state.habits.filter((h) => getHabitIntervalDays(h) > 1);
+
     for (let day = 1; day <= habitDaysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
-      if (dKey > todayKey) break;
-      const doneIds = state.completions[dKey];
-      if (doneIds && doneIds.length > 0) {
-        const doneSet = new Set(doneIds);
-        const pills: DayEventPill[] = [];
+      const pills: DayEventPill[] = [];
+      const doneSet =
+        dKey <= todayKey && state.completions[dKey]?.length
+          ? new Set(state.completions[dKey])
+          : null;
+
+      if (doneSet) {
         for (let i = 0; i < state.habits.length; i += 1) {
           const h = state.habits[i];
           if (doneSet.has(h.id)) {
             pills.push({ id: h.id, label: h.title, kind: 'habit' });
           }
         }
-        if (pills.length > 0) map.set(day, pills);
       }
+
+      // Show every-N-days scheduled habits/routines across the entire calendar (past, today & future!)
+      for (let i = 0; i < intervalHabits.length; i += 1) {
+        const h = intervalHabits[i];
+        if (doneSet?.has(h.id)) continue;
+        if (isHabitDueOnDate(h, dKey)) {
+          pills.push({ id: `sched_${h.id}`, label: h.title, kind: 'habitScheduled' });
+        }
+      }
+
+      if (pills.length > 0) map.set(day, pills);
     }
     return map;
   }, [habitYear, habitMonth, habitDaysInMonth, todayKey, state.completions, state.habits]);
@@ -692,6 +712,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                 dayVisibleHabits.map((h) => {
                 const isDone = dayDoneHabitIds.has(h.id);
                 const freq = getHabitFrequency(h);
+                const intervalDays = getHabitIntervalDays(h);
                 return (
                   <Pressable
                     key={h.id}
@@ -723,7 +744,11 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                         {h.title}
                       </Text>
                       <Text style={[styles.habitCalTag, { color: palette.muted }]}>
-                        {freq !== 'daily' ? `${getFrequencyLabelTR(freq)} · ` : ''}
+                        {freq !== 'daily'
+                          ? `${getFrequencyLabelTR(freq)} · `
+                          : intervalDays > 1
+                          ? `${getIntervalLabelTR(intervalDays)} · `
+                          : ''}
                         {h.type === 'routine' ? 'Rutin Zinciri' : h.tag}
                       </Text>
                     </View>

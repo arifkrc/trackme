@@ -6,7 +6,12 @@ import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
 import type { ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import type { HabitItem } from '@/types/app';
-import { getFrequencyLabelTR, getHabitFrequency } from '@/utils/habitVisibility';
+import {
+  getFrequencyLabelTR,
+  getHabitFrequency,
+  getHabitIntervalDays,
+  getIntervalLabelTR,
+} from '@/utils/habitVisibility';
 import { APPLE_EASE } from '@/utils/softMotion';
 
 export type HabitMotionState =
@@ -332,6 +337,7 @@ function AnimatedHabitCardInner({
 
   const isRoutine = habit.type === 'routine' && Array.isArray(habit.steps);
   const freq = getHabitFrequency(habit);
+  const intervalDays = getHabitIntervalDays(habit);
   const isCompleting = motionState === 'completing';
   const isUnchecking = motionState === 'unchecking';
   const isReturning = motionState === 'returning';
@@ -400,13 +406,13 @@ function AnimatedHabitCardInner({
             {habit.title}
           </Text>
           <View style={styles.habitMetaRow}>
-            {freq !== 'daily' && (
+            {(freq !== 'daily' || intervalDays > 1) && (
               <View
                 style={[
                   styles.freqBadge,
                   {
                     backgroundColor:
-                      freq === 'weekly' ? palette.blueSoft : palette.amberBg,
+                      freq === 'monthly' ? palette.amberBg : palette.blueSoft,
                   },
                 ]}
               >
@@ -414,11 +420,13 @@ function AnimatedHabitCardInner({
                   style={[
                     styles.freqBadgeText,
                     {
-                      color: freq === 'weekly' ? palette.blue : palette.amberText,
+                      color: freq === 'monthly' ? palette.amberText : palette.blue,
                     },
                   ]}
                 >
-                  {getFrequencyLabelTR(freq)}
+                  {freq !== 'daily'
+                    ? getFrequencyLabelTR(freq)
+                    : getIntervalLabelTR(intervalDays)}
                 </Text>
               </View>
             )}
