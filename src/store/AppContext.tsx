@@ -235,6 +235,8 @@ const ModalContext = createContext<ModalContextValue | null>(null);
 
 interface ThemeContextValue {
   palette: ThemePalette;
+  /** Rarely-changing display currency lives here so light subscribers (add modals) skip habit/finance updates */
+  currency: CurrencyCode;
   setThemeMode: (mode: ThemeMode) => void;
   toggleThemeMode: () => void;
 }
@@ -377,8 +379,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const themeValue = useMemo<ThemeContextValue>(
-    () => ({ palette, setThemeMode, toggleThemeMode }),
-    [palette, setThemeMode, toggleThemeMode]
+    () => ({ palette, currency: state.currency, setThemeMode, toggleThemeMode }),
+    [palette, state.currency, setThemeMode, toggleThemeMode]
   );
 
   useEffect(() => {

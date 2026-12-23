@@ -59,6 +59,13 @@ export function getCompletionRatio(
   return Math.min(1, validDoneCount / denominator);
 }
 
+// Shared result cache keyed by (completions, habits) identity + today + filter, so Zincir & Profil
+// (and repeated renders) reuse one 90-day scan instead of recomputing ~450 date keys each time.
+const statsCache = new WeakMap<
+  Record<string, string[]>,
+  WeakMap<HabitItem[], Map<string, ChainStats>>
+>();
+
 export function computeChainStats(
   completions: Record<string, string[]>,
   habits: HabitItem[],
@@ -69,6 +76,31 @@ export function computeChainStats(
   }
 
   const today = getTodayDate();
+  const cacheKey = `${toDateKey(today)}|${chainFilter}`;
+  let byHabits = statsCache.get(completions);
+  if (!byHabits) {
+    byHabits = new WeakMap();
+    statsCache.set(completions, byHabits);
+  }
+  let byKey = byHabits.get(habits);
+  if (!byKey) {
+    byKey = new Map();
+    byHabits.set(habits, byKey);
+  }
+  const cached = byKey.get(cacheKey);
+  if (cached) return cached;
+
+  const result = computeChainStatsUncached(completions, habits, chainFilter, today);
+  byKey.set(cacheKey, result);
+  return result;
+}
+
+function computeChainStatsUncached(
+  completions: Record<string, string[]>,
+  habits: HabitItem[],
+  chainFilter: string,
+  today: Date
+): ChainStats {
 
   let streak = 0;
   let offset = 0;

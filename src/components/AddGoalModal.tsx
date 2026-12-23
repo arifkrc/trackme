@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
-import { useAppStore } from '@/store/AppContext';
+import { useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getCurrencyOption, type GoalPeriod } from '@/types/app';
 
@@ -28,8 +28,8 @@ function AddGoalModalInner({
   onClose,
   onSubmit,
 }: AddGoalModalProps) {
-  const { state, palette } = useAppStore();
-  const currencySymbol = getCurrencyOption(state.currency).symbol;
+  const { palette, currency } = useTheme();
+  const currencySymbol = getCurrencyOption(currency).symbol;
   const [periodOverride, setPeriodOverride] = useState<GoalPeriod | null>(null);
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('10');

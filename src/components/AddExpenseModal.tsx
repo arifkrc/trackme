@@ -11,7 +11,7 @@ import { AppText as Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
-import { useAppStore } from '@/store/AppContext';
+import { useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
 
@@ -27,8 +27,8 @@ interface AddExpenseModalProps {
 }
 
 function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalProps) {
-  const { state, palette } = useAppStore();
-  const currencySymbol = getCurrencyOption(state.currency).symbol;
+  const { palette, currency } = useTheme();
+  const currencySymbol = getCurrencyOption(currency).symbol;
   const [amountRaw, setAmountRaw] = useState('');
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseCategoryId>('market');

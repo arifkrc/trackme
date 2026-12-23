@@ -26,7 +26,7 @@ export function findCompletedDateInPeriod(
   const freq = getHabitFrequency(habit);
 
   if (freq === 'daily') {
-    return (completions[dateKey] ?? []).includes(habit.id) ? dateKey : null;
+    return completions[dateKey]?.includes(habit.id) ? dateKey : null;
   }
 
   const targetDate = parseDateKey(dateKey);
@@ -36,7 +36,7 @@ export function findCompletedDateInPeriod(
     const monday = addDays(targetDate, -monOffset);
     for (let i = 0; i < 7; i += 1) {
       const k = toDateKey(addDays(monday, i));
-      if ((completions[k] ?? []).includes(habit.id)) {
+      if (completions[k]?.includes(habit.id)) {
         return k;
       }
     }
@@ -47,9 +47,10 @@ export function findCompletedDateInPeriod(
   const y = targetDate.getFullYear();
   const m = targetDate.getMonth();
   const daysInMonth = new Date(y, m + 1, 0).getDate();
+  const ymPrefix = `${y}-${String(m + 1).padStart(2, '0')}-`;
   for (let d = 1; d <= daysInMonth; d += 1) {
-    const k = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    if ((completions[k] ?? []).includes(habit.id)) {
+    const k = `${ymPrefix}${String(d).padStart(2, '0')}`;
+    if (completions[k]?.includes(habit.id)) {
       return k;
     }
   }

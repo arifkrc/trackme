@@ -21,9 +21,9 @@ import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { type ChainViewMode, SpiralChainView } from '@/components/SpiralChainView';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import { type AppContextValue, useModalStore } from '@/store/AppContext';
-import { getCardShadow } from '@/theme/colors';
+import { getCardShadow, type ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
-import type { GoalPeriod, HabitItem } from '@/types/app';
+import type { GoalItem, GoalPeriod, HabitItem } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
 import {
   addDays,
@@ -88,11 +88,11 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     resetGoalsByPeriod,
   } = store;
   const { setActiveModal } = useModalStore();
+  const openGoalModal = useCallback(() => setActiveModal('goal'), [setActiveModal]);
 
   // Default: Haftalık (Weekly) chain view — direct single-frame switch (SpiralChainView caches geo & nodes)
   const [chainMode, setChainMode] = useState<ChainViewMode>('weekly');
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
-  const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('weekly');
   const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
   const [motionMap, setMotionMap] = useState<Record<string, HabitMotionState>>({});
   const [flipEvent, setFlipEvent] = useState<FlipEvent>(EMPTY_FLIP);
@@ -101,8 +101,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   // Directional native-driver animations for Day Swipe, Goal Tabs, and Chain Pull/Tug
   const [daySlideX] = useState(() => new Animated.Value(0));
   const [dayOpacity] = useState(() => new Animated.Value(1));
-  const [goalSlideX] = useState(() => new Animated.Value(0));
-  const [goalOpacity] = useState(() => new Animated.Value(1));
   const [chainPullX] = useState(() => new Animated.Value(0));
   const [chainPullRot] = useState(() => new Animated.Value(0));
   const [chainPullScale] = useState(() => new Animated.Value(1));
@@ -129,29 +127,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
       ]).start();
     },
     [daySlideX, dayOpacity]
-  );
-
-  const triggerGoalSlide = useCallback(
-    (dir: -1 | 1) => {
-      goalSlideX.stopAnimation();
-      goalOpacity.stopAnimation();
-      goalSlideX.setValue(dir * 36);
-      goalOpacity.setValue(0.18);
-      Animated.parallel([
-        Animated.timing(goalSlideX, {
-          toValue: 0,
-          duration: 260,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(goalOpacity, {
-          toValue: 1,
-          duration: 210,
-          useNativeDriver: true,
-        }),
-      ]).start();
-    },
-    [goalSlideX, goalOpacity]
   );
 
   const triggerChainPull = useCallback(
@@ -399,14 +374,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const visibleTotalCount = todoHabits.length + doneHabits.length;
-  const filteredGoals = useMemo(
-    () => state.goals.filter((g) => g.period === goalPeriod),
-    [state.goals, goalPeriod]
-  );
-  const hasAnyGoalProgress = useMemo(
-    () => filteredGoals.some((g) => g.current > 0),
-    [filteredGoals]
-  );
 
   const weekOfMonth = Math.ceil(selectedDate.getDate() / 7);
   const dayTitle =
@@ -814,142 +781,213 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
           </View>
         </View>
 
-        {/* RESETTABLE WEEKLY / MONTHLY / YEARLY GOALS */}
-        <View
-          style={[
-            styles.card,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <View style={styles.goalsHeader}>
-            <Text style={[styles.cardTitle, { color: palette.ink }]}>Hedefler</Text>
-            <View style={styles.goalsHeaderActions}>
-              {hasAnyGoalProgress && (
-                <Pressable
-                  onPress={() => resetGoalsByPeriod(goalPeriod)}
-                  style={[styles.resetPeriodChip, { backgroundColor: palette.surfaceSoft }]}
-                >
-                  <Ionicons name="refresh-outline" size={13} color={palette.muted} />
-                  <Text style={[styles.resetPeriodText, { color: palette.muted }]}>
-                    Sıfırla
-                  </Text>
-                </Pressable>
-              )}
-              <Pressable onPress={() => setActiveModal('goal')}>
-                <Text style={[styles.linkAction, { color: palette.blue }]}>+ Ekle</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          <SoftSegmentedControl
-            options={GOAL_PERIOD_OPTIONS}
-            value={goalPeriod}
-            onChange={(next) => {
-              const dir: -1 | 1 = GOAL_ORDER[next] >= GOAL_ORDER[goalPeriod] ? 1 : -1;
-              triggerGoalSlide(dir);
-              setGoalPeriod(next);
-            }}
-            style={styles.goalTabsWrap}
-          />
-
-          <View style={styles.slideViewport}>
-            <Animated.View
-              style={{
-                opacity: goalOpacity,
-                transform: [{ translateX: goalSlideX }],
-              }}
-            >
-              {filteredGoals.length === 0 ? (
-                <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
-                  Bu dönem için henüz hedef eklenmedi.
-                </Text>
-              ) : (
-                <View style={styles.listGap}>
-                  {filteredGoals.map((goal) => {
-                    const pct = Math.min(100, Math.round((goal.current / goal.target) * 100));
-                    const isCompleted = goal.current >= goal.target;
-                    return (
-                      <SoftEnterView
-                        key={goal.id}
-                        animate={goal.id === lastAddedId}
-                        style={[
-                          styles.goalCard,
-                          {
-                            backgroundColor: palette.surfaceTint,
-                            borderColor: isCompleted ? palette.emeraldBorder : palette.border,
-                          },
-                        ]}
-                      >
-                        <View style={styles.goalTopRow}>
-                          <Text style={[styles.goalTitle, { color: palette.ink }]}>
-                            {goal.title}
-                          </Text>
-                          <View style={styles.goalRight}>
-                            <Text
-                              style={[
-                                styles.goalProgressText,
-                                { color: isCompleted ? palette.emerald : palette.blue },
-                              ]}
-                            >
-                              {goal.current}/{goal.target} {goal.unit}
-                            </Text>
-                            {goal.current > 0 && (
-                              <Pressable
-                                accessibilityLabel="Hedefi sıfırla"
-                                onPress={() => resetGoal(goal.id)}
-                                style={[
-                                  styles.iconActionBtn,
-                                  { backgroundColor: palette.surfaceSoft },
-                                ]}
-                              >
-                                <Ionicons name="refresh-outline" size={13} color={palette.muted} />
-                              </Pressable>
-                            )}
-                            <Pressable
-                              accessibilityLabel="Hedefi artır"
-                              onPress={() => incrementGoal(goal.id)}
-                              style={[
-                                styles.iconActionBtn,
-                                {
-                                  backgroundColor: isCompleted
-                                    ? palette.emeraldBg
-                                    : palette.blueSoft,
-                                },
-                              ]}
-                            >
-                              <Ionicons
-                                name={isCompleted ? 'checkmark' : 'add'}
-                                size={15}
-                                color={isCompleted ? palette.emerald : palette.blue}
-                              />
-                            </Pressable>
-                          </View>
-                        </View>
-                        <View
-                          style={[styles.progressTrack, { backgroundColor: palette.surfaceSoft }]}
-                        >
-                          <LinearGradient
-                            colors={
-                              isCompleted
-                                ? [palette.emerald, palette.emerald]
-                                : [palette.blueSky, palette.blue]
-                            }
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 0 }}
-                            style={[styles.progressFill, { width: `${pct}%` }]}
-                          />
-                        </View>
-                      </SoftEnterView>
-                    );
-                  })}
-                </View>
-              )}
-            </Animated.View>
-          </View>
-        </View>
+        {/* RESETTABLE WEEKLY / MONTHLY / YEARLY GOALS (isolated memo — habit animations never re-render it) */}
+        <GoalsCard
+          goals={state.goals}
+          palette={palette}
+          cardShadow={cardShadow}
+          lastAddedId={lastAddedId}
+          incrementGoal={incrementGoal}
+          resetGoal={resetGoal}
+          resetGoalsByPeriod={resetGoalsByPeriod}
+          onAddGoal={openGoalModal}
+        />
       </ScrollView>
     </LinearGradient>
+  );
+});
+
+interface GoalsCardProps {
+  goals: GoalItem[];
+  palette: ThemePalette;
+  cardShadow: ReturnType<typeof getCardShadow>;
+  lastAddedId: string | null;
+  incrementGoal: (goalId: string) => void;
+  resetGoal: (goalId: string) => void;
+  resetGoalsByPeriod: (period: GoalPeriod) => void;
+  onAddGoal: () => void;
+}
+
+const GoalsCard = React.memo(function GoalsCard({
+  goals,
+  palette,
+  cardShadow,
+  lastAddedId,
+  incrementGoal,
+  resetGoal,
+  resetGoalsByPeriod,
+  onAddGoal,
+}: GoalsCardProps) {
+  const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('weekly');
+  const [goalSlideX] = useState(() => new Animated.Value(0));
+  const [goalOpacity] = useState(() => new Animated.Value(1));
+
+  const triggerGoalSlide = useCallback(
+    (dir: -1 | 1) => {
+      goalSlideX.stopAnimation();
+      goalOpacity.stopAnimation();
+      goalSlideX.setValue(dir * 36);
+      goalOpacity.setValue(0.18);
+      Animated.parallel([
+        Animated.timing(goalSlideX, {
+          toValue: 0,
+          duration: 260,
+          easing: APPLE_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(goalOpacity, {
+          toValue: 1,
+          duration: 210,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    },
+    [goalSlideX, goalOpacity]
+  );
+
+  const filteredGoals = useMemo(
+    () => goals.filter((g) => g.period === goalPeriod),
+    [goals, goalPeriod]
+  );
+  const hasAnyGoalProgress = useMemo(
+    () => filteredGoals.some((g) => g.current > 0),
+    [filteredGoals]
+  );
+
+  return (
+    <View
+      style={[
+        styles.card,
+        cardShadow,
+        { backgroundColor: palette.surface, borderColor: palette.border },
+      ]}
+    >
+      <View style={styles.goalsHeader}>
+        <Text style={[styles.cardTitle, { color: palette.ink }]}>Hedefler</Text>
+        <View style={styles.goalsHeaderActions}>
+          {hasAnyGoalProgress && (
+            <Pressable
+              onPress={() => resetGoalsByPeriod(goalPeriod)}
+              style={[styles.resetPeriodChip, { backgroundColor: palette.surfaceSoft }]}
+            >
+              <Ionicons name="refresh-outline" size={13} color={palette.muted} />
+              <Text style={[styles.resetPeriodText, { color: palette.muted }]}>
+                Sıfırla
+              </Text>
+            </Pressable>
+          )}
+          <Pressable onPress={onAddGoal}>
+            <Text style={[styles.linkAction, { color: palette.blue }]}>+ Ekle</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <SoftSegmentedControl
+        options={GOAL_PERIOD_OPTIONS}
+        value={goalPeriod}
+        onChange={(next) => {
+          const dir: -1 | 1 = GOAL_ORDER[next] >= GOAL_ORDER[goalPeriod] ? 1 : -1;
+          triggerGoalSlide(dir);
+          setGoalPeriod(next);
+        }}
+        style={styles.goalTabsWrap}
+      />
+
+      <View style={styles.slideViewport}>
+        <Animated.View
+          style={{
+            opacity: goalOpacity,
+            transform: [{ translateX: goalSlideX }],
+          }}
+        >
+          {filteredGoals.length === 0 ? (
+            <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
+              Bu dönem için henüz hedef eklenmedi.
+            </Text>
+          ) : (
+            <View style={styles.listGap}>
+              {filteredGoals.map((goal) => {
+                const pct = Math.min(100, Math.round((goal.current / goal.target) * 100));
+                const isCompleted = goal.current >= goal.target;
+                return (
+                  <SoftEnterView
+                    key={goal.id}
+                    animate={goal.id === lastAddedId}
+                    style={[
+                      styles.goalCard,
+                      {
+                        backgroundColor: palette.surfaceTint,
+                        borderColor: isCompleted ? palette.emeraldBorder : palette.border,
+                      },
+                    ]}
+                  >
+                    <View style={styles.goalTopRow}>
+                      <Text style={[styles.goalTitle, { color: palette.ink }]}>
+                        {goal.title}
+                      </Text>
+                      <View style={styles.goalRight}>
+                        <Text
+                          style={[
+                            styles.goalProgressText,
+                            { color: isCompleted ? palette.emerald : palette.blue },
+                          ]}
+                        >
+                          {goal.current}/{goal.target} {goal.unit}
+                        </Text>
+                        {goal.current > 0 && (
+                          <Pressable
+                            accessibilityLabel="Hedefi sıfırla"
+                            onPress={() => resetGoal(goal.id)}
+                            style={[
+                              styles.iconActionBtn,
+                              { backgroundColor: palette.surfaceSoft },
+                            ]}
+                          >
+                            <Ionicons name="refresh-outline" size={13} color={palette.muted} />
+                          </Pressable>
+                        )}
+                        <Pressable
+                          accessibilityLabel="Hedefi artır"
+                          onPress={() => incrementGoal(goal.id)}
+                          style={[
+                            styles.iconActionBtn,
+                            {
+                              backgroundColor: isCompleted
+                                ? palette.emeraldBg
+                                : palette.blueSoft,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name={isCompleted ? 'checkmark' : 'add'}
+                            size={15}
+                            color={isCompleted ? palette.emerald : palette.blue}
+                          />
+                        </Pressable>
+                      </View>
+                    </View>
+                    <View
+                      style={[styles.progressTrack, { backgroundColor: palette.surfaceSoft }]}
+                    >
+                      <LinearGradient
+                        colors={
+                          isCompleted
+                            ? [palette.emerald, palette.emerald]
+                            : [palette.blueSky, palette.blue]
+                        }
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 0 }}
+                        style={[styles.progressFill, { width: `${pct}%` }]}
+                      />
+                    </View>
+                  </SoftEnterView>
+                );
+              })}
+            </View>
+          )}
+        </Animated.View>
+      </View>
+    </View>
   );
 });
 
