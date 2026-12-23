@@ -1,5 +1,11 @@
-import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useRef } from 'react';
+import {
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -13,6 +19,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import { useTheme } from '@/store/AppContext';
+import type { ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import type { HabitItem } from '@/types/app';
 import { getCompletionRatio } from '@/utils/chainStats';
@@ -240,6 +247,233 @@ function getCachedNodesMap(
   return byPeriod;
 }
 
+interface ChainStaticLayerProps {
+  mode: ChainViewMode;
+  cy: number;
+  nodes: ChainNode[];
+  linkW: number;
+  linkH: number;
+  strokeW: number;
+  pinW: number;
+  pinH: number;
+  snappedTemplate: { left: string; right: string };
+  palette: ThemePalette;
+}
+
+/**
+ * Memoized static SVG chain layer:
+ * Independent of `selectedDateKey` and `score`, so tapping any day on the chain or
+ * updating the medallion score skips re-rendering all 9–54 links & bridge pins (0 closures!).
+ */
+const ChainStaticLayer = React.memo(function ChainStaticLayer({
+  mode,
+  cy,
+  nodes,
+  linkW,
+  linkH,
+  strokeW,
+  pinW,
+  pinH,
+  snappedTemplate,
+  palette,
+}: ChainStaticLayerProps) {
+  const isDark = palette.mode === 'dark';
+  const isWeekly = mode === 'weekly';
+  const isMonthly = mode === 'monthly';
+  const splitShift = isWeekly ? 1.8 : isMonthly ? 1.45 : 1.2;
+  const sparkY = Number((linkH * 0.24).toFixed(1));
+  const sparkX = Number((linkH * 0.068).toFixed(1));
+  const sparkPath = `M ${-sparkX} ${-sparkY} L ${(sparkX * 0.8).toFixed(1)} -0.3 L ${(-sparkX * 0.7).toFixed(1)} ${(sparkY * 0.28).toFixed(1)} L ${(sparkX * 1.05).toFixed(1)} ${sparkY}`;
+
+  return (
+    <>
+      <Defs>
+        <RadialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
+          <Stop offset="0%" stopColor={palette.spiralCenterGlow} stopOpacity="1" />
+          <Stop offset="100%" stopColor={palette.surface} stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+
+      {/* Center Medallion */}
+      <Circle cx={CX} cy={cy} r={isWeekly ? 52 : isMonthly ? 51 : 49} fill="url(#centerGlow)" />
+      <Circle
+        cx={CX}
+        cy={cy}
+        r={isWeekly ? 46 : isMonthly ? 48 : 45}
+        fill="none"
+        stroke={palette.border}
+        strokeWidth={1}
+        opacity={0.75}
+      />
+
+      {/* Layer 1: Sculpted Chain Links — keyed by stable slot index to reuse native RNSVG views! */}
+      {nodes.map((item, idx) => {
+        const isPartial = !item.isFuture && !item.isDone && item.ratio > 0;
+
+        let strokeColor: string = palette.spiralFutureStroke;
+        let fillColor: string = palette.spiralFutureFill;
+
+        if (!item.isFuture) {
+          if (item.isDone) {
+            strokeColor = palette.emerald;
+            fillColor = palette.emeraldSoft;
+          } else if (isPartial) {
+            strokeColor = palette.blue;
+            fillColor = palette.blueSoft;
+          } else if (item.isMissed) {
+            strokeColor = palette.rose;
+            fillColor = palette.roseSoft;
+          } else {
+            strokeColor = palette.blue;
+            fillColor = 'transparent';
+          }
+        }
+
+        const ghostOpacity = item.isGhostEdge ? 0.34 : 1;
+        const renderX = item.x + (item.isMissed ? item.breakOffsetX : 0);
+        const renderY = item.y + (item.isMissed ? item.breakOffsetY : 0);
+
+        return (
+          <G key={`link_${mode}_${idx}`} opacity={ghostOpacity}>
+            {item.isToday && (
+              <Circle
+                cx={item.x}
+                cy={item.y}
+                r={isWeekly ? 22 : isMonthly ? 17 : 14.5}
+                fill={isDark ? 'rgba(56, 152, 255, 0.17)' : 'rgba(0, 122, 255, 0.13)'}
+              />
+            )}
+
+            <G
+              transform={`translate(${renderX.toFixed(1)}, ${renderY.toFixed(1)}) rotate(${item.deg.toFixed(1)})`}
+            >
+              {item.isMissed ? (
+                <>
+                  <Circle
+                    cx={0}
+                    cy={0}
+                    r={linkH * 0.66}
+                    fill={palette.roseSoft}
+                    opacity={0.78}
+                  />
+                  <G transform={`translate(${(-splitShift).toFixed(1)}, 1) rotate(-11)`}>
+                    <Path
+                      d={snappedTemplate.left}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeLinecap="round"
+                    />
+                  </G>
+                  <G transform={`translate(${splitShift.toFixed(1)}, 1) rotate(11)`}>
+                    <Path
+                      d={snappedTemplate.right}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeLinecap="round"
+                    />
+                  </G>
+                  <Path
+                    d={sparkPath}
+                    fill="none"
+                    stroke={palette.rose}
+                    strokeWidth={isWeekly ? 1.6 : isMonthly ? 1.35 : 1.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={0.85}
+                  />
+                </>
+              ) : (
+                <>
+                  <Rect
+                    x={-linkW / 2}
+                    y={-linkH / 2}
+                    width={linkW}
+                    height={linkH}
+                    rx={linkH / 2}
+                    fill={fillColor}
+                    stroke={strokeColor}
+                    strokeWidth={strokeW}
+                  />
+                  {(item.isDone || isPartial) && (
+                    <Line
+                      x1={-linkW * 0.28}
+                      y1={-linkH * 0.24}
+                      x2={linkW * 0.28}
+                      y2={-linkH * 0.24}
+                      stroke="#FFFFFF"
+                      strokeWidth={isWeekly ? 1.5 : isMonthly ? 1.3 : 1.15}
+                      strokeLinecap="round"
+                      opacity={isDark ? 0.42 : 0.65}
+                    />
+                  )}
+                </>
+              )}
+            </G>
+          </G>
+        );
+      })}
+
+      {/* Layer 2: Continuous Interlocking Bridge Pins across all 3 modes */}
+      {nodes.map((item, idx) => {
+        if (idx === 0) return null;
+        const prev = nodes[idx - 1];
+        const bothDone = item.isDone && prev.isDone;
+        const eitherMissed = item.isMissed || prev.isMissed;
+
+        if (eitherMissed && !bothDone) return null;
+
+        const bothActive =
+          !item.isFuture &&
+          !prev.isFuture &&
+          (item.isDone || item.ratio > 0) &&
+          (prev.isDone || prev.ratio > 0);
+        const mx = (prev.x + item.x) / 2;
+        const my = (prev.y + item.y) / 2;
+        const pinDeg = (Math.atan2(item.y - prev.y, item.x - prev.x) * 180) / Math.PI;
+        const isEdgeBridge = Boolean(item.isGhostEdge || prev.isGhostEdge);
+        const pinFill = bothDone
+          ? palette.emerald
+          : bothActive
+          ? palette.blue
+          : palette.spiralFutureStroke;
+
+        return (
+          <G
+            key={`pin_${mode}_${idx}`}
+            opacity={isEdgeBridge ? 0.42 : 1}
+            transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${pinDeg.toFixed(1)})`}
+          >
+            <Rect
+              x={-pinW / 2}
+              y={-pinH / 2}
+              width={pinW}
+              height={pinH}
+              rx={pinH / 2}
+              fill={pinFill}
+              stroke={palette.surface}
+              strokeWidth={isWeekly ? 1.2 : 1.05}
+            />
+            {(bothDone || bothActive) && (
+              <Line
+                x1={-pinW * 0.24}
+                y1={-pinH * 0.16}
+                x2={pinW * 0.24}
+                y2={-pinH * 0.16}
+                stroke="#FFFFFF"
+                strokeWidth={isWeekly ? 1 : 0.85}
+                strokeLinecap="round"
+                opacity={isDark ? 0.45 : 0.65}
+              />
+            )}
+          </G>
+        );
+      })}
+    </>
+  );
+});
+
 function SpiralChainViewInner({
   mode,
   anchorDate,
@@ -253,6 +487,7 @@ function SpiralChainViewInner({
   const { palette } = useTheme();
   const isDark = palette.mode === 'dark';
   const cy = mode === 'weekly' ? 166 : 170;
+  const containerWidthRef = useRef(340);
 
   // Stable primitive period key so tapping days in the SAME week/month/year never rebuilds nodes!
   const anchorYear = anchorDate.getFullYear();
@@ -551,118 +786,110 @@ function SpiralChainViewInner({
   const isWeekly = mode === 'weekly';
   const isMonthly = mode === 'monthly';
   const svgHeight = isWeekly ? 226 : 316;
+  const vbW = 340;
+  const vbH = isWeekly ? 232 : 340;
   const viewBox = isWeekly ? '0 0 340 232' : '0 0 340 340';
   const splitShift = isWeekly ? 1.8 : isMonthly ? 1.45 : 1.2;
-  const sparkY = Number((linkH * 0.24).toFixed(1));
-  const sparkX = Number((linkH * 0.068).toFixed(1));
-  const sparkPath = `M ${-sparkX} ${-sparkY} L ${(sparkX * 0.8).toFixed(1)} -0.3 L ${(-sparkX * 0.7).toFixed(1)} ${(sparkY * 0.28).toFixed(1)} L ${(sparkX * 1.05).toFixed(1)} ${sparkY}`;
+
+  const selectedNode = useMemo(() => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const item = nodes[i];
+      if (item.isGhostEdge) continue;
+      if (
+        item.weekStartKey && item.weekEndKey
+          ? selectedDateKey >= item.weekStartKey && selectedDateKey <= item.weekEndKey
+          : item.dateKey === selectedDateKey
+      ) {
+        return item;
+      }
+    }
+    return null;
+  }, [nodes, selectedDateKey]);
+
+  const handleLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 0) containerWidthRef.current = w;
+  }, []);
+
+  // Single coordinate hit-test handler -> zero per-node onPress closures across 9..54 links!
+  const handleSvgPress = useCallback(
+    (e: GestureResponderEvent) => {
+      const w = containerWidthRef.current;
+      if (w <= 0) return;
+      const { locationX, locationY } = e.nativeEvent;
+      // PreserveAspectRatio xMidYMid meet projection into viewBox coordinates
+      const scale = Math.min(w / vbW, svgHeight / vbH);
+      const offsetX = (w - vbW * scale) / 2;
+      const offsetY = (svgHeight - vbH * scale) / 2;
+      const svgX = (locationX - offsetX) / scale;
+      const svgY = (locationY - offsetY) / scale;
+
+      const hitRadius = isWeekly ? 28 : isMonthly ? 21 : 17;
+      const maxDistSq = hitRadius * hitRadius;
+      let bestNode: ChainNode | null = null;
+      let bestDistSq = maxDistSq;
+
+      for (let i = 0; i < nodes.length; i += 1) {
+        const item = nodes[i];
+        if (item.isGhostEdge) continue;
+        const rx = item.x + (item.isMissed ? item.breakOffsetX : 0);
+        const ry = item.y + (item.isMissed ? item.breakOffsetY : 0);
+        const dx = svgX - rx;
+        const dy = svgY - ry;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          bestNode = item;
+        }
+      }
+
+      if (bestNode) {
+        onSelectDateKey(bestNode.dateKey);
+      }
+    },
+    [nodes, vbH, svgHeight, isWeekly, isMonthly, onSelectDateKey]
+  );
 
   return (
-    <View style={styles.container}>
-      <Svg width="100%" height={svgHeight} viewBox={viewBox}>
-        <Defs>
-          <RadialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
-            <Stop offset="0%" stopColor={palette.spiralCenterGlow} stopOpacity="1" />
-            <Stop offset="100%" stopColor={palette.surface} stopOpacity="0" />
-          </RadialGradient>
-        </Defs>
-
-        {/* Center Medallion */}
-        <Circle cx={CX} cy={cy} r={isWeekly ? 52 : isMonthly ? 51 : 49} fill="url(#centerGlow)" />
-        <Circle
-          cx={CX}
+    <Pressable onLayout={handleLayout} onPress={handleSvgPress} style={styles.container}>
+      <Svg width="100%" height={svgHeight} viewBox={viewBox} pointerEvents="none">
+        {/* Memoized static links + bridge pins — zero re-renders on day selection or score change! */}
+        <ChainStaticLayer
+          mode={mode}
           cy={cy}
-          r={isWeekly ? 46 : isMonthly ? 48 : 45}
-          fill="none"
-          stroke={palette.border}
-          strokeWidth={1}
-          opacity={0.75}
+          nodes={nodes}
+          linkW={linkW}
+          linkH={linkH}
+          strokeW={strokeW}
+          pinW={pinW}
+          pinH={pinH}
+          snappedTemplate={snappedTemplate}
+          palette={palette}
         />
 
-        {/* Layer 1: Sculpted Chain Links — keyed by stable slot index to reuse native RNSVG views! */}
-        {nodes.map((item, idx) => {
-          const isSelected =
-            !item.isGhostEdge &&
-            (item.weekStartKey && item.weekEndKey
-              ? selectedDateKey >= item.weekStartKey && selectedDateKey <= item.weekEndKey
-              : item.dateKey === selectedDateKey);
-          const isPartial = !item.isFuture && !item.isDone && item.ratio > 0;
-
-          let strokeColor: string = palette.spiralFutureStroke;
-          let fillColor: string = palette.spiralFutureFill;
-
-          if (!item.isFuture) {
-            if (item.isDone) {
-              strokeColor = palette.emerald;
-              fillColor = palette.emeraldSoft;
-            } else if (isPartial) {
-              strokeColor = palette.blue;
-              fillColor = palette.blueSoft;
-            } else if (item.isMissed) {
-              strokeColor = palette.rose;
-              fillColor = palette.roseSoft;
-            } else {
-              strokeColor = palette.blue;
-              fillColor = 'transparent';
-            }
-          }
-
-          if (isSelected) {
-            strokeColor = palette.ink;
-          }
-
-          const ghostOpacity = item.isGhostEdge ? 0.34 : 1;
-          const renderX = item.x + (item.isMissed ? item.breakOffsetX : 0);
-          const renderY = item.y + (item.isMissed ? item.breakOffsetY : 0);
-
+        {/* Lightweight 1-node Selection Overlay */}
+        {selectedNode && (() => {
+          const rx = selectedNode.x + (selectedNode.isMissed ? selectedNode.breakOffsetX : 0);
+          const ry = selectedNode.y + (selectedNode.isMissed ? selectedNode.breakOffsetY : 0);
           return (
-            <G key={`link_${mode}_${idx}`} opacity={ghostOpacity}>
-              {item.isToday && (
+            <G>
+              {!selectedNode.isToday && (
                 <Circle
-                  cx={item.x}
-                  cy={item.y}
-                  r={isWeekly ? 22 : isMonthly ? 17 : 14.5}
-                  fill={isDark ? 'rgba(56, 152, 255, 0.17)' : 'rgba(0, 122, 255, 0.13)'}
-                />
-              )}
-              {isSelected && !item.isToday && (
-                <Circle
-                  cx={renderX}
-                  cy={renderY}
+                  cx={rx}
+                  cy={ry}
                   r={isWeekly ? 21 : isMonthly ? 16 : 13.5}
                   fill={isDark ? 'rgba(248, 250, 252, 0.11)' : 'rgba(15, 23, 42, 0.08)'}
                 />
               )}
-
-              <G
-                transform={`translate(${renderX.toFixed(1)}, ${renderY.toFixed(1)}) rotate(${item.deg.toFixed(1)})`}
-                onPress={item.isGhostEdge ? undefined : () => onSelectDateKey(item.dateKey)}
-              >
-                {!item.isGhostEdge && (
-                  <Rect
-                    x={-linkW / 2 - 4}
-                    y={-linkH / 2 - 6}
-                    width={linkW + 8}
-                    height={linkH + 12}
-                    fill="transparent"
-                  />
-                )}
-
-                {item.isMissed ? (
+              <G transform={`translate(${rx.toFixed(1)}, ${ry.toFixed(1)}) rotate(${selectedNode.deg.toFixed(1)})`}>
+                {selectedNode.isMissed ? (
                   <>
-                    <Circle
-                      cx={0}
-                      cy={0}
-                      r={linkH * 0.66}
-                      fill={palette.roseSoft}
-                      opacity={0.78}
-                    />
                     <G transform={`translate(${(-splitShift).toFixed(1)}, 1) rotate(-11)`}>
                       <Path
                         d={snappedTemplate.left}
                         fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={isSelected ? strokeW + 0.9 : strokeW}
+                        stroke={palette.ink}
+                        strokeWidth={strokeW + 0.9}
                         strokeLinecap="round"
                       />
                     </G>
@@ -670,129 +897,57 @@ function SpiralChainViewInner({
                       <Path
                         d={snappedTemplate.right}
                         fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={isSelected ? strokeW + 0.9 : strokeW}
+                        stroke={palette.ink}
+                        strokeWidth={strokeW + 0.9}
                         strokeLinecap="round"
                       />
                     </G>
-                    <Path
-                      d={sparkPath}
-                      fill="none"
-                      stroke={palette.rose}
-                      strokeWidth={isWeekly ? 1.6 : isMonthly ? 1.35 : 1.2}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      opacity={0.85}
-                    />
                   </>
                 ) : (
-                  <>
-                    <Rect
-                      x={-linkW / 2}
-                      y={-linkH / 2}
-                      width={linkW}
-                      height={linkH}
-                      rx={linkH / 2}
-                      fill={fillColor}
-                      stroke={strokeColor}
-                      strokeWidth={isSelected ? strokeW + 1 : strokeW}
-                    />
-                    {(item.isDone || isPartial) && (
-                      <Line
-                        x1={-linkW * 0.28}
-                        y1={-linkH * 0.24}
-                        x2={linkW * 0.28}
-                        y2={-linkH * 0.24}
-                        stroke="#FFFFFF"
-                        strokeWidth={isWeekly ? 1.5 : isMonthly ? 1.3 : 1.15}
-                        strokeLinecap="round"
-                        opacity={isDark ? 0.42 : 0.65}
-                      />
-                    )}
-                  </>
+                  <Rect
+                    x={-linkW / 2}
+                    y={-linkH / 2}
+                    width={linkW}
+                    height={linkH}
+                    rx={linkH / 2}
+                    fill="none"
+                    stroke={palette.ink}
+                    strokeWidth={strokeW + 1}
+                  />
                 )}
               </G>
-
-              {isWeekly && item.label && (
-                <SvgText
-                  x={item.x}
-                  y={item.y - 23}
-                  textAnchor="middle"
-                  alignmentBaseline="middle"
-                  fontSize={10}
-                  fontFamily={isSelected || item.isToday ? FONTS.bodyBold : FONTS.bodySemiBold}
-                  fill={
-                    item.isToday
-                      ? palette.blue
-                      : item.isMissed
-                      ? palette.rose
-                      : isSelected
-                      ? palette.ink
-                      : palette.muted
-                  }
-                >
-                  {item.label}
-                </SvgText>
-              )}
             </G>
           );
-        })}
+        })()}
 
-        {/* Layer 2: Continuous Interlocking Bridge Pins across all 3 modes */}
-        {nodes.map((item, idx) => {
-          if (idx === 0) return null;
-          const prev = nodes[idx - 1];
-          const bothDone = item.isDone && prev.isDone;
-          const eitherMissed = item.isMissed || prev.isMissed;
-
-          if (eitherMissed && !bothDone) return null;
-
-          const bothActive =
-            !item.isFuture &&
-            !prev.isFuture &&
-            (item.isDone || item.ratio > 0) &&
-            (prev.isDone || prev.ratio > 0);
-          const mx = (prev.x + item.x) / 2;
-          const my = (prev.y + item.y) / 2;
-          const pinDeg = (Math.atan2(item.y - prev.y, item.x - prev.x) * 180) / Math.PI;
-          const isEdgeBridge = Boolean(item.isGhostEdge || prev.isGhostEdge);
-          const pinFill = bothDone
-            ? palette.emerald
-            : bothActive
-            ? palette.blue
-            : palette.spiralFutureStroke;
-
-          return (
-            <G
-              key={`pin_${mode}_${idx}`}
-              opacity={isEdgeBridge ? 0.42 : 1}
-              transform={`translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${pinDeg.toFixed(1)})`}
-            >
-              <Rect
-                x={-pinW / 2}
-                y={-pinH / 2}
-                width={pinW}
-                height={pinH}
-                rx={pinH / 2}
-                fill={pinFill}
-                stroke={palette.surface}
-                strokeWidth={isWeekly ? 1.2 : 1.05}
-              />
-              {(bothDone || bothActive) && (
-                <Line
-                  x1={-pinW * 0.24}
-                  y1={-pinH * 0.16}
-                  x2={pinW * 0.24}
-                  y2={-pinH * 0.16}
-                  stroke="#FFFFFF"
-                  strokeWidth={isWeekly ? 1 : 0.85}
-                  strokeLinecap="round"
-                  opacity={isDark ? 0.45 : 0.65}
-                />
-              )}
-            </G>
-          );
-        })}
+        {/* Weekly weekday labels (7 lightweight labels) */}
+        {isWeekly &&
+          nodes.map((item, idx) => {
+            if (!item.label) return null;
+            const isSelected = !item.isGhostEdge && item.dateKey === selectedDateKey;
+            return (
+              <SvgText
+                key={`lbl_${idx}`}
+                x={item.x}
+                y={item.y - 23}
+                textAnchor="middle"
+                alignmentBaseline="middle"
+                fontSize={10}
+                fontFamily={isSelected || item.isToday ? FONTS.bodyBold : FONTS.bodySemiBold}
+                fill={
+                  item.isToday
+                    ? palette.blue
+                    : item.isMissed
+                    ? palette.rose
+                    : isSelected
+                    ? palette.ink
+                    : palette.muted
+                }
+              >
+                {item.label}
+              </SvgText>
+            );
+          })}
 
         {/* Center Score Medallion Text (no period eyebrow inside Weekly medallion) */}
         {!isWeekly && (
@@ -832,7 +987,7 @@ function SpiralChainViewInner({
           <Circle cx={16.5} cy={6} r={4.6} stroke={palette.mutedLight} strokeWidth={2} fill="none" />
         </G>
       </Svg>
-    </View>
+    </Pressable>
   );
 }
 

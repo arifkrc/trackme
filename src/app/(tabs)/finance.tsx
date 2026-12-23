@@ -16,7 +16,7 @@ import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import { type AppContextValue, useModalStore } from '@/store/AppContext';
-import { getCardShadow } from '@/theme/colors';
+import { getCardShadow, type ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import {
   getCategoryById,
@@ -47,6 +47,141 @@ const FINANCE_PERIOD_OPTIONS = [
   { id: 'month' as const, label: 'Ay' },
 ];
 
+interface IncomeBarCardProps {
+  currencySymbol: string;
+  totalIncome: number;
+  balance: number;
+  palette: ThemePalette;
+  cardShadow: ReturnType<typeof getCardShadow>;
+  fmtMoney: (val: number) => string;
+  onAddIncome: (params: { amount: number; title: string }) => void;
+}
+
+/**
+ * Isolated memoized income quick-add bar:
+ * Keystrokes and hide/show balance toggles NEVER re-render charts, expenses, or recurring lists!
+ */
+const IncomeBarCard = React.memo(function IncomeBarCard({
+  currencySymbol,
+  totalIncome,
+  balance,
+  palette,
+  cardShadow,
+  fmtMoney,
+  onAddIncome,
+}: IncomeBarCardProps) {
+  const [incomeAmount, setIncomeAmount] = useState('');
+  const [incomeTitle, setIncomeTitle] = useState('');
+  const [hideIncomeValues, setHideIncomeValues] = useState(false);
+
+  const handleQuickAddIncome = useCallback(() => {
+    const amount = Number(incomeAmount.replace(/[^0-9.]/g, ''));
+    if (!amount || amount <= 0) return;
+    onAddIncome({ amount, title: incomeTitle.trim() || 'Gelir' });
+    setIncomeAmount('');
+    setIncomeTitle('');
+    Keyboard.dismiss();
+  }, [incomeAmount, incomeTitle, onAddIncome]);
+
+  return (
+    <View style={styles.incomeBlock}>
+      <View
+        style={[
+          styles.incomeRowBar,
+          cardShadow,
+          { backgroundColor: palette.surface, borderColor: palette.border },
+        ]}
+      >
+        <View style={[styles.currencyBadge, { backgroundColor: palette.blueSoft }]}>
+          <Text
+            rawAndroidText
+            style={[
+              styles.currencyBadgeText,
+              { color: palette.blue, fontSize: currencySymbol.length > 2 ? 10 : 15 },
+            ]}
+          >
+            {currencySymbol}
+          </Text>
+        </View>
+        <TextInput
+          value={incomeAmount}
+          onChangeText={setIncomeAmount}
+          keyboardType="numeric"
+          placeholder="Tutar"
+          placeholderTextColor={palette.mutedLight}
+          style={[styles.incomeAmountInput, { color: palette.ink }]}
+          returnKeyType="done"
+          onSubmitEditing={handleQuickAddIncome}
+        />
+        <View style={[styles.incomeBarDivider, { backgroundColor: palette.border }]} />
+        <TextInput
+          value={incomeTitle}
+          onChangeText={setIncomeTitle}
+          placeholder="Kaynak"
+          placeholderTextColor={palette.mutedLight}
+          style={[
+            styles.incomeTitleInput,
+            { backgroundColor: palette.surfaceTint, color: palette.inkSecondary },
+          ]}
+          returnKeyType="done"
+          onSubmitEditing={handleQuickAddIncome}
+        />
+        <Pressable
+          onPress={handleQuickAddIncome}
+          style={({ pressed }) => [
+            styles.incomeAddBtn,
+            { backgroundColor: palette.emerald },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.incomeAddBtnText}>+ Gelir</Text>
+        </Pressable>
+      </View>
+
+      {totalIncome > 0 && (
+        <View style={styles.incomeSummaryLine}>
+          <View style={styles.incomeSummaryLeft}>
+            <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+              Toplam:{' '}
+              <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
+                {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
+              </Text>
+            </Text>
+            <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
+            <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+              Kalan:{' '}
+              <Text
+                style={[
+                  styles.incomeSummaryVal,
+                  { color: balance < 0 ? palette.rose : palette.blue },
+                ]}
+              >
+                {hideIncomeValues ? '•••••' : fmtMoney(balance)}
+              </Text>
+            </Text>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              hideIncomeValues ? 'Toplam ve kalanı göster' : 'Toplam ve kalanı gizle'
+            }
+            onPress={() => setHideIncomeValues((v) => !v)}
+            hitSlop={8}
+            style={({ pressed }) => [styles.hideBalanceBtn, pressed && styles.pressed]}
+          >
+            <Ionicons
+              name={hideIncomeValues ? 'eye-off-outline' : 'eye-outline'}
+              size={16}
+              color={palette.muted}
+            />
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+});
+
 const FinanceScreenContent = React.memo(function FinanceScreenContent({
   store,
 }: {
@@ -67,13 +202,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   const [period, setPeriod] = useState<PeriodView>('day');
   const [dayOffset, setDayOffset] = useState(0);
   const [showOverview, setShowOverview] = useState(false);
-  const [hideIncomeValues, setHideIncomeValues] = useState(false);
   const [monthExpensesExpanded, setMonthExpensesExpanded] = useState(false);
   const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({
     r_yt: true,
   });
-  const [incomeAmount, setIncomeAmount] = useState('');
-  const [incomeTitle, setIncomeTitle] = useState('');
 
   const currencySymbol = getCurrencyOption(state.currency).symbol;
   const fmtMoney = useCallback(
@@ -236,15 +368,6 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       .sort((a, b) => b.total - a.total);
   }, [scopedExpenses, scopedTotal]);
 
-  const handleQuickAddIncome = () => {
-    const amount = Number(incomeAmount.replace(/[^0-9.]/g, ''));
-    if (!amount || amount <= 0) return;
-    addIncome({ amount, title: incomeTitle.trim() || 'Gelir' });
-    setIncomeAmount('');
-    setIncomeTitle('');
-    Keyboard.dismiss();
-  };
-
   const weekOfMonth = Math.ceil(selectedDate.getDate() / 7);
   const weeksInSelectedMonth = Math.ceil(
     new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0).getDate() / 7
@@ -345,102 +468,16 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           </Pressable>
         </View>
 
-        {/* TOP 1-ROW INCOME INPUT + COMPACT TOPLAM · KALAN STRIP */}
-        <View style={styles.incomeBlock}>
-          <View
-            style={[
-              styles.incomeRowBar,
-              cardShadow,
-              { backgroundColor: palette.surface, borderColor: palette.border },
-            ]}
-          >
-            <View style={[styles.currencyBadge, { backgroundColor: palette.blueSoft }]}>
-              <Text
-                rawAndroidText
-                style={[
-                  styles.currencyBadgeText,
-                  { color: palette.blue, fontSize: currencySymbol.length > 2 ? 10 : 15 },
-                ]}
-              >
-                {currencySymbol}
-              </Text>
-            </View>
-            <TextInput
-              value={incomeAmount}
-              onChangeText={setIncomeAmount}
-              keyboardType="numeric"
-              placeholder="Tutar"
-              placeholderTextColor={palette.mutedLight}
-              style={[styles.incomeAmountInput, { color: palette.ink }]}
-              returnKeyType="done"
-              onSubmitEditing={handleQuickAddIncome}
-            />
-            <View style={[styles.incomeBarDivider, { backgroundColor: palette.border }]} />
-            <TextInput
-              value={incomeTitle}
-              onChangeText={setIncomeTitle}
-              placeholder="Kaynak"
-              placeholderTextColor={palette.mutedLight}
-              style={[
-                styles.incomeTitleInput,
-                { backgroundColor: palette.surfaceTint, color: palette.inkSecondary },
-              ]}
-              returnKeyType="done"
-              onSubmitEditing={handleQuickAddIncome}
-            />
-            <Pressable
-              onPress={handleQuickAddIncome}
-              style={({ pressed }) => [
-                styles.incomeAddBtn,
-                { backgroundColor: palette.emerald },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.incomeAddBtnText}>+ Gelir</Text>
-            </Pressable>
-          </View>
-
-          {totalIncome > 0 && (
-            <View style={styles.incomeSummaryLine}>
-              <View style={styles.incomeSummaryLeft}>
-                <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
-                  Toplam:{' '}
-                  <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
-                    {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
-                  </Text>
-                </Text>
-                <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
-                <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
-                  Kalan:{' '}
-                  <Text
-                    style={[
-                      styles.incomeSummaryVal,
-                      { color: balance < 0 ? palette.rose : palette.blue },
-                    ]}
-                  >
-                    {hideIncomeValues ? '•••••' : fmtMoney(balance)}
-                  </Text>
-                </Text>
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  hideIncomeValues ? 'Toplam ve kalanı göster' : 'Toplam ve kalanı gizle'
-                }
-                onPress={() => setHideIncomeValues((v) => !v)}
-                hitSlop={8}
-                style={({ pressed }) => [styles.hideBalanceBtn, pressed && styles.pressed]}
-              >
-                <Ionicons
-                  name={hideIncomeValues ? 'eye-off-outline' : 'eye-outline'}
-                  size={16}
-                  color={palette.muted}
-                />
-              </Pressable>
-            </View>
-          )}
-        </View>
+        {/* TOP 1-ROW INCOME INPUT + COMPACT TOPLAM · KALAN STRIP (isolated memo) */}
+        <IncomeBarCard
+          currencySymbol={currencySymbol}
+          totalIncome={totalIncome}
+          balance={balance}
+          palette={palette}
+          cardShadow={cardShadow}
+          fmtMoney={fmtMoney}
+          onAddIncome={addIncome}
+        />
 
         {/* OPTIONAL GENERAL OVERVIEW (collapsible like iOS Screen Time summary) */}
         {showOverview && (

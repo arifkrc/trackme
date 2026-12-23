@@ -11,20 +11,25 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { OnboardingGuide } from '@/components/OnboardingGuide';
-import { AppProvider, useAppStore, useTheme } from '@/store/AppContext';
+import { AppProvider, useAppActions, useAppSelector, useTheme } from '@/store/AppContext';
 
 /**
- * Isolated onboarding overlay so RootNavigator & <Stack> NEVER re-render when
- * habits, completions, goals, or expenses change inside the tabs!
+ * Isolated onboarding overlay using fine-grained useAppSelector:
+ * Once onboarding completes, returns false permanently -> 0 re-renders on any habit/finance update!
  */
 const OnboardingGate = React.memo(function OnboardingGate() {
-  const { state, isHydrated, completeOnboarding } = useAppStore();
-  if (!isHydrated || state.hasCompletedOnboarding) return null;
+  const shouldShow = useAppSelector(
+    (snap) => snap.isHydrated && !snap.state.hasCompletedOnboarding
+  );
+  const userName = useAppSelector((snap) => snap.state.userName);
+  const { completeOnboarding } = useAppActions();
+
+  if (!shouldShow) return null;
   return (
     <OnboardingGuide
       visible
       mode="first-launch"
-      initialName={state.userName}
+      initialName={userName}
       onComplete={completeOnboarding}
     />
   );

@@ -10,7 +10,7 @@ import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
-import { useAppStore } from '@/store/AppContext';
+import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
 
@@ -47,33 +47,35 @@ function AddRecurringModalContent({
   onUpdate,
   onDelete,
 }: Omit<AddRecurringModalProps, 'visible'>) {
-  const { state, palette } = useAppStore();
+  const { palette, currency } = useTheme();
+  const recurringPayments = useAppSelector((s) => s.state.recurringPayments);
+  const paymentGroups = useAppSelector((s) => s.state.paymentGroups);
 
-  const currencySymbol = getCurrencyOption(state.currency).symbol;
+  const currencySymbol = getCurrencyOption(currency).symbol;
   const editingItem = useMemo(
-    () => (editingId ? state.recurringPayments.find((r) => r.id === editingId) ?? null : null),
-    [editingId, state.recurringPayments]
+    () => (editingId ? recurringPayments.find((r) => r.id === editingId) ?? null : null),
+    [editingId, recurringPayments]
   );
 
   const editingOwnsChildren = useMemo(
     () =>
       Boolean(
-        editingItem && state.recurringPayments.some((r) => r.parentId === editingItem.id)
+        editingItem && recurringPayments.some((r) => r.parentId === editingItem.id)
       ),
-    [editingItem, state.recurringPayments]
+    [editingItem, recurringPayments]
   );
 
   const initialParentTitle = useMemo(() => {
     if (editingItem?.parentId) {
       return (
-        state.recurringPayments.find((r) => r.id === editingItem.parentId)?.title ?? ''
+        recurringPayments.find((r) => r.id === editingItem.parentId)?.title ?? ''
       );
     }
     return editingItem ? '' : prefillParentTitle;
-  }, [editingItem, prefillParentTitle, state.recurringPayments]);
+  }, [editingItem, prefillParentTitle, recurringPayments]);
 
   const availableGroups = useMemo(() => {
-    const list = [...state.paymentGroups];
+    const list = [...paymentGroups];
     if (
       initialParentTitle &&
       !list.some((g) => g.toLowerCase() === initialParentTitle.toLowerCase())
@@ -81,7 +83,7 @@ function AddRecurringModalContent({
       list.unshift(initialParentTitle);
     }
     return list;
-  }, [state.paymentGroups, initialParentTitle]);
+  }, [paymentGroups, initialParentTitle]);
   const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const [parentOverride, setParentOverride] = useState<string | null>(null);
   const [amountOverride, setAmountOverride] = useState<string | null>(null);

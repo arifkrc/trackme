@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
@@ -343,6 +344,20 @@ export interface AppContextValue {
   resetDemoData: () => Promise<void>;
   completeOnboarding: (userName?: string) => void;
 }
+
+export interface AppStoreSnapshot {
+  state: AppPersistedState;
+  palette: ThemePalette;
+  isHydrated: boolean;
+  lastAddedId: string | null;
+}
+
+interface StoreBridge {
+  getSnapshot: () => AppStoreSnapshot;
+  subscribe: (listener: () => void) => () => void;
+}
+
+const StoreBridgeContext = createContext<StoreBridge | null>(null);
 
 const AppContext = createContext<AppContextValue | null>(null);
 
@@ -1289,14 +1304,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  // Pub-sub bridge powering fine-grained useAppSelector subscribers (zero extra renders!)
+  const snapshotRef = useRef<AppStoreSnapshot>({
+    state,
+    palette,
+    isHydrated,
+    lastAddedId,
+  });
+  const listenersRef = useRef<Set<() => void>>(new Set());
+  const storeBridge = useMemo<StoreBridge>(
+    () => ({
+      getSnapshot: () => snapshotRef.current,
+      subscribe: (listener: () => void) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+    }),
+    []
+  );
+
+  // Sync snapshot & notify selector subscribers after commit
+  useEffect(() => {
+    snapshotRef.current = { state, palette, isHydrated, lastAddedId };
+    listenersRef.current.forEach((l) => l());
+  }, [state, palette, isHydrated, lastAddedId]);
+
   return (
-    <ThemeContext.Provider value={themeValue}>
-      <AppActionsContext.Provider value={actionsValue}>
-        <AppContext.Provider value={value}>
-          <ModalContext.Provider value={modalValue}>{children}</ModalContext.Provider>
-        </AppContext.Provider>
-      </AppActionsContext.Provider>
-    </ThemeContext.Provider>
+    <StoreBridgeContext.Provider value={storeBridge}>
+      <ThemeContext.Provider value={themeValue}>
+        <AppActionsContext.Provider value={actionsValue}>
+          <AppContext.Provider value={value}>
+            <ModalContext.Provider value={modalValue}>{children}</ModalContext.Provider>
+          </AppContext.Provider>
+        </AppActionsContext.Provider>
+      </ThemeContext.Provider>
+    </StoreBridgeContext.Provider>
+  );
+}
+
+/**
+ * Fine-grained external-store selector hook:
+ * Re-renders the caller ONLY when `selector(snapshot)` returns a different value (Object.is).
+ */
+export function useAppSelector<T>(selector: (snapshot: AppStoreSnapshot) => T): T {
+  const bridge = useContext(StoreBridgeContext);
+  if (!bridge) {
+    throw new Error('useAppSelector must be used inside AppProvider');
+  }
+  return useSyncExternalStore(
+    bridge.subscribe,
+    () => selector(bridge.getSnapshot()),
+    () => selector(bridge.getSnapshot())
   );
 }
 

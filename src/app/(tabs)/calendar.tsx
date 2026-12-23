@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -241,11 +241,23 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     [selectedKey, state.completions, state.habits]
   );
 
+  // Defer the HIDDEN calendar mode's month recalculation so stepping months computes ONLY
+  // the visible mode synchronously on Frame 0 while keeping instant 0ms mode toggle!
+  const deferredYearMonth = useDeferredValue({ year, month });
+  const financeYear = calendarMode === 'finance' ? year : deferredYearMonth.year;
+  const financeMonth = calendarMode === 'finance' ? month : deferredYearMonth.month;
+  const financeDaysInMonth = new Date(financeYear, financeMonth + 1, 0).getDate();
+  const financeMonthKey = toMonthKey(financeYear, financeMonth);
+
+  const habitYear = calendarMode === 'habits' ? year : deferredYearMonth.year;
+  const habitMonth = calendarMode === 'habits' ? month : deferredYearMonth.month;
+  const habitDaysInMonth = new Date(habitYear, habitMonth + 1, 0).getDate();
+
   // Cache finance & habit month cell pills INDEPENDENTLY so toggling Harcama <-> Zincir does ZERO recomputation!
   const financePillsByDay = useMemo(() => {
     const map = new Map<number, DayEventPill[]>();
-    const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
-    for (let day = 1; day <= daysInMonth; day += 1) {
+    const ymPrefix = `${financeYear}-${String(financeMonth + 1).padStart(2, '0')}-`;
+    for (let day = 1; day <= financeDaysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
       const pills: DayEventPill[] = [];
       const recs = recurringByDay.get(day);
@@ -255,7 +267,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
           pills.push({
             id: r.id,
             label: r.title,
-            paid: r.paidMonths.includes(monthKey),
+            paid: r.paidMonths.includes(financeMonthKey),
             kind: 'recurring',
           });
         }
@@ -270,12 +282,12 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       if (pills.length > 0) map.set(day, pills);
     }
     return map;
-  }, [year, month, daysInMonth, monthKey, recurringByDay, expensesByDate]);
+  }, [financeYear, financeMonth, financeDaysInMonth, financeMonthKey, recurringByDay, expensesByDate]);
 
   const habitPillsByDay = useMemo(() => {
     const map = new Map<number, DayEventPill[]>();
-    const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
-    for (let day = 1; day <= daysInMonth; day += 1) {
+    const ymPrefix = `${habitYear}-${String(habitMonth + 1).padStart(2, '0')}-`;
+    for (let day = 1; day <= habitDaysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
       if (dKey > todayKey) break;
       const doneIds = state.completions[dKey];
@@ -292,7 +304,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       }
     }
     return map;
-  }, [year, month, daysInMonth, todayKey, state.completions, state.habits]);
+  }, [habitYear, habitMonth, habitDaysInMonth, todayKey, state.completions, state.habits]);
 
   const goPrevMonth = useCallback(() => {
     setYearMonth((prev) =>

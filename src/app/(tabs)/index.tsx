@@ -1,4 +1,12 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import {
   Animated,
   PanResponder,
@@ -71,6 +79,46 @@ const EMPTY_FLIP: FlipEvent = {
   doneDeltaY: 0,
 };
 
+interface ToggleMotionState {
+  motionMap: Record<string, HabitMotionState>;
+  flipEvent: FlipEvent;
+}
+
+type ToggleMotionAction =
+  | { type: 'set'; key: string; state: HabitMotionState }
+  | { type: 'clear'; key: string; onlyIf?: HabitMotionState }
+  | { type: 'commitFlip'; key: string; state: HabitMotionState; flipEvent: FlipEvent };
+
+const INITIAL_TOGGLE_MOTION: ToggleMotionState = {
+  motionMap: {},
+  flipEvent: EMPTY_FLIP,
+};
+
+function toggleMotionReducer(
+  prev: ToggleMotionState,
+  action: ToggleMotionAction
+): ToggleMotionState {
+  if (action.type === 'set') {
+    if (prev.motionMap[action.key] === action.state) return prev;
+    return {
+      ...prev,
+      motionMap: { ...prev.motionMap, [action.key]: action.state },
+    };
+  }
+  if (action.type === 'clear') {
+    const curr = prev.motionMap[action.key];
+    if (!curr || (action.onlyIf && curr !== action.onlyIf)) return prev;
+    const nextMap = { ...prev.motionMap };
+    delete nextMap[action.key];
+    return { ...prev, motionMap: nextMap };
+  }
+  // Single atomic commit for FLIP shift + arrival motion (1 render instead of 2!)
+  return {
+    motionMap: { ...prev.motionMap, [action.key]: action.state },
+    flipEvent: action.flipEvent,
+  };
+}
+
 const HabitsScreenContent = React.memo(function HabitsScreenContent({
   store,
 }: {
@@ -94,8 +142,10 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const [chainMode, setChainMode] = useState<ChainViewMode>('weekly');
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
-  const [motionMap, setMotionMap] = useState<Record<string, HabitMotionState>>({});
-  const [flipEvent, setFlipEvent] = useState<FlipEvent>(EMPTY_FLIP);
+  const [{ motionMap, flipEvent }, dispatchMotion] = useReducer(
+    toggleMotionReducer,
+    INITIAL_TOGGLE_MOTION
+  );
   const flipNonceRef = useRef(0);
 
   // Directional native-driver animations for Day Swipe, Goal Tabs, and Chain Pull/Tug
@@ -284,18 +334,13 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
       if (existing) {
         clearTimeout(existing.timer);
         pendingTimersRef.current.delete(key);
-        setMotionMap((prev) => {
-          if (!prev[key]) return prev;
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
+        dispatchMotion({ type: 'clear', key });
         return;
       }
 
       if (currentlyDone) {
         // Undo from Yapılanlar: lift IN FRONT & glide smoothly over the front back to Yapılacaklar
-        setMotionMap((prev) => ({ ...prev, [key]: 'unchecking' }));
+        dispatchMotion({ type: 'set', key, state: 'unchecking' });
         const timer = setTimeout(() => {
           pendingTimersRef.current.delete(key);
 
@@ -310,26 +355,25 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
           }
 
           flipNonceRef.current += 1;
-          setFlipEvent({
-            nonce: flipNonceRef.current,
-            todoFromIndex: insertTodoIdx + 1,
-            todoDeltaY: -66,
-            doneFromIndex: doneIdx >= 0 ? doneIdx : 999,
-            doneDeltaY: 66,
-          });
           toggleHabitRef.current(dateKey, habitId);
-          setMotionMap((prev) => ({ ...prev, [key]: 'returning' }));
+          dispatchMotion({
+            type: 'commitFlip',
+            key,
+            state: 'returning',
+            flipEvent: {
+              nonce: flipNonceRef.current,
+              todoFromIndex: insertTodoIdx + 1,
+              todoDeltaY: -66,
+              doneFromIndex: doneIdx >= 0 ? doneIdx : 999,
+              doneDeltaY: 66,
+            },
+          });
 
           const prevRet = returnTimersRef.current.get(key);
           if (prevRet) clearTimeout(prevRet);
           const retTimer = setTimeout(() => {
             returnTimersRef.current.delete(key);
-            setMotionMap((prev) => {
-              if (prev[key] !== 'returning') return prev;
-              const next = { ...prev };
-              delete next[key];
-              return next;
-            });
+            dispatchMotion({ type: 'clear', key, onlyIf: 'returning' });
           }, 240);
           returnTimersRef.current.set(key, retTimer);
         }, 145);
@@ -338,32 +382,31 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
       }
 
       // Complete from Yapılacaklar: instant crisp focus -> glide BEHIND while siblings wave -> FLIP settle
-      setMotionMap((prev) => ({ ...prev, [key]: 'completing' }));
+      dispatchMotion({ type: 'set', key, state: 'completing' });
       const timer = setTimeout(() => {
         pendingTimersRef.current.delete(key);
         const removedTodoIdx = todoHabitsRef.current.findIndex((h) => h.id === habitId);
 
         flipNonceRef.current += 1;
-        setFlipEvent({
-          nonce: flipNonceRef.current,
-          todoFromIndex: removedTodoIdx >= 0 ? removedTodoIdx : 999,
-          todoDeltaY: 66,
-          doneFromIndex: 999,
-          doneDeltaY: 0,
-        });
         toggleHabitRef.current(dateKey, habitId);
-        setMotionMap((prev) => ({ ...prev, [key]: 'arrivedDone' }));
+        dispatchMotion({
+          type: 'commitFlip',
+          key,
+          state: 'arrivedDone',
+          flipEvent: {
+            nonce: flipNonceRef.current,
+            todoFromIndex: removedTodoIdx >= 0 ? removedTodoIdx : 999,
+            todoDeltaY: 66,
+            doneFromIndex: 999,
+            doneDeltaY: 0,
+          },
+        });
 
         const prevRet = returnTimersRef.current.get(key);
         if (prevRet) clearTimeout(prevRet);
         const retTimer = setTimeout(() => {
           returnTimersRef.current.delete(key);
-          setMotionMap((prev) => {
-            if (prev[key] !== 'arrivedDone') return prev;
-            const next = { ...prev };
-            delete next[key];
-            return next;
-          });
+          dispatchMotion({ type: 'clear', key, onlyIf: 'arrivedDone' });
         }, 230);
         returnTimersRef.current.set(key, retTimer);
       }, 255);
