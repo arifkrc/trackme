@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
@@ -176,7 +176,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     marginBottom: 6,
   },
   input: {

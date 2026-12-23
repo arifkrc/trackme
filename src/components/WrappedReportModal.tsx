@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
@@ -340,7 +340,7 @@ function WrappedReportContent({ onClose }: { onClose: () => void }) {
                   </View>
                   <Text style={[styles.topCatVal, { color: palette.ink }]}>
                     {formatCurrency(c.total, state.currency)}{' '}
-                    <Text style={{ color: palette.muted, fontWeight: '500' }}>%{c.pct}</Text>
+                    <Text style={{ color: palette.muted, fontFamily: FONTS.bodyMedium }}>%{c.pct}</Text>
                   </Text>
                 </View>
               ))}
@@ -379,7 +379,7 @@ const styles = StyleSheet.create({
   },
   captureFooter: {
     fontSize: 10.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     textAlign: 'center',
     letterSpacing: 0.3,
     paddingTop: 2,
@@ -422,7 +422,7 @@ const styles = StyleSheet.create({
   },
   segmentText: {
     fontSize: 11.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     letterSpacing: -0.2,
   },
   heroBanner: {
@@ -565,11 +565,11 @@ const styles = StyleSheet.create({
   archiveTitle: {
     flex: 1,
     fontSize: 12.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   archivePct: {
     fontSize: 11.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   barTrack: {
@@ -591,7 +591,7 @@ const styles = StyleSheet.create({
   },
   savingsChipText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   finGrid: {
     flexDirection: 'row',
@@ -625,11 +625,11 @@ const styles = StyleSheet.create({
   },
   topCatName: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   topCatVal: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
 });

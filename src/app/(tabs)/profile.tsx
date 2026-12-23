@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -866,21 +866,21 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               <View style={styles.legendRow}>
                 <View style={[styles.legendDot, { backgroundColor: palette.emerald }]} />
                 <Text style={[styles.guideCardBody, { color: palette.inkSecondary, flex: 1 }]}>
-                  <Text style={{ fontWeight: '700' }}>Yeşil halka:</Text> Günlük hedeflerin
+                  <Text style={{ fontFamily: FONTS.bodyBold }}>Yeşil halka:</Text> Günlük hedeflerin
                   %75 ve üzeri tamamlandı.
                 </Text>
               </View>
               <View style={styles.legendRow}>
                 <View style={[styles.legendDot, { backgroundColor: palette.blue }]} />
                 <Text style={[styles.guideCardBody, { color: palette.inkSecondary, flex: 1 }]}>
-                  <Text style={{ fontWeight: '700' }}>Mavi halka:</Text> Kısmi ilerleme
+                  <Text style={{ fontFamily: FONTS.bodyBold }}>Mavi halka:</Text> Kısmi ilerleme
                   (%1–%74).
                 </Text>
               </View>
               <View style={styles.legendRow}>
                 <View style={[styles.legendDot, { backgroundColor: palette.rose }]} />
                 <Text style={[styles.guideCardBody, { color: palette.inkSecondary, flex: 1 }]}>
-                  <Text style={{ fontWeight: '700' }}>Kırık kırmızı halka:</Text> Geçmiş
+                  <Text style={{ fontFamily: FONTS.bodyBold }}>Kırık kırmızı halka:</Text> Geçmiş
                   günde hiç tamamlanma yapılmadı (%0) — zincir koptu.
                 </Text>
               </View>
@@ -1246,7 +1246,7 @@ const styles = StyleSheet.create({
   },
   inputLabel: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     marginBottom: 6,
   },
   input: {
@@ -1328,7 +1328,7 @@ const styles = StyleSheet.create({
   },
   groupsCount: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   groupsHint: {
     fontSize: 11.5,
@@ -1351,7 +1351,7 @@ const styles = StyleSheet.create({
   },
   groupChipText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   addGroupRow: {
     flexDirection: 'row',
@@ -1402,7 +1402,7 @@ const styles = StyleSheet.create({
   },
   guideCardTitle: {
     fontSize: 13.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   guideBadge: {
     paddingHorizontal: 8,
@@ -1411,7 +1411,7 @@ const styles = StyleSheet.create({
   },
   guideBadgeText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   guideCardBody: {
     fontSize: 12,

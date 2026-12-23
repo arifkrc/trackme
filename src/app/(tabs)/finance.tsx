@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -697,7 +697,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                     </View>
                     <Text style={[styles.catBreakAmt, { color: palette.ink }]}>
                       {fmtMoney(total)}{' '}
-                      <Text style={{ color: palette.muted, fontWeight: '500' }}>%{pct}</Text>
+                      <Text style={{ color: palette.muted, fontFamily: FONTS.bodyMedium }}>%{pct}</Text>
                     </Text>
                   </View>
                   <View style={[styles.catBarTrack, { backgroundColor: palette.surfaceSoft }]}>
@@ -1235,7 +1235,7 @@ const styles = StyleSheet.create({
   },
   currencyBadgeText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontFamily: FONTS.pageTitleHeavy,
   },
   incomeAmountInput: {
     width: 74,
@@ -1265,7 +1265,7 @@ const styles = StyleSheet.create({
   incomeAddBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   pressed: {
     opacity: 0.85,
@@ -1283,11 +1283,11 @@ const styles = StyleSheet.create({
   balanceLabel: {
     fontSize: 12,
     color: '#DBEAFE',
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   balanceAmount: {
     fontSize: 28,
-    fontWeight: '800',
+    fontFamily: FONTS.pageTitleHeavy,
     color: '#FFFFFF',
     marginTop: 2,
     letterSpacing: -0.6,
@@ -1301,7 +1301,7 @@ const styles = StyleSheet.create({
   },
   monthTagText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     color: '#FFFFFF',
   },
   balanceGrid: {
@@ -1318,11 +1318,11 @@ const styles = StyleSheet.create({
   balanceSubLabel: {
     fontSize: 11,
     color: '#DBEAFE',
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   balanceSubValue: {
     fontSize: 14,
-    fontWeight: '800',
+    fontFamily: FONTS.pageTitleHeavy,
     color: '#FFFFFF',
     marginTop: 2,
     fontVariant: ['tabular-nums'],
@@ -1351,12 +1351,12 @@ const styles = StyleSheet.create({
   overviewIncomeTitle: {
     fontSize: 12,
     color: '#E0F2FE',
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   overviewIncomeVal: {
     fontSize: 12,
     color: '#FFFFFF',
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   card: {
@@ -1472,11 +1472,11 @@ const styles = StyleSheet.create({
   },
   catBreakName: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   catBreakAmt: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   catBarTrack: {
@@ -1576,7 +1576,7 @@ const styles = StyleSheet.create({
   },
   expenseAmount: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   deleteBtn: {
@@ -1589,7 +1589,7 @@ const styles = StyleSheet.create({
   },
   linkAction: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   fixedGroupBox: {
     borderRadius: 18,
@@ -1616,7 +1616,7 @@ const styles = StyleSheet.create({
   },
   fixedTitle: {
     fontSize: 13.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     flexShrink: 1,
   },
   childCountBadge: {
@@ -1626,7 +1626,7 @@ const styles = StyleSheet.create({
   },
   childCountText: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   fixedMeta: {
     fontSize: 11,
@@ -1639,7 +1639,7 @@ const styles = StyleSheet.create({
   },
   fixedAmount: {
     fontSize: 13.5,
-    fontWeight: '800',
+    fontFamily: FONTS.pageTitleHeavy,
     fontVariant: ['tabular-nums'],
   },
   strikeText: {
@@ -1664,7 +1664,7 @@ const styles = StyleSheet.create({
   },
   childTitle: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   childMeta: {
     fontSize: 10.5,
@@ -1677,7 +1677,7 @@ const styles = StyleSheet.create({
   },
   childAmount: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   addChildBtn: {
@@ -1694,6 +1694,6 @@ const styles = StyleSheet.create({
   },
   addChildText: {
     fontSize: 11.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
 });

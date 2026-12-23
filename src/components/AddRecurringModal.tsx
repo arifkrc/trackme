@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppStore } from '@/store/AppContext';
@@ -269,7 +269,7 @@ function AddRecurringModalContent({
                   backgroundColor: palette.surfaceTint,
                   borderColor: palette.border,
                   color: palette.blue,
-                  fontWeight: '700',
+                  fontFamily: FONTS.bodyBold,
                 },
               ]}
             />
@@ -399,7 +399,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     marginBottom: 6,
     marginTop: 8,
   },
@@ -438,7 +438,7 @@ const styles = StyleSheet.create({
   },
   catLabel: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   actionRow: {
     flexDirection: 'row',
@@ -457,7 +457,7 @@ const styles = StyleSheet.create({
   },
   deleteActionText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   submitBtn: {
     flex: 1,
@@ -492,7 +492,7 @@ const styles = StyleSheet.create({
   },
   parentChipText: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   groupHintText: {
     fontSize: 11.5,

@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -879,7 +879,7 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     letterSpacing: 0.4,
   },
   weekRow: {
@@ -924,7 +924,7 @@ const styles = StyleSheet.create({
   },
   eventPillText: {
     fontSize: 8.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     lineHeight: 10,
   },
   strikeText: {
@@ -932,7 +932,7 @@ const styles = StyleSheet.create({
   },
   moreText: {
     fontSize: 8.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     textAlign: 'center',
     marginTop: 1,
   },
@@ -1022,7 +1022,7 @@ const styles = StyleSheet.create({
   },
   recTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   recSub: {
     fontSize: 11,
@@ -1036,7 +1036,7 @@ const styles = StyleSheet.create({
   },
   paidBtnText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   dayExpenseRow: {
     flexDirection: 'row',
@@ -1054,11 +1054,11 @@ const styles = StyleSheet.create({
   },
   dayExpenseLabel: {
     fontSize: 13,
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   dayExpenseAmt: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
   emptyText: {
@@ -1085,7 +1085,7 @@ const styles = StyleSheet.create({
   },
   habitCalTitle: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   habitCalTag: {
     fontSize: 11,
@@ -1093,7 +1093,7 @@ const styles = StyleSheet.create({
   },
   habitCalStatus: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   modeFabWrap: {
     position: 'absolute',

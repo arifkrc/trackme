@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { getPalette, type ThemeMode, type ThemePalette } from '@/theme/colors';
 import type {
@@ -23,6 +23,39 @@ import type {
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
 
 const STORAGE_KEY = 'metracker_expo_state_v1';
+const COMPLETIONS_KEY = 'metracker_expo_completions_v1';
+
+function scheduleIdle(cb: () => void): () => void {
+  const g = globalThis as typeof globalThis & {
+    requestIdleCallback?: (fn: () => void, opts?: { timeout?: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof g.requestIdleCallback === 'function') {
+    const id = g.requestIdleCallback(cb, { timeout: 600 });
+    return () => g.cancelIdleCallback?.(id);
+  }
+  const timer = setTimeout(cb, 120);
+  return () => clearTimeout(timer);
+}
+
+function splitPersistedPayloads(s: AppPersistedState): {
+  coreJson: string;
+  historyJson: string;
+} {
+  const { completions, routineStepState, ...core } = s;
+  return {
+    coreJson: JSON.stringify(core),
+    historyJson: JSON.stringify({ completions, routineStepState }),
+  };
+}
+
+function persistFullImmediate(s: AppPersistedState): Promise<void> {
+  const { coreJson, historyJson } = splitPersistedPayloads(s);
+  return AsyncStorage.multiSet([
+    [STORAGE_KEY, coreJson],
+    [COMPLETIONS_KEY, historyJson],
+  ]).catch(() => {});
+}
 
 function triggerHaptic(kind: 'light' | 'medium' | 'success' = 'light') {
   if (Platform.OS === 'web') return;
@@ -383,30 +416,126 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [palette, state.currency, setThemeMode, toggleThemeMode]
   );
 
+  // Latest state ref for pure haptic triggers outside setState updaters & background flush
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  // Track which storage slice (core vs heavy 355-day history) actually changed
+  const lastSavedCoreRef = useRef<Omit<AppPersistedState, 'completions' | 'routineStepState'> | null>(
+    null
+  );
+  const lastSavedHistoryRef = useRef<{
+    completions: AppPersistedState['completions'];
+    routineStepState: AppPersistedState['routineStepState'];
+  } | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelIdleRef = useRef<(() => void) | null>(null);
+
+  const flushDirtyStorage = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (cancelIdleRef.current) {
+      cancelIdleRef.current();
+      cancelIdleRef.current = null;
+    }
+
+    const s = stateRef.current;
+    const prevCore = lastSavedCoreRef.current;
+    const prevHist = lastSavedHistoryRef.current;
+
+    const historyDirty =
+      !prevHist ||
+      prevHist.completions !== s.completions ||
+      prevHist.routineStepState !== s.routineStepState;
+
+    const coreDirty =
+      !prevCore ||
+      prevCore.habits !== s.habits ||
+      prevCore.goals !== s.goals ||
+      prevCore.goalHistory !== s.goalHistory ||
+      prevCore.incomes !== s.incomes ||
+      prevCore.expenses !== s.expenses ||
+      prevCore.recurringPayments !== s.recurringPayments ||
+      prevCore.paymentGroups !== s.paymentGroups ||
+      prevCore.userName !== s.userName ||
+      prevCore.hasCompletedOnboarding !== s.hasCompletedOnboarding ||
+      prevCore.reminders !== s.reminders ||
+      prevCore.themeMode !== s.themeMode ||
+      prevCore.currency !== s.currency;
+
+    if (!coreDirty && !historyDirty) return;
+
+    const { completions, routineStepState, ...core } = s;
+    const pairs: [string, string][] = [];
+    if (coreDirty) {
+      pairs.push([STORAGE_KEY, JSON.stringify(core)]);
+      lastSavedCoreRef.current = core;
+    }
+    if (historyDirty) {
+      pairs.push([COMPLETIONS_KEY, JSON.stringify({ completions, routineStepState })]);
+      lastSavedHistoryRef.current = { completions, routineStepState };
+    }
+    if (pairs.length > 0) {
+      AsyncStorage.multiSet(pairs).catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
+    AsyncStorage.multiGet([STORAGE_KEY, COMPLETIONS_KEY])
+      .then((entries) => {
         if (!active) return;
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<AppPersistedState>;
-          setState((prev) => ({
-            ...prev,
-            ...parsed,
-            // Existing persisted users from prior builds shouldn't be forced through first-launch setup again
-            hasCompletedOnboarding:
-              typeof parsed.hasCompletedOnboarding === 'boolean'
-                ? parsed.hasCompletedOnboarding
-                : true,
-            reminders: Array.isArray(parsed.reminders) ? parsed.reminders : prev.reminders,
-            paymentGroups: Array.isArray(parsed.paymentGroups)
-              ? parsed.paymentGroups
-              : prev.paymentGroups,
-            goalHistory: Array.isArray(parsed.goalHistory)
-              ? parsed.goalHistory
-              : prev.goalHistory,
-            currency: parsed.currency ?? prev.currency,
-          }));
+        const rawCore = entries[0]?.[1];
+        const rawHist = entries[1]?.[1];
+        if (rawCore || rawHist) {
+          const parsedCore = rawCore ? (JSON.parse(rawCore) as Partial<AppPersistedState>) : {};
+          const parsedHist = rawHist
+            ? (JSON.parse(rawHist) as Pick<
+                Partial<AppPersistedState>,
+                'completions' | 'routineStepState'
+              >)
+            : null;
+
+          setState((prev) => {
+            const hydrated: AppPersistedState = {
+              ...prev,
+              ...parsedCore,
+              // Lossless migration: if split COMPLETIONS_KEY doesn't exist yet, fall back to legacy STORAGE_KEY
+              completions:
+                parsedHist?.completions ?? parsedCore.completions ?? prev.completions,
+              routineStepState:
+                parsedHist?.routineStepState ??
+                parsedCore.routineStepState ??
+                prev.routineStepState,
+              // Existing persisted users from prior builds shouldn't be forced through first-launch setup again
+              hasCompletedOnboarding:
+                typeof parsedCore.hasCompletedOnboarding === 'boolean'
+                  ? parsedCore.hasCompletedOnboarding
+                  : true,
+              reminders: Array.isArray(parsedCore.reminders)
+                ? parsedCore.reminders
+                : prev.reminders,
+              paymentGroups: Array.isArray(parsedCore.paymentGroups)
+                ? parsedCore.paymentGroups
+                : prev.paymentGroups,
+              goalHistory: Array.isArray(parsedCore.goalHistory)
+                ? parsedCore.goalHistory
+                : prev.goalHistory,
+              currency: parsedCore.currency ?? prev.currency,
+            };
+
+            const { completions, routineStepState, ...coreOnly } = hydrated;
+            lastSavedCoreRef.current = coreOnly;
+            // If legacy single-key was read without COMPLETIONS_KEY, leave history unmarked so it migrates cleanly
+            if (parsedHist) {
+              lastSavedHistoryRef.current = { completions, routineStepState };
+            }
+            return hydrated;
+          });
         }
       })
       .catch(() => {})
@@ -418,30 +547,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  // Debounced post-interaction persistence: never serializes JSON during an active animation!
   useEffect(() => {
     if (!isHydrated) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    // Debounce AsyncStorage serialization so rapid clicks never stutter the JS thread
+    if (cancelIdleRef.current) {
+      cancelIdleRef.current();
+      cancelIdleRef.current = null;
+    }
+
     saveTimerRef.current = setTimeout(() => {
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(state)).catch(() => {});
-    }, 450);
+      saveTimerRef.current = null;
+      cancelIdleRef.current = scheduleIdle(() => {
+        cancelIdleRef.current = null;
+        flushDirtyStorage();
+      });
+    }, 500);
+
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (cancelIdleRef.current) {
+        cancelIdleRef.current();
+        cancelIdleRef.current = null;
+      }
     };
-  }, [state, isHydrated]);
+  }, [state, isHydrated, flushDirtyStorage]);
+
+  // Flush any pending dirty state immediately when app moves to background/inactive
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        flushDirtyStorage();
+      }
+    });
+    return () => sub.remove();
+  }, [flushDirtyStorage]);
 
   const toggleHabitCompletion = useCallback((dateKey: string, habitId: string) => {
+    const wasDoneNow = (stateRef.current.completions[dateKey] ?? []).includes(habitId);
+    triggerHaptic(wasDoneNow ? 'light' : 'success');
+
     setState((prev) => {
       const current = new Set(prev.completions[dateKey] ?? []);
       const wasDone = current.has(habitId);
       if (wasDone) {
         current.delete(habitId);
-        triggerHaptic('light');
       } else {
         current.add(habitId);
-        triggerHaptic('success');
       }
 
       const habit = prev.habits.find((h) => h.id === habitId);
@@ -465,6 +621,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleRoutineStep = useCallback((dateKey: string, habitId: string, stepIndex: number) => {
+    const currHabit = stateRef.current.habits.find((h) => h.id === habitId);
+    if (currHabit?.steps) {
+      const wasCompletedNow = (stateRef.current.completions[dateKey] ?? []).includes(habitId);
+      const existingSteps = stateRef.current.routineStepState[dateKey]?.[habitId];
+      const nextStepsPreview = existingSteps
+        ? [...existingSteps]
+        : currHabit.steps.map(() => wasCompletedNow);
+      nextStepsPreview[stepIndex] = !nextStepsPreview[stepIndex];
+      triggerHaptic(nextStepsPreview.every(Boolean) ? 'success' : 'light');
+    }
+
     setState((prev) => {
       const habit = prev.habits.find((h) => h.id === habitId);
       if (!habit || !habit.steps) return prev;
@@ -482,10 +649,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const dayCompletions = new Set(prev.completions[dateKey] ?? []);
       if (allDone) {
         dayCompletions.add(habitId);
-        triggerHaptic('success');
       } else {
         dayCompletions.delete(habitId);
-        triggerHaptic('light');
       }
 
       return {
@@ -955,10 +1120,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetWithFreshUser = useCallback(async (userName: string) => {
     triggerHaptic('success');
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (cancelIdleRef.current) cancelIdleRef.current();
     setState((prev) => {
       const fresh = createEmptyState(userName, prev.themeMode, prev.currency);
-      // Persist immediately so closing the app right after reset never re-seeds demo data
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(fresh)).catch(() => {});
+      const { completions, routineStepState, ...coreOnly } = fresh;
+      lastSavedCoreRef.current = coreOnly;
+      lastSavedHistoryRef.current = { completions, routineStepState };
+      persistFullImmediate(fresh);
       return fresh;
     });
   }, []);
@@ -966,19 +1134,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = useCallback(async () => {
     triggerHaptic('medium');
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (cancelIdleRef.current) cancelIdleRef.current();
     const seed = createInitialSeedState();
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(seed)).catch(() => {});
+    const { completions, routineStepState, ...coreOnly } = seed;
+    lastSavedCoreRef.current = coreOnly;
+    lastSavedHistoryRef.current = { completions, routineStepState };
+    await persistFullImmediate(seed);
     setState(seed);
   }, []);
 
   const completeOnboarding = useCallback((userName?: string) => {
     triggerHaptic('success');
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (cancelIdleRef.current) cancelIdleRef.current();
     setState((prev) => {
       const cleaned = userName?.trim() || prev.userName;
       // Clear mock/demo data once first-launch onboarding finishes so the user starts clean
       const next = createEmptyState(cleaned, prev.themeMode, prev.currency);
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      const { completions, routineStepState, ...coreOnly } = next;
+      lastSavedCoreRef.current = coreOnly;
+      lastSavedHistoryRef.current = { completions, routineStepState };
+      persistFullImmediate(next);
       return next;
     });
   }, []);

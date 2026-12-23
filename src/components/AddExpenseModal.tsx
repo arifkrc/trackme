@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useTheme } from '@/store/AppContext';
@@ -190,7 +190,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     marginBottom: 6,
   },
   amountInput: {
@@ -199,7 +199,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     fontSize: 26,
-    fontWeight: '800',
+    fontFamily: FONTS.pageTitleHeavy,
     marginBottom: 12,
     fontVariant: ['tabular-nums'],
   },
@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
   },
   catLabel: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
     flexShrink: 1,
   },
   recurringRow: {
@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
   recurringText: {
     flex: 1,
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   submitBtn: {
     borderRadius: 16,

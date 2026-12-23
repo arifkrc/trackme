@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,6 +19,7 @@ import { AddHabitModal } from '@/components/AddHabitModal';
 import { AddRecurringModal } from '@/components/AddRecurringModal';
 import { LiquidGlassDock } from '@/components/LiquidGlassDock';
 import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
+import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
 
 type TabBarFn = NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>;
@@ -346,7 +347,7 @@ const styles = StyleSheet.create({
   },
   menuLabel: {
     fontSize: 13.5,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   divider: {
     height: 1,

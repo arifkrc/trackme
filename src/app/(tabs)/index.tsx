@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -1220,7 +1220,7 @@ const styles = StyleSheet.create({
   },
   habitTitle: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: FONTS.bodySemiBold,
   },
   strikeText: {
     textDecorationLine: 'line-through',
@@ -1238,11 +1238,11 @@ const styles = StyleSheet.create({
   },
   freqBadgeText: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   habitMeta: {
     fontSize: 11,
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   expandChip: {
     paddingHorizontal: 10,
@@ -1251,7 +1251,7 @@ const styles = StyleSheet.create({
   },
   expandChipText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   stepsList: {
     paddingHorizontal: 12,
@@ -1278,11 +1278,11 @@ const styles = StyleSheet.create({
   },
   stepBadgeText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONTS.bodyBold,
   },
   stepLabel: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: FONTS.bodyMedium,
   },
   goalsHeader: {
     flexDirection: 'row',
