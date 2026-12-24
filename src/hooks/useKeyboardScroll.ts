@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Dimensions,
   Keyboard,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
   type ScrollView,
   TextInput,
-  useWindowDimensions,
 } from 'react-native';
 
 /**
  * Cross-platform (Android APK + iOS) Keyboard Avoidance & Auto-Scroll to Focused Input hook:
- * - Tracks exact live keyboard height across Android edge-to-edge & translucent Modals
+ * - Uses full screen height (`Dimensions.get('screen').height`) so Android `adjustResize`
+ *   never double-subtracts keyboard height when computing the visible bottom edge.
  * - Automatically scrolls the attached ScrollView so any focused TextInput sits cleanly
- *   above the keyboard with comfortable breathing room (never obscured by the keyboard!).
+ *   above the keyboard with comfortable breathing room.
  */
-export function useKeyboardScroll(extraGap: number = 28) {
-  const { height: windowHeight } = useWindowDimensions();
+export function useKeyboardScroll(extraGap: number = 22) {
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrollOffsetRef = useRef(0);
   const keyboardHeightRef = useRef(0);
@@ -30,9 +30,10 @@ export function useKeyboardScroll(extraGap: number = 28) {
       const focused = TextInput.State.currentlyFocusedInput?.();
       if (!focused || typeof focused.measureInWindow !== 'function') return;
 
+      const screenHeight = Dimensions.get('screen').height;
       focused.measureInWindow((_x, y, _w, h) => {
         if (!scrollViewRef.current) return;
-        const visibleBottom = windowHeight - kbH - extraGap;
+        const visibleBottom = screenHeight - kbH - extraGap;
         const inputBottom = y + h;
         if (inputBottom > visibleBottom) {
           const delta = inputBottom - visibleBottom;
@@ -43,7 +44,7 @@ export function useKeyboardScroll(extraGap: number = 28) {
         }
       });
     },
-    [windowHeight, extraGap]
+    [extraGap]
   );
 
   useEffect(() => {

@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Animated,
+  Dimensions,
   Easing,
+  type LayoutChangeEvent,
   Modal,
   Platform,
   Pressable,
@@ -39,13 +41,19 @@ export function SoftSheetModal({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [keepMounted, setKeepMounted] = useState(visible);
+  const [rootHeight, setRootHeight] = useState(0);
+
+  const handleRootLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h > 0) setRootHeight(h);
+  }, []);
 
   const {
     scrollViewRef,
     keyboardHeight,
     handleScroll,
     scheduleFocusScroll,
-  } = useKeyboardScroll(26);
+  } = useKeyboardScroll(16);
 
   if (visible && !keepMounted) {
     setKeepMounted(true);
@@ -131,12 +139,33 @@ export function SoftSheetModal({
   if (!keepMounted && !visible) return null;
 
   const isDark = palette.mode === 'dark';
-  const topSafe = Math.max(insets.top, 16);
+  const screenHeight = Dimensions.get('screen').height;
+  const topSafe = Math.max(insets.top, 12);
   const bottomSafe = Math.max(insets.bottom, 12);
-  const containerBottomPad = keyboardHeight > 0 ? keyboardHeight + 10 : bottomSafe + 8;
+
+  // Detect whether Android adjustResize already shrank the Modal root window so we NEVER
+  // double-count keyboardHeight (keeps modal sitting cleanly ~4px above the keyboard!).
+  const measuredRoot = rootHeight > 0 ? rootHeight : windowHeight;
+  const alreadyResizedByOS =
+    keyboardHeight > 0 && measuredRoot < screenHeight - keyboardHeight * 0.45;
+
+  const containerBottomPad =
+    keyboardHeight > 0
+      ? alreadyResizedByOS
+        ? 4
+        : keyboardHeight + 4
+      : bottomSafe + 8;
+
+  const availableHeight =
+    keyboardHeight > 0
+      ? alreadyResizedByOS
+        ? measuredRoot
+        : measuredRoot - keyboardHeight
+      : measuredRoot;
+
   const sheetMaxHeight =
     keyboardHeight > 0
-      ? Math.max(220, windowHeight - keyboardHeight - topSafe - 24)
+      ? Math.max(220, availableHeight - topSafe - 12)
       : Math.min(windowHeight * 0.85, windowHeight - topSafe - bottomSafe - 20);
 
   return (
@@ -147,7 +176,7 @@ export function SoftSheetModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.root}>
+      <View style={styles.root} onLayout={handleRootLayout}>
         {/* Subtle stationary dim overlay — fades gently in place, never slides */}
         <Animated.View
           pointerEvents="none"
