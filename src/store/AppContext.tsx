@@ -94,6 +94,7 @@ export function createEmptyState(
     paymentGroups: [],
     userName: userName.trim() || 'Kullanıcı',
     hasCompletedOnboarding: true,
+    installedAt: toDateKey(getTodayDate()),
     reminders: [],
     themeMode,
     currency,
@@ -246,6 +247,7 @@ export function createInitialSeedState(): AppPersistedState {
     paymentGroups: ['YouTube', 'Apple'],
     userName: 'Arif K.',
     hasCompletedOnboarding: false,
+    installedAt: toDateKey(addDays(today, -364)),
     reminders: [
       { id: 'rem_1', label: 'Sabah', time: '09:00', enabled: true },
       { id: 'rem_2', label: 'Akşam', time: '21:00', enabled: true },
@@ -307,6 +309,7 @@ export interface AppContextValue {
     type: HabitType;
     frequency?: HabitFrequency;
     intervalDays?: number;
+    backfillPast?: boolean;
     tag?: string;
     steps?: string[];
   }) => void;
@@ -709,6 +712,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       type: HabitType;
       frequency?: HabitFrequency;
       intervalDays?: number;
+      backfillPast?: boolean;
       tag?: string;
       steps?: string[];
     }) => {
@@ -721,38 +725,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? Math.max(1, Math.min(365, Math.round(Number(params.intervalDays) || 1)))
           : 1;
       const newId = `h_${Date.now()}`;
-      const startDate = clampedInterval > 1 ? toDateKey(getTodayDate()) : undefined;
+      const today = getTodayDate();
+      const todayKey = toDateKey(today);
+      const shouldBackfill = Boolean(params.backfillPast);
       markJustAdded(newId);
-      setState((prev) => ({
-        ...prev,
-        habits: [
-          ...prev.habits,
-          {
-            id: newId,
-            title,
-            type: params.type,
-            frequency,
-            intervalDays: clampedInterval > 1 ? clampedInterval : undefined,
-            startDate,
-            tag:
-              params.tag ||
-              (frequency === 'weekly'
-                ? 'Haftalık'
-                : frequency === 'monthly'
-                ? 'Aylık'
-                : params.type === 'routine'
-                ? 'Rutin'
-                : 'Günlük'),
-            color: params.type === 'routine' ? '#2563EB' : '#007AFF',
-            steps:
-              params.type === 'routine'
-                ? params.steps && params.steps.length > 0
-                  ? params.steps
-                  : ['1. Adım', '2. Adım']
-                : undefined,
-          },
-        ],
-      }));
+
+      setState((prev) => {
+        const originKey = prev.installedAt ?? todayKey;
+        const effectiveCreatedAt = shouldBackfill ? originKey : todayKey;
+        const startDate =
+          clampedInterval > 1 ? effectiveCreatedAt : undefined;
+
+        let nextCompletions = prev.completions;
+        if (shouldBackfill && originKey < todayKey) {
+          nextCompletions = { ...prev.completions };
+          const originDate = parseDateKey(originKey);
+          const spanDays = Math.min(
+            365,
+            Math.max(0, Math.round((today.getTime() - originDate.getTime()) / 86400000))
+          );
+          for (let d = 0; d < spanDays; d += 1) {
+            if (clampedInterval > 1 && d % clampedInterval !== 0) continue;
+            const dk = toDateKey(addDays(originDate, d));
+            const existing = nextCompletions[dk] ?? [];
+            if (!existing.includes(newId)) {
+              nextCompletions[dk] = [...existing, newId];
+            }
+          }
+        }
+
+        return {
+          ...prev,
+          completions: nextCompletions,
+          habits: [
+            ...prev.habits,
+            {
+              id: newId,
+              title,
+              type: params.type,
+              frequency,
+              intervalDays: clampedInterval > 1 ? clampedInterval : undefined,
+              startDate,
+              createdAt: effectiveCreatedAt,
+              tag:
+                params.tag ||
+                (frequency === 'weekly'
+                  ? 'Haftalık'
+                  : frequency === 'monthly'
+                  ? 'Aylık'
+                  : params.type === 'routine'
+                  ? 'Rutin'
+                  : 'Günlük'),
+              color: params.type === 'routine' ? '#2563EB' : '#007AFF',
+              steps:
+                params.type === 'routine'
+                  ? params.steps && params.steps.length > 0
+                    ? params.steps
+                    : ['1. Adım', '2. Adım']
+                  : undefined,
+            },
+          ],
+        };
+      });
     },
     [markJustAdded]
   );
@@ -1283,8 +1317,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (cancelIdleRef.current) cancelIdleRef.current();
     setState((prev) => {
       const cleaned = userName?.trim() || prev.userName;
-      // Clear mock/demo data once first-launch onboarding finishes so the user starts clean
-      const next = createEmptyState(cleaned, prev.themeMode, prev.currency);
+      // Keep demo data intact on first launch; user can clear demo data anytime from Profil -> Ayarlar
+      const next: AppPersistedState = {
+        ...prev,
+        userName: cleaned,
+        hasCompletedOnboarding: true,
+        installedAt: prev.installedAt ?? toDateKey(getTodayDate()),
+      };
       const { completions, routineStepState, ...coreOnly } = next;
       lastSavedCoreRef.current = coreOnly;
       lastSavedHistoryRef.current = { completions, routineStepState };

@@ -11,8 +11,7 @@ export interface ChainStats {
 
 interface HabitLookup {
   idSet: Set<string>;
-  alwaysDailyCount: number;
-  intervalHabits: HabitItem[];
+  dailyHabits: HabitItem[];
   fallbackCount: number;
 }
 
@@ -23,23 +22,17 @@ function getHabitLookup(habits: HabitItem[]): HabitLookup {
   if (cached) return cached;
 
   const idSet = new Set<string>();
-  let alwaysDailyCount = 0;
-  const intervalHabits: HabitItem[] = [];
+  const dailyHabits: HabitItem[] = [];
   for (let i = 0; i < habits.length; i += 1) {
     const h = habits[i];
     idSet.add(h.id);
     if ((h.frequency ?? 'daily') === 'daily') {
-      if (getHabitIntervalDays(h) > 1) {
-        intervalHabits.push(h);
-      } else {
-        alwaysDailyCount += 1;
-      }
+      dailyHabits.push(h);
     }
   }
   cached = {
     idSet,
-    alwaysDailyCount,
-    intervalHabits,
+    dailyHabits,
     fallbackCount: habits.length,
   };
   habitLookupCache.set(habits, cached);
@@ -59,20 +52,20 @@ export function getCompletionRatio(
   }
   if (habits.length === 0) return 0;
 
-  // O(done.length) lookup using WeakMap-cached Set & dynamic due interval habits
-  const { idSet, alwaysDailyCount, intervalHabits, fallbackCount } = getHabitLookup(habits);
+  // O(done.length) lookup using WeakMap-cached Set & dynamic due habits (respecting createdAt + intervalDays)
+  const { idSet, dailyHabits, fallbackCount } = getHabitLookup(habits);
   let validDoneCount = 0;
   for (let i = 0; i < done.length; i += 1) {
     if (idSet.has(done[i])) validDoneCount += 1;
   }
 
-  let dueCount = alwaysDailyCount;
-  for (let i = 0; i < intervalHabits.length; i += 1) {
-    if (isHabitDueOnDate(intervalHabits[i], dateKey)) {
+  let dueCount = 0;
+  for (let i = 0; i < dailyHabits.length; i += 1) {
+    if (isHabitDueOnDate(dailyHabits[i], dateKey)) {
       dueCount += 1;
     }
   }
-  const denominator = dueCount > 0 ? dueCount : fallbackCount;
+  const denominator = dueCount > 0 ? dueCount : Math.max(validDoneCount, fallbackCount);
 
   return Math.min(1, validDoneCount / denominator);
 }
@@ -87,14 +80,15 @@ const statsCache = new WeakMap<
 export function computeChainStats(
   completions: Record<string, string[]>,
   habits: HabitItem[],
-  chainFilter: string = 'all'
+  chainFilter: string = 'all',
+  installedAt?: string
 ): ChainStats {
   if (habits.length === 0) {
     return { streak: 0, bestStreak: 0, score: 0, consistencyPct: 0 };
   }
 
   const today = getTodayDate();
-  const cacheKey = `${toDateKey(today)}|${chainFilter}`;
+  const cacheKey = `${toDateKey(today)}|${chainFilter}|${installedAt ?? ''}`;
   let byHabits = statsCache.get(completions);
   if (!byHabits) {
     byHabits = new WeakMap();
@@ -108,7 +102,7 @@ export function computeChainStats(
   const cached = byKey.get(cacheKey);
   if (cached) return cached;
 
-  const result = computeChainStatsUncached(completions, habits, chainFilter, today);
+  const result = computeChainStatsUncached(completions, habits, chainFilter, today, installedAt);
   byKey.set(cacheKey, result);
   return result;
 }
@@ -117,7 +111,8 @@ function computeChainStatsUncached(
   completions: Record<string, string[]>,
   habits: HabitItem[],
   chainFilter: string,
-  today: Date
+  today: Date,
+  installedAt?: string
 ): ChainStats {
 
   let streak = 0;
@@ -138,12 +133,18 @@ function computeChainStatsUncached(
   }
 
   let sum30 = 0;
+  let activeDays30 = 0;
   let bestStreak = 0;
   let running = 0;
   for (let i = -90; i <= 0; i += 1) {
-    const r = getCompletionRatio(toDateKey(addDays(today, i)), completions, habits, chainFilter);
+    const key = toDateKey(addDays(today, i));
+    const r = getCompletionRatio(key, completions, habits, chainFilter);
     if (i >= -29) {
-      sum30 += r;
+      const isBeforeInstall = Boolean(installedAt && key < installedAt && r === 0);
+      if (!isBeforeInstall) {
+        sum30 += r;
+        activeDays30 += 1;
+      }
     }
     if (r >= 0.5) {
       running += 1;
@@ -153,7 +154,7 @@ function computeChainStatsUncached(
     }
   }
 
-  const consistency = sum30 / 30;
+  const consistency = activeDays30 > 0 ? sum30 / activeDays30 : 0;
   const streakBonus = Math.min(streak / 21, 1) * 20;
   const score = Math.min(100, Math.round(consistency * 80 + streakBonus));
 

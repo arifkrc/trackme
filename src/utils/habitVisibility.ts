@@ -26,13 +26,21 @@ export function getIntervalLabelTR(intervalDays: number): string {
 }
 
 /**
- * Checks whether a daily interval habit (`intervalDays > 1`) is scheduled on `dateKey`.
- * For standard daily (`intervalDays === 1`) or weekly/monthly habits, returns true.
+ * Checks whether a habit/routine is scheduled on `dateKey`.
+ * - Never schedules on past dates strictly before `habit.createdAt`.
+ * - For daily interval habits (`intervalDays > 1`), checks exact N-day cadence from `startDate`.
  */
 export function isHabitDueOnDate(habit: HabitItem, dateKey: string): boolean {
+  if (habit.createdAt && dateKey < habit.createdAt) {
+    return false;
+  }
   const interval = getHabitIntervalDays(habit);
   if (interval <= 1) return true;
-  const anchor = habit.startDate ? parseDateKey(habit.startDate) : getTodayDate();
+  const anchor = habit.startDate
+    ? parseDateKey(habit.startDate)
+    : habit.createdAt
+    ? parseDateKey(habit.createdAt)
+    : getTodayDate();
   const delta = diffDays(parseDateKey(dateKey), anchor);
   return delta >= 0 && delta % interval === 0;
 }

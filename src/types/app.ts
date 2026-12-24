@@ -17,6 +17,8 @@ export interface HabitItem {
   intervalDays?: number;
   /** Anchor date (YYYY-MM-DD) when intervalDays > 1 started. */
   startDate?: string;
+  /** Date (YYYY-MM-DD) when this habit starts applying; past dates before createdAt are never marked missed. */
+  createdAt?: string;
   tag: string;
   color: string;
   steps?: string[];
@@ -136,6 +138,8 @@ export interface AppPersistedState {
   paymentGroups: string[];
   userName: string;
   hasCompletedOnboarding: boolean;
+  /** First launch / fresh start date (YYYY-MM-DD); chain starts from here without pre-install broken links. */
+  installedAt?: string;
   reminders: ReminderItem[];
   themeMode: ThemeMode;
   currency: CurrencyCode;

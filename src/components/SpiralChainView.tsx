@@ -32,6 +32,7 @@ interface SpiralChainViewProps {
   completions: Record<string, string[]>;
   habits: HabitItem[];
   selectedDateKey: string;
+  installedAt?: string;
   score: number;
   centerLabel: string;
   onSelectDateKey: (dateKey: string) => void;
@@ -479,6 +480,7 @@ function SpiralChainViewInner({
   completions,
   habits,
   selectedDateKey,
+  installedAt,
   score,
   centerLabel,
   onSelectDateKey,
@@ -500,12 +502,13 @@ function SpiralChainViewInner({
     const today = getTodayDate();
     const todayKey = toDateKey(today);
     const cacheMap = getCachedNodesMap(completions, habits);
+    const installSuffix = installedAt ?? '';
     const cacheKey =
       mode === 'weekly'
-        ? `w_${weekMondayKey}_${todayKey}`
+        ? `w_${weekMondayKey}_${todayKey}_${installSuffix}`
         : mode === 'monthly'
-        ? `m_${anchorYear}_${anchorMonth}_${todayKey}`
-        : `y_${anchorYear}_${todayKey}`;
+        ? `m_${anchorYear}_${anchorMonth}_${todayKey}_${installSuffix}`
+        : `y_${anchorYear}_${todayKey}_${installSuffix}`;
 
     if (mode === 'weekly') {
       const cached = cacheMap.get(cacheKey);
@@ -544,6 +547,7 @@ function SpiralChainViewInner({
         const key = toDateKey(d);
         const isFuture = key > todayKey;
         const ratio = isFuture ? 0 : getCompletionRatio(key, completions, habits, 'all');
+        const isPreInstall = Boolean(installedAt && key < installedAt && ratio === 0);
         const pt = WEEKLY_GEO[i];
 
         items.push({
@@ -554,10 +558,10 @@ function SpiralChainViewInner({
           deg: pt.deg,
           label: DAYS_SHORT_TR[d.getDay()],
           ratio,
-          isFuture,
+          isFuture: isFuture || isPreInstall,
           isToday: key === todayKey,
           isDone: !isFuture && ratio >= 0.75,
-          isMissed: !isFuture && key !== todayKey && ratio === 0,
+          isMissed: !isFuture && !isPreInstall && key !== todayKey && ratio === 0,
           breakOffsetX: pt.breakOffsetX,
           breakOffsetY: pt.breakOffsetY,
         });
@@ -628,6 +632,7 @@ function SpiralChainViewInner({
         const key = `${ymPrefix}${String(i + 1).padStart(2, '0')}`;
         const isFuture = key > todayKey;
         const ratio = isFuture ? 0 : getCompletionRatio(key, completions, habits, 'all');
+        const isPreInstall = Boolean(installedAt && key < installedAt && ratio === 0);
         const pt = geo.points[i];
 
         items.push({
@@ -635,10 +640,10 @@ function SpiralChainViewInner({
           dateKey: key,
           ...pt,
           ratio,
-          isFuture,
+          isFuture: isFuture || isPreInstall,
           isToday: key === todayKey,
           isDone: !isFuture && ratio >= 0.75,
-          isMissed: !isFuture && key !== todayKey && ratio === 0,
+          isMissed: !isFuture && !isPreInstall && key !== todayKey && ratio === 0,
         });
       }
 
@@ -727,12 +732,17 @@ function SpiralChainViewInner({
         for (let d = 0; d < 7; d += 1) {
           const dk = toDateKey(addDays(weekStart, d));
           if (dk <= todayKey) {
-            sum += getCompletionRatio(dk, completions, habits, 'all');
+            const r = getCompletionRatio(dk, completions, habits, 'all');
+            if (installedAt && dk < installedAt && r === 0) continue;
+            sum += r;
             counted += 1;
           }
         }
       }
       const avgRatio = counted > 0 ? sum / counted : 0;
+      const isPreInstallWeek = Boolean(
+        installedAt && weekEndKey < installedAt && avgRatio === 0
+      );
       const key = isCurrentWeek ? todayKey : weekStartKey;
       const pt = geo.points[w];
 
@@ -743,10 +753,10 @@ function SpiralChainViewInner({
         weekEndKey,
         ...pt,
         ratio: avgRatio,
-        isFuture,
+        isFuture: isFuture || isPreInstallWeek,
         isToday: isCurrentWeek,
-        isDone: !isFuture && avgRatio >= 0.7,
-        isMissed: !isFuture && !isCurrentWeek && avgRatio < 0.2,
+        isDone: !isFuture && !isPreInstallWeek && avgRatio >= 0.7,
+        isMissed: !isFuture && !isPreInstallWeek && !isCurrentWeek && counted > 0 && avgRatio < 0.2,
       });
     }
 
@@ -772,7 +782,7 @@ function SpiralChainViewInner({
       pinW: geo.pinW,
       pinH: geo.pinH,
     };
-  }, [mode, weekMondayKey, anchorYear, anchorMonth, completions, habits]);
+  }, [mode, weekMondayKey, anchorYear, anchorMonth, completions, habits, installedAt]);
 
   const snappedTemplate = useMemo(
     () => buildSnappedLinkPaths(linkW, linkH),

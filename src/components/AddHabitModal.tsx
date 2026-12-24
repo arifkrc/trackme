@@ -19,6 +19,7 @@ interface AddHabitModalProps {
     type: HabitType;
     frequency: HabitFrequency;
     intervalDays?: number;
+    backfillPast?: boolean;
     steps?: string[];
   }) => void;
 }
@@ -41,6 +42,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
   const [intervalRaw, setIntervalRaw] = useState('1');
   const [title, setTitle] = useState('');
   const [stepsRaw, setStepsRaw] = useState('');
+  const [backfillPast, setBackfillPast] = useState(false);
   const [addedToast, setAddedToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -95,6 +97,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       type,
       frequency,
       intervalDays: frequency === 'daily' ? parsedInterval : undefined,
+      backfillPast,
       steps,
     };
 
@@ -267,6 +270,41 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
         </>
       )}
 
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: backfillPast }}
+        onPress={() => setBackfillPast((v) => !v)}
+        style={[
+          styles.backfillRow,
+          {
+            backgroundColor: backfillPast ? palette.emeraldBg : palette.surfaceTint,
+            borderColor: backfillPast ? palette.emeraldBorder : palette.border,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.backfillCheck,
+            {
+              backgroundColor: backfillPast ? palette.emerald : 'transparent',
+              borderColor: backfillPast ? palette.emerald : palette.mutedLight,
+            },
+          ]}
+        >
+          {backfillPast && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.backfillTitle, { color: palette.ink }]}>
+            Geçmiş günlere de eklensin ve onaylansın mı?
+          </Text>
+          <Text style={[styles.backfillSub, { color: palette.muted }]}>
+            {backfillPast
+              ? 'Başlangıç tarihinden bugüne kadar tamamlandı işaretlenir.'
+              : 'Kapalıysa bugünden başlar; geçmiş günler eksik gözükmez.'}
+          </Text>
+        </View>
+      </Pressable>
+
       {addedToast !== null && (
         <Animated.View
           entering={FadeInUp.duration(180)}
@@ -416,6 +454,36 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodyBold,
     includeFontPadding: false,
     flexShrink: 1,
+  },
+  backfillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  backfillCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  backfillTitle: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodySemiBold,
+    lineHeight: 16.5,
+  },
+  backfillSub: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
+    marginTop: 1.5,
+    lineHeight: 14.5,
   },
   submitText: {
     color: '#FFFFFF',

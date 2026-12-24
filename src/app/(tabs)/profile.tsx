@@ -88,6 +88,8 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const timeInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [freshName, setFreshName] = useState('');
+  const [wipeModalOpen, setWipeModalOpen] = useState(false);
+  const [wipeConfirmText, setWipeConfirmText] = useState('');
   const [wrappedOpen, setWrappedOpen] = useState(false);
   const [scoreGuideOpen, setScoreGuideOpen] = useState(false);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
@@ -99,8 +101,8 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
   const stats = useMemo(
-    () => computeChainStats(state.completions, state.habits, 'all'),
-    [state.completions, state.habits]
+    () => computeChainStats(state.completions, state.habits, 'all', state.installedAt),
+    [state.completions, state.habits, state.installedAt]
   );
 
   const totalIncome = useMemo(
@@ -144,6 +146,17 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     resetWithFreshUser(trimmed);
     setFreshName('');
     setResetModalOpen(false);
+  };
+
+  const isWipeNameMatched =
+    wipeConfirmText.trim().length > 0 &&
+    wipeConfirmText.trim() === state.userName.trim();
+
+  const handleConfirmWipeAll = () => {
+    if (!isWipeNameMatched) return;
+    resetWithFreshUser(state.userName);
+    setWipeConfirmText('');
+    setWipeModalOpen(false);
   };
 
   const handleAddGroup = () => {
@@ -556,22 +569,47 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </Pressable>
         </View>
 
-        {/* Reset Demo Data Button -> Opens Name Prompt for Fresh 0-Data Start */}
-        <Pressable
-          onPress={() => {
-            setFreshName('');
-            setResetModalOpen(true);
-          }}
-          style={({ pressed }) => [
-            styles.resetBtn,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={[styles.resetBtnText, { color: palette.muted }]}>
-            Demo Verilerini Sıfırla
-          </Text>
-        </Pressable>
+        {/* Destructive Actions: Demo Reset (red border) + Wipe All Data (solid red with username confirm) */}
+        <View style={styles.dangerActionsWrap}>
+          <Pressable
+            onPress={() => {
+              setFreshName(state.userName);
+              setResetModalOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.resetBtn,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.rose,
+                borderWidth: 1.4,
+              },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.resetBtnText, { color: palette.rose }]}>
+              Demo Verilerini Sil
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              setWipeConfirmText('');
+              setWipeModalOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.resetBtn,
+              {
+                backgroundColor: palette.rose,
+                borderColor: palette.rose,
+              },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.resetBtnText, { color: '#FFFFFF' }]}>
+              Bütün Verileri Temizle
+            </Text>
+          </Pressable>
+        </View>
       </ScrollView>
 
       {/* Add Reminder Soft Modal */}
@@ -793,6 +831,78 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           ]}
         >
           <Text style={styles.submitText}>Sıfırdan Başla</Text>
+        </Pressable>
+      </SoftSheetModal>
+
+      {/* Wipe All Data Confirmation Modal (requires typing exact userName) */}
+      <SoftSheetModal
+        visible={wipeModalOpen}
+        onClose={() => setWipeModalOpen(false)}
+      >
+        <View style={styles.modalHeader}>
+          <Text style={[styles.modalTitle, { color: palette.rose }]}>
+            Bütün Verileri Temizle
+          </Text>
+          <Pressable
+            onPress={() => setWipeModalOpen(false)}
+            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        <Text style={[styles.modalDesc, { color: palette.muted }]}>
+          Tüm alışkanlıkların, zincir geçmişin, harcamaların, hedeflerin ve hatırlatıcıların kalıcı olarak silinecek.
+        </Text>
+
+        <View
+          style={[
+            styles.confirmNameBox,
+            {
+              backgroundColor: palette.roseSoft,
+              borderColor: palette.rose,
+            },
+          ]}
+        >
+          <Text style={[styles.confirmNameHint, { color: palette.muted }]}>
+            Onaylamak için kullanıcı adını aşağıya birebir yaz:
+          </Text>
+          <Text style={[styles.confirmNameTarget, { color: palette.rose }]}>
+            {state.userName}
+          </Text>
+        </View>
+
+        <TextInput
+          value={wipeConfirmText}
+          onChangeText={setWipeConfirmText}
+          placeholder={state.userName}
+          placeholderTextColor={palette.mutedLight}
+          autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={handleConfirmWipeAll}
+          style={[
+            styles.input,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: isWipeNameMatched ? palette.rose : palette.border,
+              color: palette.ink,
+            },
+          ]}
+        />
+
+        <Pressable
+          disabled={!isWipeNameMatched}
+          onPress={handleConfirmWipeAll}
+          style={({ pressed }) => [
+            styles.submitBtn,
+            {
+              backgroundColor: palette.rose,
+              opacity: isWipeNameMatched ? 1 : 0.4,
+            },
+            pressed && isWipeNameMatched && styles.pressed,
+          ]}
+        >
+          <Text style={styles.submitText}>Evet, Bütün Verileri Sil</Text>
         </Pressable>
       </SoftSheetModal>
       <WrappedReportModal
@@ -1197,6 +1307,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     alignItems: 'center',
     borderWidth: 1,
+  },
+  dangerActionsWrap: {
+    gap: 10,
+  },
+  confirmNameBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+    gap: 3,
+  },
+  confirmNameHint: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyMedium,
+  },
+  confirmNameTarget: {
+    fontSize: 15,
+    fontFamily: FONTS.displayBold,
   },
   resetBtnText: {
     width: '100%',

@@ -207,8 +207,14 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   }, [chainMode, triggerChainPull]);
 
   const stats = useMemo(
-    () => computeChainStats(deferredCompletions, deferredHabits, 'all'),
-    [deferredCompletions, deferredHabits]
+    () =>
+      computeChainStats(
+        deferredCompletions,
+        deferredHabits,
+        'all',
+        state.installedAt
+      ),
+    [deferredCompletions, deferredHabits, state.installedAt]
   );
 
   const { todoHabits, doneHabits } = useMemo(
@@ -407,6 +413,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                   completions={deferredCompletions}
                   habits={deferredHabits}
                   selectedDateKey={selectedKey}
+                  installedAt={state.installedAt}
                   score={stats.score}
                   centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${weekOfMonth}.H`}
                   onSelectDateKey={handleSelectSpiralDate}
@@ -420,6 +427,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                     completions={deferredCompletions}
                     habits={deferredHabits}
                     selectedDateKey={selectedKey}
+                    installedAt={state.installedAt}
                     score={stats.score}
                     centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${selectedDate.getFullYear()}`}
                     onSelectDateKey={handleSelectSpiralDate}
@@ -434,6 +442,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                     completions={deferredCompletions}
                     habits={deferredHabits}
                     selectedDateKey={selectedKey}
+                    installedAt={state.installedAt}
                     score={stats.score}
                     centerLabel={`${selectedDate.getFullYear()} ZİNCİRİM`}
                     onSelectDateKey={handleSelectSpiralDate}
