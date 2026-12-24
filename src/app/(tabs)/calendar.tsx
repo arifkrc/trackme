@@ -1,5 +1,7 @@
 import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
-import { PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
@@ -353,21 +355,20 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     );
   }, []);
 
-  // Scoped swipe ONLY on the Month navigation bar (< Önceki Ay | Ay Yıl | Sonraki Ay >)
-  const monthNavPanResponder = useMemo(
+  // Native RNGH swipe ONLY on the Month navigation bar (< Önceki Ay | Ay Yıl | Sonraki Ay >)
+  const monthNavGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gesture) =>
-          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderRelease: (_evt, gesture) => {
-          if (gesture.dx < -32) {
-            goNextMonth();
-          } else if (gesture.dx > 32) {
-            goPrevMonth();
+      Gesture.Pan()
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationX < -28 || e.velocityX < -350) {
+            runOnJS(goNextMonth)();
+          } else if (e.translationX > 28 || e.velocityX > 350) {
+            runOnJS(goPrevMonth)();
           }
-        },
-      }),
+        }),
     [goNextMonth, goPrevMonth]
   );
 
@@ -550,15 +551,15 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
           </View>
         </View>
 
-        {/* FULL-WIDTH MONTH NAVIGATION BAR DIRECTLY BELOW CALENDAR (scoped swipe) */}
-        <View
-          style={[
-            styles.bottomMonthBar,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-          {...monthNavPanResponder.panHandlers}
-        >
+        {/* FULL-WIDTH MONTH NAVIGATION BAR DIRECTLY BELOW CALENDAR (native scoped swipe) */}
+        <GestureDetector gesture={monthNavGesture}>
+          <View
+            style={[
+              styles.bottomMonthBar,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
           <Pressable
             onPress={goPrevMonth}
             style={({ pressed }) => [
@@ -599,7 +600,8 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
             </Text>
             <Ionicons name="chevron-forward" size={16} color={palette.inkSecondary} />
           </Pressable>
-        </View>
+          </View>
+        </GestureDetector>
 
         {/* SELECTED DAY DETAIL CARD (adapts to Finance vs Habits calendar mode) */}
         <View

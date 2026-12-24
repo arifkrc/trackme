@@ -1,13 +1,14 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Keyboard,
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -435,21 +436,20 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     [period, selectedDate, today]
   );
 
-  // Scoped swipe ONLY on Finance period nav bar (< Önceki | ... | Sonraki >)
-  const financeNavPanResponder = useMemo(
+  // Native RNGH swipe ONLY on Finance period nav bar (< Önceki | ... | Sonraki >)
+  const financeNavGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gesture) =>
-          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderRelease: (_evt, gesture) => {
-          if (gesture.dx < -32) {
-            stepPeriod(1);
-          } else if (gesture.dx > 32) {
-            stepPeriod(-1);
+      Gesture.Pan()
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationX < -28 || e.velocityX < -350) {
+            runOnJS(stepPeriod)(1);
+          } else if (e.translationX > 28 || e.velocityX > 350) {
+            runOnJS(stepPeriod)(-1);
           }
-        },
-      }),
+        }),
     [stepPeriod]
   );
 
@@ -947,15 +947,15 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           )}
         </View>
 
-        {/* FULL-WIDTH PREV / NEXT PERIOD BAR BELOW CHART (One-Handed UX) */}
-        <View
-          style={[
-            styles.bottomNavBar,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-          {...financeNavPanResponder.panHandlers}
-        >
+        {/* FULL-WIDTH PREV / NEXT PERIOD BAR BELOW CHART (One-Handed UX + native scoped swipe) */}
+        <GestureDetector gesture={financeNavGesture}>
+          <View
+            style={[
+              styles.bottomNavBar,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
           <Pressable
             onPress={() => stepPeriod(-1)}
             style={({ pressed }) => [
@@ -1006,7 +1006,8 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             </Text>
             <Ionicons name="chevron-forward" size={16} color={palette.inkSecondary} />
           </Pressable>
-        </View>
+          </View>
+        </GestureDetector>
 
         {/* Category Breakdown (shown on Week & Month views) */}
         {period !== 'day' && categoryBreakdown.length > 0 && (

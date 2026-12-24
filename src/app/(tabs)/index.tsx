@@ -10,16 +10,16 @@ import React, {
 } from 'react';
 import {
   Animated,
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated from 'react-native-reanimated';
+import Reanimated, { runOnJS } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -267,39 +267,38 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     [chainMode, selectedDate, today, triggerChainPull, triggerDaySlide]
   );
 
-  // Scoped swipe ONLY on the Chain period nav bar (< Önceki | ... | Sonraki >)
-  const chainNavPanResponder = useMemo(
+  // Native RNGH swipe ONLY on the Chain period nav bar (< Önceki | ... | Sonraki >)
+  // Overrides Android ViewPager2 cleanly once horizontal movement crosses 14px
+  const chainNavGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gesture) =>
-          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderRelease: (_evt, gesture) => {
-          if (gesture.dx < -32) {
-            stepChainPeriod(1);
-          } else if (gesture.dx > 32) {
-            stepChainPeriod(-1);
+      Gesture.Pan()
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationX < -28 || e.velocityX < -350) {
+            runOnJS(stepChainPeriod)(1);
+          } else if (e.translationX > 28 || e.velocityX > 350) {
+            runOnJS(stepChainPeriod)(-1);
           }
-        },
-      }),
+        }),
     [stepChainPeriod]
   );
 
-  // Scoped swipe ONLY on the Day nav bar (< Önceki | Bugün | Sonraki >); rest of screen swipes tabs via PagerView
-  const dayNavPanResponder = useMemo(
+  // Native RNGH swipe ONLY on the Day nav bar (< Önceki | Bugün | Sonraki >); rest of screen swipes tabs via PagerView
+  const dayNavGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gesture) =>
-          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderRelease: (_evt, gesture) => {
-          if (gesture.dx < -32) {
-            goDayBy(1);
-          } else if (gesture.dx > 32) {
-            goDayBy(-1);
+      Gesture.Pan()
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationX < -28 || e.velocityX < -350) {
+            runOnJS(goDayBy)(1);
+          } else if (e.translationX > 28 || e.velocityX > 350) {
+            runOnJS(goDayBy)(-1);
           }
-        },
-      }),
+        }),
     [goDayBy]
   );
 
@@ -474,15 +473,15 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
           </View>
         </View>
 
-        {/* FULL-WIDTH PREV / NEXT CHAIN PERIOD NAVIGATION BAR (One-Handed UX + scoped swipe) */}
-        <View
-          style={[
-            styles.bottomNavBar,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-          {...chainNavPanResponder.panHandlers}
-        >
+        {/* FULL-WIDTH PREV / NEXT CHAIN PERIOD NAVIGATION BAR (One-Handed UX + native scoped swipe) */}
+        <GestureDetector gesture={chainNavGesture}>
+          <View
+            style={[
+              styles.bottomNavBar,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
           <Pressable
             onPress={() => stepChainPeriod(-1)}
             style={({ pressed }) => [
@@ -530,8 +529,9 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
             <Ionicons name="chevron-forward" size={16} color={palette.inkSecondary} />
           </Pressable>
         </View>
+        </GestureDetector>
 
-        {/* DAY VIEW: Prev / Selected / Next (swipe scoped to nav bar so rest of screen swipes tabs) */}
+        {/* DAY VIEW: Prev / Selected / Next (native swipe scoped to nav bar so rest of screen swipes tabs) */}
         <View
           style={[
             styles.card,
@@ -539,7 +539,8 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
         >
-          <View style={styles.dayNavRow} {...dayNavPanResponder.panHandlers}>
+          <GestureDetector gesture={dayNavGesture}>
+            <View style={styles.dayNavRow}>
             <Pressable
               onPress={() => goDayBy(-1)}
               style={[
@@ -595,7 +596,8 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
               </Text>
               <Ionicons name="chevron-forward" size={14} color={palette.inkSecondary} />
             </Pressable>
-          </View>
+            </View>
+          </GestureDetector>
 
           {selectedDayOffset !== 0 && (
             <Pressable
