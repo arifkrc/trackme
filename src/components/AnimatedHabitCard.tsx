@@ -43,6 +43,7 @@ interface AnimatedHabitCardProps {
   stepState?: boolean[];
   palette: ThemePalette;
   onToggleHabit: (habitId: string) => void;
+  onLongPressHabit?: (habitId: string) => void;
   onToggleExpand: (habitId: string) => void;
   onToggleStep: (habitId: string, stepIndex: number) => void;
 }
@@ -63,6 +64,7 @@ function AnimatedHabitCardInner({
   stepState,
   palette,
   onToggleHabit,
+  onLongPressHabit,
   onToggleExpand,
   onToggleStep,
 }: AnimatedHabitCardProps) {
@@ -216,7 +218,17 @@ function AnimatedHabitCardInner({
           />
         </Pressable>
 
-        <View style={styles.habitTextWrap}>
+        <Pressable
+          onLongPress={() => {
+            if (!onLongPressHabit) return;
+            if (Platform.OS !== 'web') {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+            }
+            onLongPressHabit(habit.id);
+          }}
+          delayLongPress={320}
+          style={styles.habitTextWrap}
+        >
           <Text
             numberOfLines={1}
             style={[
@@ -264,7 +276,7 @@ function AnimatedHabitCardInner({
                 : habit.tag}
             </Text>
           </View>
-        </View>
+        </Pressable>
 
         {isRoutine && (
           <Pressable

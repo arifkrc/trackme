@@ -136,6 +136,10 @@ export interface AppPersistedState {
   expenses: ExpenseEntry[];
   recurringPayments: RecurringPayment[];
   paymentGroups: string[];
+  /** Optional monthly overall spending limit */
+  monthlyBudget?: number;
+  /** Optional per-category monthly spending limits */
+  categoryBudgets?: Partial<Record<ExpenseCategoryId, number>>;
   userName: string;
   hasCompletedOnboarding: boolean;
   /** First launch / fresh start date (YYYY-MM-DD); chain starts from here without pre-install broken links. */

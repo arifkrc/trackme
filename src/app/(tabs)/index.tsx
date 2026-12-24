@@ -81,7 +81,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     resetGoal,
     resetGoalsByPeriod,
   } = store;
-  const { setActiveModal } = useModalStore();
+  const { setActiveModal, openHabitModal } = useModalStore();
   const openGoalModal = useCallback(() => setActiveModal('goal'), [setActiveModal]);
 
   // Default: Haftalık (Weekly) chain view — pre-warm Monthly & Yearly SVGs in idle time
@@ -267,15 +267,35 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     [chainMode, selectedDate, today, triggerChainPull, triggerDaySlide]
   );
 
-  const panResponder = useMemo(
+  // Scoped swipe ONLY on the Chain period nav bar (< Önceki | ... | Sonraki >)
+  const chainNavPanResponder = useMemo(
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponder: (_evt, gesture) =>
-          Math.abs(gesture.dx) > 22 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderRelease: (_evt, gesture) => {
-          if (gesture.dx < -45) {
+          if (gesture.dx < -32) {
+            stepChainPeriod(1);
+          } else if (gesture.dx > 32) {
+            stepChainPeriod(-1);
+          }
+        },
+      }),
+    [stepChainPeriod]
+  );
+
+  // Scoped swipe ONLY on the Day nav bar (< Önceki | Bugün | Sonraki >); rest of screen swipes tabs via PagerView
+  const dayNavPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) =>
+          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderRelease: (_evt, gesture) => {
+          if (gesture.dx < -32) {
             goDayBy(1);
-          } else if (gesture.dx > 45) {
+          } else if (gesture.dx > 32) {
             goDayBy(-1);
           }
         },
@@ -333,6 +353,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
         stepState={stepState}
         palette={palette}
         onToggleHabit={handleHabitCardToggle}
+        onLongPressHabit={openHabitModal}
         onToggleExpand={handleToggleRoutineExpand}
         onToggleStep={handleHabitStepToggle}
       />
@@ -453,13 +474,14 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
           </View>
         </View>
 
-        {/* FULL-WIDTH PREV / NEXT CHAIN PERIOD NAVIGATION BAR (One-Handed UX) */}
+        {/* FULL-WIDTH PREV / NEXT CHAIN PERIOD NAVIGATION BAR (One-Handed UX + scoped swipe) */}
         <View
           style={[
             styles.bottomNavBar,
             cardShadow,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
+          {...chainNavPanResponder.panHandlers}
         >
           <Pressable
             onPress={() => stepChainPeriod(-1)}
@@ -509,16 +531,15 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
           </Pressable>
         </View>
 
-        {/* SWIPEABLE DAY VIEW: Prev / Selected / Next */}
+        {/* DAY VIEW: Prev / Selected / Next (swipe scoped to nav bar so rest of screen swipes tabs) */}
         <View
           style={[
             styles.card,
             cardShadow,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
-          {...panResponder.panHandlers}
         >
-          <View style={styles.dayNavRow}>
+          <View style={styles.dayNavRow} {...dayNavPanResponder.panHandlers}>
             <Pressable
               onPress={() => goDayBy(-1)}
               style={[
@@ -598,7 +619,9 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                 <Text style={[styles.sectionLabel, { color: palette.muted }]}>
                   {isFutureDay ? 'PLANLANANLAR' : 'YAPILACAKLAR'} ({todoHabits.length})
                 </Text>
-                <Text style={[styles.swipeHint, { color: palette.mutedLight }]}>← Kaydır →</Text>
+                <Text style={[styles.swipeHint, { color: palette.mutedLight }]}>
+                  Basılı tut: Düzenle
+                </Text>
               </View>
 
               {state.habits.length === 0 ? (

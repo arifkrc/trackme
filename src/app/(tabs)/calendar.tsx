@@ -1,5 +1,5 @@
 import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
@@ -353,6 +353,24 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     );
   }, []);
 
+  // Scoped swipe ONLY on the Month navigation bar (< Önceki Ay | Ay Yıl | Sonraki Ay >)
+  const monthNavPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) =>
+          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderRelease: (_evt, gesture) => {
+          if (gesture.dx < -32) {
+            goNextMonth();
+          } else if (gesture.dx > 32) {
+            goPrevMonth();
+          }
+        },
+      }),
+    [goNextMonth, goPrevMonth]
+  );
+
   const toggleCalendarMode = useCallback(() => {
     if (Platform.OS !== 'web') {
       Haptics.selectionAsync().catch(() => {});
@@ -532,13 +550,14 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
           </View>
         </View>
 
-        {/* FULL-WIDTH MONTH NAVIGATION BAR DIRECTLY BELOW CALENDAR */}
+        {/* FULL-WIDTH MONTH NAVIGATION BAR DIRECTLY BELOW CALENDAR (scoped swipe) */}
         <View
           style={[
             styles.bottomMonthBar,
             cardShadow,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
+          {...monthNavPanResponder.panHandlers}
         >
           <Pressable
             onPress={goPrevMonth}

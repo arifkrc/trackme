@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Keyboard,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,12 +16,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
+import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import { type AppContextValue, useModalStore } from '@/store/AppContext';
 import { getCardShadow, type ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import {
+  EXPENSE_CATEGORIES,
   getCategoryById,
   getCurrencyOption,
   type ExpenseCategoryId,
@@ -207,6 +210,8 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     deleteExpense,
     deleteRecurringPayment,
     toggleRecurringPaid,
+    setMonthlyBudget,
+    setCategoryBudget,
   } = store;
   const { openRecurringModal } = useModalStore();
 
@@ -214,6 +219,15 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   const [dayOffset, setDayOffset] = useState(0);
   const [showOverview, setShowOverview] = useState(false);
   const [monthExpensesExpanded, setMonthExpensesExpanded] = useState(false);
+  const [expenseSearch, setExpenseSearch] = useState('');
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<
+    ExpenseCategoryId | 'all'
+  >('all');
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+  const [monthlyBudgetInput, setMonthlyBudgetInput] = useState('');
+  const [catBudgetInputs, setCatBudgetInputs] = useState<
+    Partial<Record<ExpenseCategoryId, string>>
+  >({});
   const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({
     r_yt: true,
   });
@@ -421,12 +435,118 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     [period, selectedDate, today]
   );
 
-  const isMonthExpandable = period === 'month' && scopedExpenses.length > 5;
+  // Scoped swipe ONLY on Finance period nav bar (< Önceki | ... | Sonraki >)
+  const financeNavPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) =>
+          Math.abs(gesture.dx) > 16 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderRelease: (_evt, gesture) => {
+          if (gesture.dx < -32) {
+            stepPeriod(1);
+          } else if (gesture.dx > 32) {
+            stepPeriod(-1);
+          }
+        },
+      }),
+    [stepPeriod]
+  );
+
+  // Current month budget status & >=80% / >=100% soft warnings
+  const currentMonthExpenses = useMemo(
+    () => expensesByMonth.get(currentMonthKey) ?? [],
+    [expensesByMonth, currentMonthKey]
+  );
+  const currentMonthTotal = useMemo(
+    () => currentMonthExpenses.reduce((s, e) => s + e.amount, 0),
+    [currentMonthExpenses]
+  );
+  const budgetStatus = useMemo(() => {
+    const monthlyLimit = state.monthlyBudget ?? 0;
+    const monthlyPct =
+      monthlyLimit > 0 ? Math.round((currentMonthTotal / monthlyLimit) * 100) : 0;
+
+    const catBudgets = state.categoryBudgets ?? {};
+    const catSpendMap = new Map<ExpenseCategoryId, number>();
+    for (let i = 0; i < currentMonthExpenses.length; i += 1) {
+      const e = currentMonthExpenses[i];
+      catSpendMap.set(e.category, (catSpendMap.get(e.category) ?? 0) + e.amount);
+    }
+
+    const catAlerts: {
+      catId: ExpenseCategoryId;
+      label: string;
+      spent: number;
+      limit: number;
+      pct: number;
+    }[] = [];
+    for (const cat of EXPENSE_CATEGORIES) {
+      const lim = catBudgets[cat.id];
+      if (!lim || lim <= 0) continue;
+      const spent = catSpendMap.get(cat.id) ?? 0;
+      const pct = Math.round((spent / lim) * 100);
+      if (pct >= 80) {
+        catAlerts.push({ catId: cat.id, label: cat.label, spent, limit: lim, pct });
+      }
+    }
+    catAlerts.sort((a, b) => b.pct - a.pct);
+
+    const hasAnyLimit =
+      monthlyLimit > 0 ||
+      Object.values(catBudgets).some((v) => typeof v === 'number' && v > 0);
+    return { monthlyLimit, monthlyPct, catAlerts, hasAnyLimit };
+  }, [state.monthlyBudget, state.categoryBudgets, currentMonthTotal, currentMonthExpenses]);
+
+  const openBudgetModal = useCallback(() => {
+    setMonthlyBudgetInput(state.monthlyBudget ? String(state.monthlyBudget) : '');
+    const nextCats: Partial<Record<ExpenseCategoryId, string>> = {};
+    const saved = state.categoryBudgets ?? {};
+    for (const cat of EXPENSE_CATEGORIES) {
+      if (saved[cat.id]) nextCats[cat.id] = String(saved[cat.id]);
+    }
+    setCatBudgetInputs(nextCats);
+    setBudgetModalOpen(true);
+  }, [state.monthlyBudget, state.categoryBudgets]);
+
+  const handleSaveBudgets = useCallback(() => {
+    const parsedMonthly = Number(monthlyBudgetInput.replace(/[^0-9]/g, ''));
+    setMonthlyBudget(parsedMonthly > 0 ? parsedMonthly : undefined);
+    for (const cat of EXPENSE_CATEGORIES) {
+      const raw = catBudgetInputs[cat.id] ?? '';
+      const parsed = Number(raw.replace(/[^0-9]/g, ''));
+      setCategoryBudget(cat.id, parsed > 0 ? parsed : undefined);
+    }
+    setBudgetModalOpen(false);
+  }, [monthlyBudgetInput, catBudgetInputs, setMonthlyBudget, setCategoryBudget]);
+
+  // Month view search & category filter
+  const isMonthFilterActive =
+    period === 'month' &&
+    (expenseSearch.trim().length > 0 || selectedCategoryFilter !== 'all');
+
+  const filteredScopedExpenses = useMemo(() => {
+    if (period !== 'month') return scopedExpenses;
+    const q = expenseSearch.trim().toLowerCase();
+    return scopedExpenses.filter((ex) => {
+      if (selectedCategoryFilter !== 'all' && ex.category !== selectedCategoryFilter) {
+        return false;
+      }
+      if (q) {
+        const catLabel = getCategoryById(ex.category).label.toLowerCase();
+        return ex.title.toLowerCase().includes(q) || catLabel.includes(q);
+      }
+      return true;
+    });
+  }, [period, scopedExpenses, expenseSearch, selectedCategoryFilter]);
+
+  const isMonthExpandable =
+    period === 'month' && !isMonthFilterActive && filteredScopedExpenses.length > 5;
   const isMonthCollapsed = isMonthExpandable && !monthExpensesExpanded;
   const displayedExpenses = isMonthCollapsed
-    ? scopedExpenses.slice(0, 5)
-    : scopedExpenses;
-  const sixthFadeExpense = isMonthCollapsed ? scopedExpenses[5] : null;
+    ? filteredScopedExpenses.slice(0, 5)
+    : filteredScopedExpenses;
+  const sixthFadeExpense = isMonthCollapsed ? filteredScopedExpenses[5] : null;
   const fadeOverlayColors = useMemo<readonly [string, string, string]>(
     () =>
       palette.mode === 'dark'
@@ -466,30 +586,64 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               {periodSubtitle}
             </Text>
           </View>
-          <Pressable
-            onPress={() => setShowOverview((v) => !v)}
-            style={[
-              styles.overviewToggle,
-              {
-                backgroundColor: showOverview ? palette.blue : palette.blueSoft,
-                borderColor: showOverview ? palette.blue : palette.border,
-              },
-            ]}
-          >
-            <Ionicons
-              name="pie-chart-outline"
-              size={14}
-              color={showOverview ? '#FFFFFF' : palette.blue}
-            />
-            <Text
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={openBudgetModal}
               style={[
-                styles.overviewToggleText,
-                { color: showOverview ? '#FFFFFF' : palette.blue },
+                styles.overviewToggle,
+                {
+                  backgroundColor: budgetStatus.hasAnyLimit
+                    ? palette.emeraldBg
+                    : palette.surfaceSoft,
+                  borderColor: budgetStatus.hasAnyLimit
+                    ? palette.emeraldBorder
+                    : palette.border,
+                },
               ]}
             >
-              Genel Özet
-            </Text>
-          </Pressable>
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={14}
+                color={budgetStatus.hasAnyLimit ? palette.emerald : palette.inkSecondary}
+              />
+              <Text
+                style={[
+                  styles.overviewToggleText,
+                  {
+                    color: budgetStatus.hasAnyLimit
+                      ? palette.emerald
+                      : palette.inkSecondary,
+                  },
+                ]}
+              >
+                Limit
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setShowOverview((v) => !v)}
+              style={[
+                styles.overviewToggle,
+                {
+                  backgroundColor: showOverview ? palette.blue : palette.blueSoft,
+                  borderColor: showOverview ? palette.blue : palette.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name="pie-chart-outline"
+                size={14}
+                color={showOverview ? '#FFFFFF' : palette.blue}
+              />
+              <Text
+                style={[
+                  styles.overviewToggleText,
+                  { color: showOverview ? '#FFFFFF' : palette.blue },
+                ]}
+              >
+                Özet
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* TOP 1-ROW INCOME INPUT + COMPACT TOPLAM · KALAN STRIP (isolated memo) */}
@@ -502,6 +656,125 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           fmtMoney={fmtMoney}
           onAddIncome={addIncome}
         />
+
+        {/* MONTHLY & CATEGORY BUDGET PROGRESS / SOFT WARNING (>=80% amber, >=100% rose) */}
+        {(budgetStatus.monthlyLimit > 0 || budgetStatus.catAlerts.length > 0) && (
+          <Pressable
+            onPress={openBudgetModal}
+            style={[
+              styles.budgetBanner,
+              cardShadow,
+              {
+                backgroundColor:
+                  budgetStatus.monthlyPct >= 100
+                    ? palette.roseSoft
+                    : budgetStatus.monthlyPct >= 80
+                    ? palette.amberBg
+                    : palette.surface,
+                borderColor:
+                  budgetStatus.monthlyPct >= 100
+                    ? palette.rose
+                    : budgetStatus.monthlyPct >= 80
+                    ? palette.amberBorder
+                    : palette.border,
+              },
+            ]}
+          >
+            {budgetStatus.monthlyLimit > 0 && (
+              <View style={{ gap: 6 }}>
+                <View style={styles.budgetBannerTop}>
+                  <View style={styles.catBreakLeft}>
+                    <Ionicons
+                      name={
+                        budgetStatus.monthlyPct >= 80
+                          ? 'alert-circle'
+                          : 'shield-checkmark-outline'
+                      }
+                      size={15}
+                      color={
+                        budgetStatus.monthlyPct >= 100
+                          ? palette.rose
+                          : budgetStatus.monthlyPct >= 80
+                          ? palette.amberText
+                          : palette.emerald
+                      }
+                    />
+                    <Text style={[styles.budgetBannerTitle, { color: palette.ink }]}>
+                      Aylık Bütçe Limiti
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.budgetBannerPct,
+                      {
+                        color:
+                          budgetStatus.monthlyPct >= 100
+                            ? palette.rose
+                            : budgetStatus.monthlyPct >= 80
+                            ? palette.amberText
+                            : palette.blue,
+                      },
+                    ]}
+                  >
+                    {fmtMoney(currentMonthTotal)} / {fmtMoney(budgetStatus.monthlyLimit)} (%
+                    {budgetStatus.monthlyPct})
+                  </Text>
+                </View>
+                <View style={[styles.catBarTrack, { backgroundColor: palette.surfaceSoft }]}>
+                  <View
+                    style={[
+                      styles.catBarFill,
+                      {
+                        width: `${Math.min(100, budgetStatus.monthlyPct)}%`,
+                        backgroundColor:
+                          budgetStatus.monthlyPct >= 100
+                            ? palette.rose
+                            : budgetStatus.monthlyPct >= 80
+                            ? palette.amberText
+                            : palette.emerald,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
+
+            {budgetStatus.catAlerts.length > 0 && (
+              <View style={styles.catAlertsWrap}>
+                {budgetStatus.catAlerts.map((alert) => {
+                  const isOver = alert.pct >= 100;
+                  return (
+                    <View
+                      key={alert.catId}
+                      style={[
+                        styles.catAlertChip,
+                        {
+                          backgroundColor: isOver ? palette.roseSoft : palette.amberBg,
+                          borderColor: isOver ? palette.rose : palette.amberBorder,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="warning-outline"
+                        size={12}
+                        color={isOver ? palette.rose : palette.amberText}
+                      />
+                      <Text
+                        style={[
+                          styles.catAlertText,
+                          { color: isOver ? palette.rose : palette.amberText },
+                        ]}
+                      >
+                        {alert.label}: {fmtMoney(alert.spent)} / {fmtMoney(alert.limit)} (%
+                        {alert.pct})
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </Pressable>
+        )}
 
         {/* OPTIONAL GENERAL OVERVIEW (collapsible like iOS Screen Time summary) */}
         {showOverview && (
@@ -681,6 +954,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             cardShadow,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
+          {...financeNavPanResponder.panHandlers}
         >
           <Pressable
             onPress={() => stepPeriod(-1)}
@@ -880,7 +1154,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             </Text>
             <View style={styles.cardHeaderRight}>
               <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
-                {scopedExpenses.length} kayıt
+                {filteredScopedExpenses.length} kayıt
               </Text>
               {isMonthExpandable && (
                 <Pressable
@@ -908,7 +1182,98 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             </View>
           </View>
 
-          {scopedExpenses.length === 0 ? (
+          {/* Month View: Search & One-Tap Category Filter */}
+          {period === 'month' && scopedExpenses.length > 0 && (
+            <View style={styles.monthFilterBlock}>
+              <View
+                style={[
+                  styles.searchBox,
+                  {
+                    backgroundColor: palette.surfaceTint,
+                    borderColor: palette.border,
+                  },
+                ]}
+              >
+                <Ionicons name="search" size={15} color={palette.mutedLight} />
+                <TextInput
+                  value={expenseSearch}
+                  onChangeText={setExpenseSearch}
+                  placeholder="Harcama veya kategori ara..."
+                  placeholderTextColor={palette.mutedLight}
+                  style={[styles.searchInput, { color: palette.ink }]}
+                />
+                {expenseSearch.length > 0 && (
+                  <Pressable onPress={() => setExpenseSearch('')} hitSlop={8}>
+                    <Ionicons name="close-circle" size={16} color={palette.mutedLight} />
+                  </Pressable>
+                )}
+              </View>
+
+              <ScrollView
+                horizontal
+                nestedScrollEnabled
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterChipsRow}
+              >
+                <Pressable
+                  onPress={() => setSelectedCategoryFilter('all')}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor:
+                        selectedCategoryFilter === 'all' ? palette.blue : palette.surfaceSoft,
+                      borderColor:
+                        selectedCategoryFilter === 'all' ? palette.blue : palette.borderSoft,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      {
+                        color:
+                          selectedCategoryFilter === 'all' ? '#FFFFFF' : palette.inkSecondary,
+                      },
+                    ]}
+                  >
+                    Tümü
+                  </Text>
+                </Pressable>
+                {EXPENSE_CATEGORIES.map((cat) => {
+                  const active = selectedCategoryFilter === cat.id;
+                  return (
+                    <Pressable
+                      key={cat.id}
+                      onPress={() => setSelectedCategoryFilter(active ? 'all' : cat.id)}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? palette.blue : palette.surfaceSoft,
+                          borderColor: active ? palette.blue : palette.borderSoft,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={cat.icon}
+                        size={12}
+                        color={active ? '#FFFFFF' : palette.blue}
+                      />
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          { color: active ? '#FFFFFF' : palette.inkSecondary },
+                        ]}
+                      >
+                        {cat.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+
+          {filteredScopedExpenses.length === 0 ? (
             <View style={styles.emptyBox}>
               <Ionicons name="receipt-outline" size={24} color={palette.mutedLight} />
               <Text style={[styles.emptyText, { color: palette.muted }]}>
@@ -1333,6 +1698,100 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           )}
         </View>
       </ScrollView>
+
+      {/* Monthly & Category Budget Limits Modal */}
+      <SoftSheetModal
+        visible={budgetModalOpen}
+        onClose={() => setBudgetModalOpen(false)}
+      >
+        <View style={styles.budgetModalHeader}>
+          <Text style={[styles.cardTitle, { color: palette.ink }]}>Bütçe Limitleri</Text>
+          <Pressable
+            onPress={() => setBudgetModalOpen(false)}
+            style={[styles.budgetCloseBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+        <Text style={[styles.budgetModalSub, { color: palette.muted }]}>
+          Limitin %80&apos;ine ulaştığında yumuşak uyarı alırsın. Boş bırakılan limit kaldırılır.
+        </Text>
+
+        <Text style={[styles.budgetLabel, { color: palette.inkSecondary }]}>
+          Aylık Toplam Limit ({currencySymbol})
+        </Text>
+        <TextInput
+          value={monthlyBudgetInput}
+          onChangeText={(txt) => setMonthlyBudgetInput(txt.replace(/[^0-9]/g, ''))}
+          keyboardType="number-pad"
+          placeholder="Örn: 20000"
+          placeholderTextColor={palette.mutedLight}
+          style={[
+            styles.budgetInput,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.border,
+              color: palette.blue,
+            },
+          ]}
+        />
+
+        <Text style={[styles.budgetLabel, { color: palette.inkSecondary }]}>
+          Kategori Limitleri ({currencySymbol})
+        </Text>
+        <View style={styles.catBudgetList}>
+          {EXPENSE_CATEGORIES.map((cat) => (
+            <View
+              key={cat.id}
+              style={[
+                styles.catBudgetRow,
+                {
+                  backgroundColor: palette.surfaceTint,
+                  borderColor: palette.borderSoft,
+                },
+              ]}
+            >
+              <View style={styles.catBreakLeft}>
+                <Ionicons name={cat.icon} size={15} color={palette.blue} />
+                <Text style={[styles.catBudgetName, { color: palette.ink }]}>
+                  {cat.label}
+                </Text>
+              </View>
+              <TextInput
+                value={catBudgetInputs[cat.id] ?? ''}
+                onChangeText={(txt) =>
+                  setCatBudgetInputs((prev) => ({
+                    ...prev,
+                    [cat.id]: txt.replace(/[^0-9]/g, ''),
+                  }))
+                }
+                keyboardType="number-pad"
+                placeholder="Limitsiz"
+                placeholderTextColor={palette.mutedLight}
+                style={[
+                  styles.catBudgetInput,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.border,
+                    color: palette.ink,
+                  },
+                ]}
+              />
+            </View>
+          ))}
+        </View>
+
+        <Pressable
+          onPress={handleSaveBudgets}
+          style={({ pressed }) => [
+            styles.budgetSaveBtn,
+            { backgroundColor: palette.blue },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.budgetSaveText}>Limitleri Kaydet</Text>
+        </Pressable>
+      </SoftSheetModal>
     </LinearGradient>
   );
 });
@@ -1355,6 +1814,162 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  budgetBanner: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 8,
+  },
+  budgetBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  budgetBannerTitle: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+  },
+  budgetBannerPct: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyBold,
+    fontVariant: ['tabular-nums'],
+  },
+  catAlertsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  catAlertChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  catAlertText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
+    fontVariant: ['tabular-nums'],
+  },
+  monthFilterBlock: {
+    gap: 8,
+    marginBottom: 10,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: FONTS.bodyMedium,
+    paddingVertical: 0,
+  },
+  filterChipsRow: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  filterChipText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+    includeFontPadding: false,
+  },
+  budgetModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  budgetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  budgetModalSub: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyRegular,
+    lineHeight: 17,
+    marginBottom: 12,
+  },
+  budgetLabel: {
+    fontSize: 12,
+    fontFamily: FONTS.bodySemiBold,
+    marginBottom: 6,
+  },
+  budgetInput: {
+    borderWidth: 1,
+    borderRadius: 15,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 17,
+    fontFamily: FONTS.displayBold,
+    fontVariant: ['tabular-nums'],
+    marginBottom: 12,
+  },
+  catBudgetList: {
+    gap: 7,
+    marginBottom: 14,
+  },
+  catBudgetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    gap: 8,
+  },
+  catBudgetName: {
+    fontSize: 13,
+    fontFamily: FONTS.bodySemiBold,
+  },
+  catBudgetInput: {
+    width: 96,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    textAlign: 'right',
+    fontSize: 13,
+    fontFamily: FONTS.bodyBold,
+    fontVariant: ['tabular-nums'],
+  },
+  budgetSaveBtn: {
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  budgetSaveText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontFamily: FONTS.bodyBold,
   },
   screenTitle: {
     fontSize: 27,

@@ -270,6 +270,8 @@ export type ActiveModalType =
 interface ModalContextValue {
   activeModal: ActiveModalType;
   setActiveModal: (modal: ActiveModalType) => void;
+  editingHabitId: string | null;
+  openHabitModal: (editingId?: string) => void;
   editingRecurringId: string | null;
   prefillParentTitle: string;
   openRecurringModal: (opts?: { editingId?: string; parentTitle?: string }) => void;
@@ -313,6 +315,14 @@ export interface AppContextValue {
     tag?: string;
     steps?: string[];
   }) => void;
+  updateHabit: (params: {
+    id: string;
+    title: string;
+    type: HabitType;
+    frequency?: HabitFrequency;
+    intervalDays?: number;
+    steps?: string[];
+  }) => void;
   deleteHabit: (habitId: string) => void;
   addGoal: (params: { title: string; period: GoalPeriod; target: number; unit: string }) => void;
   incrementGoal: (goalId: string) => void;
@@ -351,6 +361,8 @@ export interface AppContextValue {
   }) => void;
   toggleRecurringPaid: (recurringId: string, monthKey: string, dateKey?: string) => void;
   deleteRecurringPayment: (recurringId: string) => void;
+  setMonthlyBudget: (amount: number | undefined) => void;
+  setCategoryBudget: (category: ExpenseCategoryId, amount: number | undefined) => void;
   addPaymentGroup: (name: string) => void;
   deletePaymentGroup: (name: string) => void;
   addReminder: (params: { label: string; time: string }) => void;
@@ -394,15 +406,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLastAddedId((curr) => (curr === id ? null : curr));
     }, 850);
   }, []);
+  const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
   const [editingRecurringId, setEditingRecurringId] = useState<string | null>(null);
   const [prefillParentTitle, setPrefillParentTitle] = useState('');
 
   const setActiveModal = useCallback((modal: ActiveModalType) => {
     setActiveModalRaw(modal);
+    if (modal !== 'habit') {
+      setEditingHabitId(null);
+    }
     if (modal !== 'recurring') {
       setEditingRecurringId(null);
       setPrefillParentTitle('');
     }
+  }, []);
+
+  const openHabitModal = useCallback((editingId?: string) => {
+    setEditingHabitId(editingId ?? null);
+    setActiveModalRaw('habit');
   }, []);
 
   const openRecurringModal = useCallback(
@@ -418,11 +439,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => ({
       activeModal,
       setActiveModal,
+      editingHabitId,
+      openHabitModal,
       editingRecurringId,
       prefillParentTitle,
       openRecurringModal,
     }),
-    [activeModal, setActiveModal, editingRecurringId, prefillParentTitle, openRecurringModal]
+    [
+      activeModal,
+      setActiveModal,
+      editingHabitId,
+      openHabitModal,
+      editingRecurringId,
+      prefillParentTitle,
+      openRecurringModal,
+    ]
   );
 
   const palette = useMemo(() => getPalette(state.themeMode), [state.themeMode]);
@@ -495,6 +526,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.expenses !== s.expenses ||
       prevCore.recurringPayments !== s.recurringPayments ||
       prevCore.paymentGroups !== s.paymentGroups ||
+      prevCore.monthlyBudget !== s.monthlyBudget ||
+      prevCore.categoryBudgets !== s.categoryBudgets ||
       prevCore.userName !== s.userName ||
       prevCore.hasCompletedOnboarding !== s.hasCompletedOnboarding ||
       prevCore.installedAt !== s.installedAt ||
@@ -790,6 +823,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
     },
     [markJustAdded]
+  );
+
+  const updateHabit = useCallback(
+    (params: {
+      id: string;
+      title: string;
+      type: HabitType;
+      frequency?: HabitFrequency;
+      intervalDays?: number;
+      steps?: string[];
+    }) => {
+      const title = params.title.trim();
+      if (!title) return;
+      triggerHaptic('success');
+      const frequency: HabitFrequency = params.frequency ?? 'daily';
+      const clampedInterval =
+        frequency === 'daily'
+          ? Math.max(1, Math.min(365, Math.round(Number(params.intervalDays) || 1)))
+          : 1;
+      const todayKey = toDateKey(getTodayDate());
+
+      setState((prev) => ({
+        ...prev,
+        habits: prev.habits.map((h) => {
+          if (h.id !== params.id) return h;
+          return {
+            ...h,
+            title,
+            type: params.type,
+            frequency,
+            intervalDays: clampedInterval > 1 ? clampedInterval : undefined,
+            startDate:
+              clampedInterval > 1 ? h.startDate ?? h.createdAt ?? todayKey : undefined,
+            tag:
+              frequency === 'weekly'
+                ? 'Haftalık'
+                : frequency === 'monthly'
+                ? 'Aylık'
+                : params.type === 'routine'
+                ? 'Rutin'
+                : 'Günlük',
+            color: params.type === 'routine' ? '#2563EB' : '#007AFF',
+            steps:
+              params.type === 'routine'
+                ? params.steps && params.steps.length > 0
+                  ? params.steps
+                  : ['1. Adım', '2. Adım']
+                : undefined,
+          };
+        }),
+      }));
+    },
+    []
   );
 
   const deleteHabit = useCallback((habitId: string) => {
@@ -1229,6 +1315,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const setMonthlyBudget = useCallback((amount: number | undefined) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      monthlyBudget: amount && amount > 0 ? Math.round(amount) : undefined,
+    }));
+  }, []);
+
+  const setCategoryBudget = useCallback(
+    (category: ExpenseCategoryId, amount: number | undefined) => {
+      triggerHaptic('light');
+      setState((prev) => {
+        const next = { ...(prev.categoryBudgets ?? {}) };
+        if (amount && amount > 0) {
+          next[category] = Math.round(amount);
+        } else {
+          delete next[category];
+        }
+        return {
+          ...prev,
+          categoryBudgets: next,
+        };
+      });
+    },
+    []
+  );
+
   const addPaymentGroup = useCallback((name: string) => {
     const clean = name.trim();
     if (!clean) return;
@@ -1345,6 +1458,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleHabitCompletion,
       toggleRoutineStep,
       addHabit,
+      updateHabit,
       deleteHabit,
       addGoal,
       incrementGoal,
@@ -1359,6 +1473,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateRecurringPayment,
       toggleRecurringPaid,
       deleteRecurringPayment,
+      setMonthlyBudget,
+      setCategoryBudget,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,
@@ -1379,6 +1495,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleHabitCompletion,
       toggleRoutineStep,
       addHabit,
+      updateHabit,
       deleteHabit,
       addGoal,
       incrementGoal,
@@ -1393,6 +1510,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateRecurringPayment,
       toggleRecurringPaid,
       deleteRecurringPayment,
+      setMonthlyBudget,
+      setCategoryBudget,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,
@@ -1410,6 +1529,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleHabitCompletion,
       toggleRoutineStep,
       addHabit,
+      updateHabit,
       deleteHabit,
       addGoal,
       incrementGoal,
@@ -1424,6 +1544,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateRecurringPayment,
       toggleRecurringPaid,
       deleteRecurringPayment,
+      setMonthlyBudget,
+      setCategoryBudget,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,
@@ -1438,6 +1560,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleHabitCompletion,
       toggleRoutineStep,
       addHabit,
+      updateHabit,
       deleteHabit,
       addGoal,
       incrementGoal,
@@ -1452,6 +1575,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateRecurringPayment,
       toggleRecurringPaid,
       deleteRecurringPayment,
+      setMonthlyBudget,
+      setCategoryBudget,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,

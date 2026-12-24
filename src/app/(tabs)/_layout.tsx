@@ -80,14 +80,21 @@ function GlobalModalsOverlay() {
   const { palette } = useTheme();
   const {
     addHabit,
+    updateHabit,
+    deleteHabit,
     addGoal,
     addExpense,
     addRecurringPayment,
     updateRecurringPayment,
     deleteRecurringPayment,
   } = useAppActions();
-  const { activeModal, setActiveModal, editingRecurringId, prefillParentTitle } =
-    useModalStore();
+  const {
+    activeModal,
+    setActiveModal,
+    editingHabitId,
+    editingRecurringId,
+    prefillParentTitle,
+  } = useModalStore();
 
   const isQuickMenuOpen =
     activeModal === 'quickMenuHabits' ||
@@ -271,8 +278,11 @@ function GlobalModalsOverlay() {
 
       <AddHabitModal
         visible={activeModal === 'habit'}
+        editingId={editingHabitId}
         onClose={closeModal}
         onSubmit={addHabit}
+        onUpdate={updateHabit}
+        onDelete={deleteHabit}
       />
       <AddGoalModal
         visible={activeModal === 'goal'}

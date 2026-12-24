@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { startTransition, useEffect, useRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Switch,
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Haptics from 'expo-haptics';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useTheme } from '@/store/AppContext';
@@ -32,25 +35,52 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseCategoryId>('market');
   const [alsoRecurring, setAlsoRecurring] = useState(false);
+  const [addedToast, setAddedToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const handleClose = () => {
+    setAddedToast(null);
+    onClose();
+  };
 
   const handleSave = () => {
     const amount = Number(amountRaw.replace(/[^0-9.]/g, ''));
     const trimmed = title.trim();
     if (!amount || amount <= 0 || !trimmed) return;
-    onSubmit({ amount, title: trimmed, category, alsoRecurring });
+
+    // 0ms instant multi-add: keep modal & keyboard open, clear inputs, show confirmation pill
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
     setAmountRaw('');
     setTitle('');
-    setCategory('market');
     setAlsoRecurring(false);
-    onClose();
+    setAddedToast(trimmed);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setAddedToast(null);
+    }, 1250);
+
+    const payload = { amount, title: trimmed, category, alsoRecurring };
+    requestAnimationFrame(() => {
+      startTransition(() => {
+        onSubmit(payload);
+      });
+    });
   };
 
   return (
-    <SoftSheetModal visible={visible} onClose={onClose}>
+    <SoftSheetModal visible={visible} onClose={handleClose}>
       <View style={styles.header}>
           <Text style={[styles.title, { color: palette.ink }]}>Harcama Ekle</Text>
           <Pressable
-            onPress={onClose}
+            onPress={handleClose}
             style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
           >
             <Ionicons name="close" size={18} color={palette.muted} />
@@ -149,6 +179,25 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
             thumbColor="#FFFFFF"
           />
         </View>
+
+        {addedToast !== null && (
+          <Animated.View
+            entering={FadeInUp.duration(180)}
+            exiting={FadeOutUp.duration(180)}
+            style={[
+              styles.toastPill,
+              {
+                backgroundColor: palette.emeraldBg,
+                borderColor: palette.emeraldBorder,
+              },
+            ]}
+          >
+            <Ionicons name="checkmark-circle" size={15} color={palette.emerald} />
+            <Text numberOfLines={1} style={[styles.toastText, { color: palette.emerald }]}>
+              “{addedToast}” eklendi
+            </Text>
+          </Animated.View>
+        )}
 
         <Pressable
           onPress={handleSave}
@@ -252,6 +301,23 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
+  },
+  toastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginBottom: 8,
+  },
+  toastText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+    flexShrink: 1,
   },
   submitText: {
     color: '#FFFFFF',

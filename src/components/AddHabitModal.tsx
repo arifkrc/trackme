@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
@@ -7,12 +7,13 @@ import * as Haptics from 'expo-haptics';
 
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
-import { useTheme } from '@/store/AppContext';
+import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import type { HabitFrequency, HabitType } from '@/types/app';
 
 interface AddHabitModalProps {
   visible: boolean;
+  editingId?: string | null;
   onClose: () => void;
   onSubmit: (params: {
     title: string;
@@ -22,6 +23,15 @@ interface AddHabitModalProps {
     backfillPast?: boolean;
     steps?: string[];
   }) => void;
+  onUpdate?: (params: {
+    id: string;
+    title: string;
+    type: HabitType;
+    frequency: HabitFrequency;
+    intervalDays?: number;
+    steps?: string[];
+  }) => void;
+  onDelete?: (habitId: string) => void;
 }
 
 const TYPE_OPTIONS: { id: HabitType; label: string }[] = [
@@ -35,16 +45,53 @@ const FREQ_OPTIONS: { id: HabitFrequency; label: string }[] = [
   { id: 'monthly', label: 'Aylık' },
 ];
 
-function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) {
+function AddHabitModalInner({
+  visible,
+  editingId,
+  onClose,
+  onSubmit,
+  onUpdate,
+  onDelete,
+}: AddHabitModalProps) {
   const { palette } = useTheme();
-  const [type, setType] = useState<HabitType>('habit');
-  const [frequency, setFrequency] = useState<HabitFrequency>('daily');
-  const [intervalRaw, setIntervalRaw] = useState('1');
-  const [title, setTitle] = useState('');
-  const [stepsRaw, setStepsRaw] = useState('');
+  const habits = useAppSelector((s) => s.state.habits);
+  const editingHabit = useMemo(
+    () => (editingId ? habits.find((h) => h.id === editingId) ?? null : null),
+    [editingId, habits]
+  );
+
+  const [typeOverride, setTypeOverride] = useState<HabitType | null>(null);
+  const [freqOverride, setFreqOverride] = useState<HabitFrequency | null>(null);
+  const [intervalOverride, setIntervalOverride] = useState<string | null>(null);
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
+  const [stepsOverride, setStepsOverride] = useState<string | null>(null);
   const [backfillPast, setBackfillPast] = useState(false);
   const [addedToast, setAddedToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const type: HabitType = typeOverride ?? (editingHabit ? editingHabit.type : 'habit');
+  const frequency: HabitFrequency =
+    freqOverride ?? (editingHabit?.frequency ?? 'daily');
+  const intervalRaw =
+    intervalOverride ?? String(editingHabit?.intervalDays ?? 1);
+  const title = titleOverride ?? (editingHabit ? editingHabit.title : '');
+  const stepsRaw =
+    stepsOverride ??
+    (editingHabit?.steps ? editingHabit.steps.join(', ') : '');
+
+  const clearOverrides = () => {
+    setTypeOverride(null);
+    setFreqOverride(null);
+    setIntervalOverride(null);
+    setTitleOverride(null);
+    setStepsOverride(null);
+  };
+
+  const handleClose = () => {
+    clearOverrides();
+    setAddedToast(null);
+    onClose();
+  };
 
   useEffect(() => {
     return () => {
@@ -56,17 +103,17 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
 
   const stepInterval = (delta: number) => {
     const next = Math.max(1, Math.min(365, parsedInterval + delta));
-    setIntervalRaw(String(next));
+    setIntervalOverride(String(next));
   };
 
   const handleIntervalChange = (txt: string) => {
     const digits = txt.replace(/\D/g, '').slice(0, 3);
     if (!digits) {
-      setIntervalRaw('');
+      setIntervalOverride('');
       return;
     }
     const num = parseInt(digits, 10);
-    setIntervalRaw(String(Math.min(365, num)));
+    setIntervalOverride(String(Math.min(365, num)));
   };
 
   const handleSave = () => {
@@ -80,12 +127,26 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
             .filter(Boolean)
         : undefined;
 
+    if (editingHabit && onUpdate) {
+      onUpdate({
+        id: editingHabit.id,
+        title: trimmed,
+        type,
+        frequency,
+        intervalDays: frequency === 'daily' ? parsedInterval : undefined,
+        steps,
+      });
+      clearOverrides();
+      onClose();
+      return;
+    }
+
     // 0ms instant UI response: haptic + clear input + confirmation pill (keep modal & keyboard open for multi-add)
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    setTitle('');
-    setStepsRaw('');
+    setTitleOverride('');
+    setStepsOverride('');
     setAddedToast(trimmed);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
@@ -109,12 +170,21 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
     });
   };
 
+  const handleDelete = () => {
+    if (!editingHabit || !onDelete) return;
+    onDelete(editingHabit.id);
+    clearOverrides();
+    onClose();
+  };
+
   return (
-    <SoftSheetModal visible={visible} onClose={onClose}>
+    <SoftSheetModal visible={visible} onClose={handleClose}>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: palette.ink }]}>Yeni Alışkanlık / Rutin</Text>
+        <Text style={[styles.title, { color: palette.ink }]}>
+          {editingHabit ? 'Alışkanlık / Rutini Düzenle' : 'Yeni Alışkanlık / Rutin'}
+        </Text>
         <Pressable
-          onPress={onClose}
+          onPress={handleClose}
           style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
         >
           <Ionicons name="close" size={18} color={palette.muted} />
@@ -125,7 +195,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       <SoftSegmentedControl
         options={TYPE_OPTIONS}
         value={type}
-        onChange={setType}
+        onChange={setTypeOverride}
         fontSize={12.5}
         verticalPadding={8.5}
         style={styles.segmentWrap}
@@ -136,7 +206,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       <SoftSegmentedControl
         options={FREQ_OPTIONS}
         value={frequency}
-        onChange={setFrequency}
+        onChange={setFreqOverride}
         fontSize={12.5}
         verticalPadding={8.5}
         style={styles.segmentWrap}
@@ -182,7 +252,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
             <TextInput
               value={intervalRaw}
               onChangeText={handleIntervalChange}
-              onBlur={() => setIntervalRaw(String(parsedInterval))}
+              onBlur={() => setIntervalOverride(String(parsedInterval))}
               keyboardType="number-pad"
               maxLength={3}
               selectTextOnFocus
@@ -224,7 +294,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       <Text style={[styles.label, { color: palette.inkSecondary }]}>Adı</Text>
       <TextInput
         value={title}
-        onChangeText={setTitle}
+        onChangeText={setTitleOverride}
         returnKeyType="done"
         submitBehavior="submit"
         onSubmitEditing={handleSave}
@@ -255,7 +325,7 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
           </Text>
           <TextInput
             value={stepsRaw}
-            onChangeText={setStepsRaw}
+            onChangeText={setStepsOverride}
             placeholder="Telefonu bırak, Kitap oku, Esneme yap"
             placeholderTextColor={palette.mutedLight}
             style={[
@@ -270,40 +340,42 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
         </>
       )}
 
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: backfillPast }}
-        onPress={() => setBackfillPast((v) => !v)}
-        style={[
-          styles.backfillRow,
-          {
-            backgroundColor: backfillPast ? palette.emeraldBg : palette.surfaceTint,
-            borderColor: backfillPast ? palette.emeraldBorder : palette.border,
-          },
-        ]}
-      >
-        <View
+      {!editingHabit && (
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: backfillPast }}
+          onPress={() => setBackfillPast((v) => !v)}
           style={[
-            styles.backfillCheck,
+            styles.backfillRow,
             {
-              backgroundColor: backfillPast ? palette.emerald : 'transparent',
-              borderColor: backfillPast ? palette.emerald : palette.mutedLight,
+              backgroundColor: backfillPast ? palette.emeraldBg : palette.surfaceTint,
+              borderColor: backfillPast ? palette.emeraldBorder : palette.border,
             },
           ]}
         >
-          {backfillPast && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.backfillTitle, { color: palette.ink }]}>
-            Geçmiş günlere de eklensin ve onaylansın mı?
-          </Text>
-          <Text style={[styles.backfillSub, { color: palette.muted }]}>
-            {backfillPast
-              ? 'Başlangıç tarihinden bugüne kadar tamamlandı işaretlenir.'
-              : 'Kapalıysa bugünden başlar; geçmiş günler eksik gözükmez.'}
-          </Text>
-        </View>
-      </Pressable>
+          <View
+            style={[
+              styles.backfillCheck,
+              {
+                backgroundColor: backfillPast ? palette.emerald : 'transparent',
+                borderColor: backfillPast ? palette.emerald : palette.mutedLight,
+              },
+            ]}
+          >
+            {backfillPast && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.backfillTitle, { color: palette.ink }]}>
+              Geçmiş günlere de eklensin ve onaylansın mı?
+            </Text>
+            <Text style={[styles.backfillSub, { color: palette.muted }]}>
+              {backfillPast
+                ? 'Başlangıç tarihinden bugüne kadar tamamlandı işaretlenir.'
+                : 'Kapalıysa bugünden başlar; geçmiş günler eksik gözükmez.'}
+            </Text>
+          </View>
+        </Pressable>
+      )}
 
       {addedToast !== null && (
         <Animated.View
@@ -324,16 +396,45 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
         </Animated.View>
       )}
 
-      <Pressable
-        onPress={handleSave}
-        style={({ pressed }) => [
-          styles.submitBtn,
-          { backgroundColor: palette.blue },
-          pressed && styles.pressed,
-        ]}
-      >
-        <Text style={styles.submitText}>Zincire Ekle</Text>
-      </Pressable>
+      {editingHabit ? (
+        <View style={styles.editActionRow}>
+          <Pressable
+            onPress={handleDelete}
+            style={({ pressed }) => [
+              styles.deleteHabitBtn,
+              {
+                backgroundColor: palette.roseSoft,
+                borderColor: palette.rose,
+              },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="trash-outline" size={16} color={palette.rose} />
+            <Text style={[styles.deleteHabitText, { color: palette.rose }]}>Sil</Text>
+          </Pressable>
+          <Pressable
+            onPress={handleSave}
+            style={({ pressed }) => [
+              styles.submitBtn,
+              { flex: 1, marginTop: 0, backgroundColor: palette.blue },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.submitText}>Güncelle</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Pressable
+          onPress={handleSave}
+          style={({ pressed }) => [
+            styles.submitBtn,
+            { backgroundColor: palette.blue },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.submitText}>Zincire Ekle</Text>
+        </Pressable>
+      )}
     </SoftSheetModal>
   );
 }
@@ -495,5 +596,26 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.88,
+  },
+  editActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  deleteHabitBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  deleteHabitText: {
+    fontSize: 14,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
 });
