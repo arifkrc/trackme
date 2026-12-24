@@ -328,9 +328,6 @@ export default function TabLayout() {
         activeIndexRef.current = nextIdx;
         setActiveIndex(nextIdx);
         setActiveModal('none');
-        if (Platform.OS !== 'web') {
-          Haptics.selectionAsync().catch(() => {});
-        }
       }
     },
     [scrollProgress, setActiveModal]

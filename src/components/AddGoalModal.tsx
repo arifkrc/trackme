@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { startTransition, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Haptics from 'expo-haptics';
 
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
@@ -34,11 +36,20 @@ function AddGoalModalInner({
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('10');
   const [unit, setUnit] = useState('adet');
+  const [addedToast, setAddedToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const period = periodOverride ?? defaultPeriod;
 
   const handleClose = () => {
     setPeriodOverride(null);
+    setAddedToast(null);
     onClose();
   };
 
@@ -46,12 +57,30 @@ function AddGoalModalInner({
     const trimmed = title.trim();
     const numTarget = Number(target.replace(/[^0-9]/g, '')) || 1;
     if (!trimmed) return;
-    onSubmit({ title: trimmed, period, target: numTarget, unit: unit.trim() || 'adet' });
+
+    // Keep modal & keyboard open for effortless multi-goal entry
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
     setTitle('');
-    setTarget('10');
-    setUnit('adet');
-    setPeriodOverride(null);
-    onClose();
+    setAddedToast(trimmed);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setAddedToast(null);
+    }, 1250);
+
+    const payload = {
+      title: trimmed,
+      period,
+      target: numTarget,
+      unit: unit.trim() || 'adet',
+    };
+
+    requestAnimationFrame(() => {
+      startTransition(() => {
+        onSubmit(payload);
+      });
+    });
   };
 
   return (
@@ -129,6 +158,25 @@ function AddGoalModalInner({
         </View>
       </View>
 
+      {addedToast !== null && (
+        <Animated.View
+          entering={FadeInUp.duration(180)}
+          exiting={FadeOutUp.duration(180)}
+          style={[
+            styles.toastPill,
+            {
+              backgroundColor: palette.emeraldBg,
+              borderColor: palette.emeraldBorder,
+            },
+          ]}
+        >
+          <Ionicons name="checkmark-circle" size={15} color={palette.emerald} />
+          <Text numberOfLines={1} style={[styles.toastText, { color: palette.emerald }]}>
+            “{addedToast}” eklendi
+          </Text>
+        </Animated.View>
+      )}
+
       <Pressable
         onPress={handleSave}
         style={({ pressed }) => [
@@ -192,6 +240,23 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 4,
+  },
+  toastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginBottom: 8,
+  },
+  toastText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+    flexShrink: 1,
   },
   submitText: {
     color: '#FFFFFF',

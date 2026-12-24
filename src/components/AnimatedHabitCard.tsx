@@ -1,14 +1,14 @@
-import React, { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   FadeInDown,
   LinearTransition,
   useAnimatedStyle,
   useSharedValue,
-  withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 
 import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
 import { AppText as Text } from '@/components/AppText';
@@ -22,13 +22,16 @@ import {
   getIntervalLabelTR,
 } from '@/utils/habitVisibility';
 
-export const HABIT_LAYOUT_TRANSITION = LinearTransition.duration(280).easing(
+export const HABIT_LAYOUT_TRANSITION = LinearTransition.duration(300).easing(
   Easing.bezier(0.22, 1, 0.36, 1)
 );
 
 const HABIT_ENTERING = FadeInDown.duration(250).easing(
   Easing.bezier(0.22, 1, 0.36, 1)
 );
+
+const FOCUS_PHASE_MS = 120;
+const SETTLE_PHASE_MS = 320;
 
 interface AnimatedHabitCardProps {
   habit: HabitItem;
@@ -45,10 +48,11 @@ interface AnimatedHabitCardProps {
 }
 
 /**
- * 120Hz Reanimated UI-thread Habit Card:
- * - Zero JS setTimeout, zero unmount/remount between Yapılacaklar & Yapılanlar!
- * - LinearTransition glides the exact same native view smoothly to its new slot on the UI thread
- *   while every sibling glides smoothly out of the way.
+ * 2-Stage Layered 120Hz Reanimated Habit Card:
+ * - Stage 1 (0-120ms, pure UI thread): instant checkmark fill + subtle focus scale (1 -> 1.025) + haptic
+ * - Stage 2 (layered glide via zIndex + Android elevation + LinearTransition):
+ *   * Completing (Todo -> Done): drops to zIndex: 0, scale: 0.97, opacity: 0.85 -> glides BEHIND sibling cards (zIndex: 2)
+ *   * Uncompleting (Done -> Todo): lifts to zIndex: 20, elevation: 6, scale: 1.03 -> glides OVER sibling cards
  */
 function AnimatedHabitCardInner({
   habit,
@@ -62,21 +66,101 @@ function AnimatedHabitCardInner({
   onToggleExpand,
   onToggleStep,
 }: AnimatedHabitCardProps) {
-  const prevDoneRef = useRef(isDone);
-  const pulseScale = useSharedValue(1);
+  const [optimisticDone, setOptimisticDone] = useState<boolean | null>(null);
+  const [layerState, setLayerState] = useState<'idle' | 'behind' | 'over'>('idle');
+  const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cardScale = useSharedValue(1);
+  const cardOpacity = useSharedValue(1);
+
+  // Sync optimistic check when global state catches up
+  const displayDone = optimisticDone !== null ? optimisticDone : isDone;
+  if (optimisticDone !== null && optimisticDone === isDone) {
+    setOptimisticDone(null);
+  }
 
   useEffect(() => {
-    if (prevDoneRef.current !== isDone) {
-      prevDoneRef.current = isDone;
-      pulseScale.value = withSequence(
-        withTiming(1.018, { duration: 100, easing: Easing.out(Easing.quad) }),
-        withTiming(1, { duration: 180, easing: Easing.bezier(0.22, 1, 0.36, 1) })
-      );
+    return () => {
+      if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    };
+  }, []);
+
+  const handleCheckboxPress = () => {
+    if (isFutureDay) return;
+    if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+
+    const nextDone = !displayDone;
+    setOptimisticDone(nextDone);
+
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(
+        nextDone ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Soft
+      ).catch(() => {});
     }
-  }, [isDone, pulseScale]);
+
+    // Stage 1 (0-120ms): pure UI-thread focus & instant checkmark fill before reordering
+    cardScale.set(
+      withTiming(1.025, {
+        duration: 110,
+        easing: Easing.out(Easing.quad),
+      })
+    );
+
+    stageTimerRef.current = setTimeout(() => {
+      // Stage 2: Layered zIndex/elevation separation + LinearTransition reorder
+      if (nextDone) {
+        // Completing: glide BEHIND stationary cards (zIndex: 0 vs 2)
+        setLayerState('behind');
+        cardScale.set(
+          withTiming(0.97, {
+            duration: 180,
+            easing: Easing.out(Easing.cubic),
+          })
+        );
+        cardOpacity.set(
+          withTiming(0.85, {
+            duration: 180,
+            easing: Easing.out(Easing.quad),
+          })
+        );
+      } else {
+        // Uncompleting: lift and glide OVER stationary cards (zIndex: 20, elevation: 6)
+        setLayerState('over');
+        cardScale.set(
+          withTiming(1.03, {
+            duration: 160,
+            easing: Easing.out(Easing.cubic),
+          })
+        );
+        cardOpacity.set(withTiming(1, { duration: 120 }));
+      }
+
+      onToggleHabit(habit.id);
+
+      settleTimerRef.current = setTimeout(() => {
+        cardScale.set(
+          withTiming(1, {
+            duration: 180,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+          })
+        );
+        cardOpacity.set(
+          withTiming(1, {
+            duration: 180,
+            easing: Easing.out(Easing.quad),
+          })
+        );
+        setLayerState('idle');
+      }, SETTLE_PHASE_MS);
+    }, FOCUS_PHASE_MS);
+  };
 
   const cardAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulseScale.value }],
+    transform: [{ scale: cardScale.value }],
+    opacity: cardOpacity.value,
   }));
 
   const isRoutine = habit.type === 'routine' && Array.isArray(habit.steps);
@@ -87,10 +171,17 @@ function AnimatedHabitCardInner({
     isRoutine && habit.steps
       ? stepState
         ? stepState.filter(Boolean).length
-        : isDone
+        : displayDone
         ? habit.steps.length
         : 0
       : 0;
+
+  const layerStyle =
+    layerState === 'over'
+      ? styles.layerOver
+      : layerState === 'behind'
+      ? styles.layerBehind
+      : styles.layerDefault;
 
   return (
     <Animated.View
@@ -98,13 +189,14 @@ function AnimatedHabitCardInner({
       entering={isNew ? HABIT_ENTERING : undefined}
       style={[
         styles.habitCard,
+        layerStyle,
         {
-          backgroundColor: isDone
+          backgroundColor: displayDone
             ? palette.mode === 'dark'
               ? 'rgba(52, 211, 153, 0.07)'
               : 'rgba(5, 150, 105, 0.045)'
             : palette.surface,
-          borderColor: isDone ? palette.emeraldBorder : palette.border,
+          borderColor: displayDone ? palette.emeraldBorder : palette.border,
         },
         cardAnimStyle,
       ]}
@@ -112,12 +204,12 @@ function AnimatedHabitCardInner({
       <View style={styles.habitRow}>
         <Pressable
           disabled={isFutureDay}
-          onPress={() => onToggleHabit(habit.id)}
+          onPress={handleCheckboxPress}
           hitSlop={8}
           style={styles.checkPressArea}
         >
           <AnimatedCheckCircle
-            checked={isDone}
+            checked={displayDone}
             size={25}
             activeColor={palette.emerald}
             inactiveBorderColor={isFutureDay ? palette.borderSoft : palette.blue}
@@ -129,8 +221,8 @@ function AnimatedHabitCardInner({
             numberOfLines={1}
             style={[
               styles.habitTitle,
-              { color: isDone ? palette.mutedLight : palette.ink },
-              isDone && styles.strikeText,
+              { color: displayDone ? palette.mutedLight : palette.ink },
+              displayDone && styles.strikeText,
             ]}
           >
             {habit.title}
@@ -236,6 +328,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
     position: 'relative',
+  },
+  layerDefault: {
+    zIndex: 2,
+    elevation: 0,
+  },
+  layerBehind: {
+    zIndex: 0,
+    elevation: 0,
+  },
+  layerOver: {
+    zIndex: 20,
+    ...Platform.select({
+      android: {
+        elevation: 6,
+      },
+      ios: {
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.14,
+        shadowRadius: 12,
+      },
+      default: {},
+    }),
   },
   habitRow: {
     flexDirection: 'row',

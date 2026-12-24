@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { startTransition, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Haptics from 'expo-haptics';
 
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
@@ -39,6 +41,14 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
   const [intervalRaw, setIntervalRaw] = useState('1');
   const [title, setTitle] = useState('');
   const [stepsRaw, setStepsRaw] = useState('');
+  const [addedToast, setAddedToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const parsedInterval = Math.max(1, Math.min(365, parseInt(intervalRaw, 10) || 1));
 
@@ -67,19 +77,33 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
             .map((s) => s.trim())
             .filter(Boolean)
         : undefined;
-    onSubmit({
+
+    // 0ms instant UI response: haptic + clear input + confirmation pill (keep modal & keyboard open for multi-add)
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+    setTitle('');
+    setStepsRaw('');
+    setAddedToast(trimmed);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setAddedToast(null);
+    }, 1250);
+
+    const payload = {
       title: trimmed,
       type,
       frequency,
       intervalDays: frequency === 'daily' ? parsedInterval : undefined,
       steps,
+    };
+
+    // Defer global state + background SVG/storage write so button tap stays 0ms lag
+    requestAnimationFrame(() => {
+      startTransition(() => {
+        onSubmit(payload);
+      });
     });
-    setTitle('');
-    setStepsRaw('');
-    setType('habit');
-    setFrequency('daily');
-    setIntervalRaw('1');
-    onClose();
   };
 
   return (
@@ -198,6 +222,9 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
       <TextInput
         value={title}
         onChangeText={setTitle}
+        returnKeyType="done"
+        submitBehavior="submit"
+        onSubmitEditing={handleSave}
         placeholder={
           frequency === 'weekly'
             ? 'Örn: Haftalık Oda & Masa Düzeni'
@@ -238,6 +265,25 @@ function AddHabitModalInner({ visible, onClose, onSubmit }: AddHabitModalProps) 
             ]}
           />
         </>
+      )}
+
+      {addedToast !== null && (
+        <Animated.View
+          entering={FadeInUp.duration(180)}
+          exiting={FadeOutUp.duration(180)}
+          style={[
+            styles.toastPill,
+            {
+              backgroundColor: palette.emeraldBg,
+              borderColor: palette.emeraldBorder,
+            },
+          ]}
+        >
+          <Ionicons name="checkmark-circle" size={15} color={palette.emerald} />
+          <Text numberOfLines={1} style={[styles.toastText, { color: palette.emerald }]}>
+            “{addedToast}” eklendi
+          </Text>
+        </Animated.View>
       )}
 
       <Pressable
@@ -353,6 +399,23 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 4,
+  },
+  toastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginBottom: 8,
+  },
+  toastText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+    flexShrink: 1,
   },
   submitText: {
     color: '#FFFFFF',

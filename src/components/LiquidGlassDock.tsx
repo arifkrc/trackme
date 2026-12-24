@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   LayoutChangeEvent,
   Platform,
@@ -9,11 +9,13 @@ import {
 import Animated, {
   Extrapolation,
   interpolate,
+  interpolateColor,
+  runOnJS,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
-import { AppText as Text } from '@/components/AppText';
 import { BlurView } from 'expo-blur';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
@@ -44,6 +46,78 @@ const DOCK_PADDING = 5;
 const DOCK_HEIGHT = 57;
 const CENTER_SLOT_WIDTH = 56;
 
+interface DockTabButtonProps {
+  tab: DockTabItem;
+  index: number;
+  focused: boolean;
+  scrollProgress: SharedValue<number>;
+  activeColor: string;
+  inactiveColor: string;
+  onPress: () => void;
+}
+
+/**
+ * 120Hz scroll-driven tab button:
+ * - Label color smoothly interpolates via Reanimated interpolateColor as the droplet glides over it
+ * - Icon cross-fades between outline (inactive) and filled blue (active) directly on the UI thread
+ */
+const DockTabButton = React.memo(function DockTabButton({
+  tab,
+  index,
+  focused,
+  scrollProgress,
+  activeColor,
+  inactiveColor,
+  onPress,
+}: DockTabButtonProps) {
+  const activeIconStyle = useAnimatedStyle(() => {
+    const dist = Math.abs(scrollProgress.value - index);
+    return {
+      opacity: interpolate(dist, [0, 0.72], [1, 0], Extrapolation.CLAMP),
+    };
+  });
+
+  const inactiveIconStyle = useAnimatedStyle(() => {
+    const dist = Math.abs(scrollProgress.value - index);
+    return {
+      opacity: interpolate(dist, [0, 0.72], [0, 1], Extrapolation.CLAMP),
+    };
+  });
+
+  const labelColorStyle = useAnimatedStyle(() => {
+    const dist = Math.min(1, Math.abs(scrollProgress.value - index));
+    return {
+      color: interpolateColor(dist, [0, 0.72], [activeColor, inactiveColor]),
+    };
+  });
+
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={focused ? { selected: true } : {}}
+      accessibilityLabel={tab.label}
+      onPress={onPress}
+      style={styles.tabButton}
+    >
+      <View style={styles.iconStack}>
+        <Animated.View style={[styles.iconLayer, inactiveIconStyle]}>
+          <Ionicons name={tab.icon} size={24} color={inactiveColor} />
+        </Animated.View>
+        <Animated.View style={[styles.iconLayer, activeIconStyle]}>
+          <Ionicons name={tab.activeIcon} size={24} color={activeColor} />
+        </Animated.View>
+      </View>
+      <Animated.Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.08}
+        style={[styles.tabLabel, labelColorStyle]}
+      >
+        {tab.label}
+      </Animated.Text>
+    </Pressable>
+  );
+});
+
 interface LiquidGlassDockProps {
   activeIndex: number;
   scrollProgress: SharedValue<number>;
@@ -60,6 +134,23 @@ export const LiquidGlassDock = React.memo(function LiquidGlassDock({
   const { activeModal, setActiveModal } = useModalStore();
   const [dockWidth, setDockWidth] = useState(0);
   const tabWidthSV = useSharedValue(0);
+
+  const triggerSelectionHaptic = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+  }, []);
+
+  // Trigger crisp haptic the exact millisecond the swipe crosses the 50% (0.5) threshold
+  useAnimatedReaction(
+    () => Math.round(scrollProgress.value),
+    (current, previous) => {
+      if (previous !== null && current !== previous) {
+        runOnJS(triggerSelectionHaptic)();
+      }
+    },
+    [triggerSelectionHaptic]
+  );
 
   const innerWidth = Math.max(0, dockWidth - DOCK_PADDING * 2);
   const tabWidth = innerWidth > CENTER_SLOT_WIDTH ? (innerWidth - CENTER_SLOT_WIDTH) / 4 : 0;
@@ -125,38 +216,21 @@ export const LiquidGlassDock = React.memo(function LiquidGlassDock({
     const onPress = () => {
       if (isQuickMenuOpen) setActiveModal('none');
       if (!focused) {
-        if (Platform.OS !== 'web') {
-          Haptics.selectionAsync().catch(() => {});
-        }
         onSelectTab(idx);
       }
     };
 
     return (
-      <Pressable
+      <DockTabButton
         key={tab.key}
-        accessibilityRole="tab"
-        accessibilityState={focused ? { selected: true } : {}}
-        accessibilityLabel={tab.label}
+        tab={tab}
+        index={idx}
+        focused={focused}
+        scrollProgress={scrollProgress}
+        activeColor={palette.blue}
+        inactiveColor={palette.muted}
         onPress={onPress}
-        style={styles.tabButton}
-      >
-        <Ionicons
-          name={focused ? tab.activeIcon : tab.icon}
-          size={24}
-          color={focused ? palette.blue : palette.muted}
-        />
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.08}
-          style={[
-            styles.tabLabel,
-            { color: focused ? palette.blue : palette.muted },
-          ]}
-        >
-          {tab.label}
-        </Text>
-      </Pressable>
+      />
     );
   };
 
@@ -471,6 +545,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 1.5,
     zIndex: 2,
+  },
+  iconStack: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconLayer: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   centerSpacer: {
     width: CENTER_SLOT_WIDTH,

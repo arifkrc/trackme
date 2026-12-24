@@ -1,4 +1,5 @@
 import React, {
+  startTransition,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -296,14 +297,18 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
 
   const handleHabitCardToggle = useCallback(
     (habitId: string) => {
-      toggleHabitCompletion(selectedKey, habitId);
+      startTransition(() => {
+        toggleHabitCompletion(selectedKey, habitId);
+      });
     },
     [toggleHabitCompletion, selectedKey]
   );
 
   const handleHabitStepToggle = useCallback(
     (habitId: string, stepIndex: number) => {
-      toggleRoutineStep(selectedKey, habitId, stepIndex);
+      startTransition(() => {
+        toggleRoutineStep(selectedKey, habitId, stepIndex);
+      });
     },
     [toggleRoutineStep, selectedKey]
   );
