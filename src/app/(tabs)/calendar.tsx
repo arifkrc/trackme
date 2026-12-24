@@ -16,7 +16,6 @@ import { FONTS } from '@/theme/typography';
 import {
   getCategoryById,
   type ExpenseEntry,
-  type RecurringPayment,
 } from '@/types/app';
 import { getCompletionRatio } from '@/utils/chainStats';
 import {
@@ -35,6 +34,13 @@ import {
   getIntervalLabelTR,
   isHabitDueOnDate,
 } from '@/utils/habitVisibility';
+import {
+  getRecurringMonthlyEstimate,
+  getRecurringScheduleLabel,
+  isRecurringDueOnDate,
+  isRecurringExpenseEntry,
+  isRecurringPaidForPeriod,
+} from '@/utils/recurring';
 
 type CalendarMode = 'finance' | 'habits';
 
@@ -171,7 +177,11 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   const isSelectedFuture = selectedKey > todayKey;
 
   const monthlyRecurringTotal = useMemo(
-    () => state.recurringPayments.reduce((s, r) => s + r.amount, 0),
+    () =>
+      state.recurringPayments.reduce(
+        (s, r) => s + getRecurringMonthlyEstimate(r),
+        0
+      ),
     [state.recurringPayments]
   );
 
@@ -200,21 +210,11 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     return rows;
   }, [firstWeekday, daysInMonth]);
 
-  // Pre-index recurring payments (only real >0 charges on calendar) and expenses in O(N)
-  const recurringByDay = useMemo(() => {
-    const map = new Map<number, RecurringPayment[]>();
-    state.recurringPayments.forEach((r) => {
-      if (r.amount <= 0) return;
-      const arr = map.get(r.dayOfMonth);
-      if (arr) arr.push(r);
-      else map.set(r.dayOfMonth, [r]);
-    });
-    return map;
-  }, [state.recurringPayments]);
-
   const expensesByDate = useMemo(() => {
     const map = new Map<string, ExpenseEntry[]>();
     state.expenses.forEach((e) => {
+      // Recurring payments already appear in PLANLI ÖDEMELER with paid state; avoid duplicating them as separate red pills
+      if (isRecurringExpenseEntry(e.id)) return;
       const arr = map.get(e.date);
       if (arr) arr.push(e);
       else map.set(e.date, [e]);
@@ -222,9 +222,14 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     return map;
   }, [state.expenses]);
 
+  const selectedDateObj = useMemo(
+    () => new Date(year, month, clampedDay),
+    [year, month, clampedDay]
+  );
+
   const dayRecurring = useMemo(
-    () => recurringByDay.get(clampedDay) ?? [],
-    [recurringByDay, clampedDay]
+    () => state.recurringPayments.filter((r) => isRecurringDueOnDate(r, selectedDateObj)),
+    [state.recurringPayments, selectedDateObj]
   );
   const dayExpenses = useMemo(
     () => expensesByDate.get(selectedKey) ?? [],
@@ -265,18 +270,17 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     const ymPrefix = `${financeYear}-${String(financeMonth + 1).padStart(2, '0')}-`;
     for (let day = 1; day <= financeDaysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
+      const dateObj = new Date(financeYear, financeMonth, day);
       const pills: DayEventPill[] = [];
-      const recs = recurringByDay.get(day);
-      if (recs) {
-        for (let i = 0; i < recs.length; i += 1) {
-          const r = recs[i];
-          pills.push({
-            id: r.id,
-            label: r.title,
-            paid: r.paidMonths.includes(financeMonthKey),
-            kind: 'recurring',
-          });
-        }
+      for (let i = 0; i < state.recurringPayments.length; i += 1) {
+        const r = state.recurringPayments[i];
+        if (!isRecurringDueOnDate(r, dateObj)) continue;
+        pills.push({
+          id: `${r.id}_${day}`,
+          label: r.title,
+          paid: isRecurringPaidForPeriod(r, financeMonthKey, dKey),
+          kind: 'recurring',
+        });
       }
       const exps = expensesByDate.get(dKey);
       if (exps) {
@@ -288,7 +292,14 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       if (pills.length > 0) map.set(day, pills);
     }
     return map;
-  }, [financeYear, financeMonth, financeDaysInMonth, financeMonthKey, recurringByDay, expensesByDate]);
+  }, [
+    financeYear,
+    financeMonth,
+    financeDaysInMonth,
+    financeMonthKey,
+    state.recurringPayments,
+    expensesByDate,
+  ]);
 
   const habitPillsByDay = useMemo(() => {
     const map = new Map<number, DayEventPill[]>();
@@ -601,8 +612,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                     PLANLI ÖDEMELER
                   </Text>
                   {dayRecurring.map((rec) => {
-                    const isPaid = rec.paidMonths.includes(monthKey);
-                    const cat = getCategoryById(rec.category);
+                    const isPaid = isRecurringPaidForPeriod(rec, monthKey, selectedKey);
                     return (
                       <SoftEnterView
                         key={rec.id}
@@ -615,34 +625,35 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                           },
                         ]}
                       >
-                        <View
-                          style={[
-                            styles.recIconBox,
-                            { backgroundColor: isPaid ? palette.emeraldBg : palette.blueSoft },
-                          ]}
+                        <Pressable
+                          onPress={() => toggleRecurringPaid(rec.id, monthKey, selectedKey)}
+                          hitSlop={8}
+                          style={styles.recCheckPress}
                         >
-                          <Ionicons
-                            name={cat.icon}
-                            size={17}
-                            color={isPaid ? palette.emerald : palette.blue}
+                          <AnimatedCheckCircle
+                            checked={isPaid}
+                            size={24}
+                            activeColor={palette.emerald}
+                            inactiveBorderColor={palette.amberText}
                           />
-                        </View>
+                        </Pressable>
                         <View style={{ flex: 1 }}>
                           <Text
                             style={[
                               styles.recTitle,
-                              { color: palette.ink },
+                              { color: isPaid ? palette.mutedLight : palette.ink },
                               isPaid && styles.strikeText,
                             ]}
                           >
                             {rec.title}
                           </Text>
                           <Text style={[styles.recSub, { color: palette.muted }]}>
-                            Her ayın {rec.dayOfMonth}. günü · {formatCurrency(rec.amount, state.currency)}
+                            {getRecurringScheduleLabel(rec)} ·{' '}
+                            {formatCurrency(rec.amount, state.currency)}
                           </Text>
                         </View>
                         <Pressable
-                          onPress={() => toggleRecurringPaid(rec.id, monthKey)}
+                          onPress={() => toggleRecurringPaid(rec.id, monthKey, selectedKey)}
                           style={[
                             styles.paidBtn,
                             {
@@ -1057,6 +1068,12 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recCheckPress: {
+    width: 26,
+    height: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },

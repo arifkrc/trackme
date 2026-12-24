@@ -9,10 +9,32 @@ import {
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
-import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
+import {
+  EXPENSE_CATEGORIES,
+  getCurrencyOption,
+  type ExpenseCategoryId,
+  type RecurringFrequency,
+} from '@/types/app';
+import { getTodayDate } from '@/utils/dates';
+
+const REC_FREQ_OPTIONS: { id: RecurringFrequency; label: string }[] = [
+  { id: 'monthly', label: 'Aylık' },
+  { id: 'weekly', label: 'Haftalık' },
+];
+
+const WEEKDAY_CHIPS: { dayIndex: number; label: string }[] = [
+  { dayIndex: 1, label: 'Pzt' },
+  { dayIndex: 2, label: 'Sal' },
+  { dayIndex: 3, label: 'Çar' },
+  { dayIndex: 4, label: 'Per' },
+  { dayIndex: 5, label: 'Cum' },
+  { dayIndex: 6, label: 'Cmt' },
+  { dayIndex: 0, label: 'Paz' },
+];
 
 interface AddRecurringModalProps {
   visible: boolean;
@@ -24,6 +46,8 @@ interface AddRecurringModalProps {
     title: string;
     amount: number;
     dayOfMonth: number;
+    frequency?: RecurringFrequency;
+    dayOfWeek?: number;
     category: ExpenseCategoryId;
     parentTitle?: string;
   }) => void;
@@ -32,6 +56,8 @@ interface AddRecurringModalProps {
     title: string;
     amount: number;
     dayOfMonth: number;
+    frequency?: RecurringFrequency;
+    dayOfWeek?: number;
     category: ExpenseCategoryId;
     parentTitle?: string;
   }) => void;
@@ -88,12 +114,18 @@ function AddRecurringModalContent({
   const [parentOverride, setParentOverride] = useState<string | null>(null);
   const [amountOverride, setAmountOverride] = useState<string | null>(null);
   const [dayOverride, setDayOverride] = useState<string | null>(null);
+  const [freqOverride, setFreqOverride] = useState<RecurringFrequency | null>(null);
+  const [weekdayOverride, setWeekdayOverride] = useState<number | null>(null);
   const [categoryOverride, setCategoryOverride] = useState<ExpenseCategoryId | null>(null);
 
   const title = titleOverride ?? (editingItem ? editingItem.title : '');
   const parentTitle = parentOverride ?? initialParentTitle;
   const amountRaw = amountOverride ?? (editingItem ? String(editingItem.amount) : '');
   const dayRaw = dayOverride ?? String(editingItem ? editingItem.dayOfMonth : defaultDay);
+  const frequency: RecurringFrequency =
+    freqOverride ?? (editingItem?.frequency === 'weekly' ? 'weekly' : 'monthly');
+  const dayOfWeek =
+    weekdayOverride ?? (editingItem?.dayOfWeek ?? getTodayDate().getDay());
   const category = categoryOverride ?? (editingItem ? editingItem.category : 'fatura');
 
   const clearOverrides = () => {
@@ -101,6 +133,8 @@ function AddRecurringModalContent({
     setParentOverride(null);
     setAmountOverride(null);
     setDayOverride(null);
+    setFreqOverride(null);
+    setWeekdayOverride(null);
     setCategoryOverride(null);
   };
 
@@ -121,6 +155,8 @@ function AddRecurringModalContent({
         title: trimmed,
         amount,
         dayOfMonth,
+        frequency,
+        dayOfWeek: frequency === 'weekly' ? dayOfWeek : undefined,
         category,
         parentTitle: editingOwnsChildren ? undefined : parentTitle.trim() || undefined,
       });
@@ -129,6 +165,8 @@ function AddRecurringModalContent({
         title: trimmed,
         amount,
         dayOfMonth,
+        frequency,
+        dayOfWeek: frequency === 'weekly' ? dayOfWeek : undefined,
         category,
         parentTitle: parentTitle.trim() || undefined,
       });
@@ -146,9 +184,9 @@ function AddRecurringModalContent({
 
   return (
     <>
-      <View style={styles.header}>
+        <View style={styles.header}>
           <Text style={[styles.title, { color: palette.ink }]}>
-            {editingItem ? 'Sabit Ödemeyi Düzenle' : 'Aylık Düzenli Ödeme'}
+            {editingItem ? 'Düzenli Ödemeyi Düzenle' : 'Düzenli Ödeme / Abonelik'}
           </Text>
           <Pressable
             onPress={handleClose}
@@ -157,6 +195,17 @@ function AddRecurringModalContent({
             <Ionicons name="close" size={18} color={palette.muted} />
           </Pressable>
         </View>
+
+        {!editingOwnsChildren && (
+          <SoftSegmentedControl
+            options={REC_FREQ_OPTIONS}
+            value={frequency}
+            onChange={setFreqOverride}
+            fontSize={12.5}
+            verticalPadding={8}
+            style={styles.freqSegment}
+          />
+        )}
 
         {/* User-configured Parent Payment Groups (managed in Profil -> Görünüm & Ayarlar) */}
         {!editingOwnsChildren && (
@@ -276,27 +325,64 @@ function AddRecurringModalContent({
               ]}
             />
           </View>
-          <View style={styles.flexOne}>
-            <Text style={[styles.label, { color: palette.inkSecondary }]}>
-              Ayın Günü (1-31)
-            </Text>
-            <TextInput
-              value={dayRaw}
-              onChangeText={setDayOverride}
-              keyboardType="number-pad"
-              placeholder="15"
-              placeholderTextColor={palette.mutedLight}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: palette.surfaceTint,
-                  borderColor: palette.border,
-                  color: palette.ink,
-                },
-              ]}
-            />
-          </View>
+          {frequency === 'monthly' && (
+            <View style={styles.flexOne}>
+              <Text style={[styles.label, { color: palette.inkSecondary }]}>
+                Ayın Günü (1-31)
+              </Text>
+              <TextInput
+                value={dayRaw}
+                onChangeText={setDayOverride}
+                keyboardType="number-pad"
+                placeholder="15"
+                placeholderTextColor={palette.mutedLight}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: palette.surfaceTint,
+                    borderColor: palette.border,
+                    color: palette.ink,
+                  },
+                ]}
+              />
+            </View>
+          )}
         </View>
+
+        {frequency === 'weekly' && (
+          <View style={styles.weekdayBlock}>
+            <Text style={[styles.label, { color: palette.inkSecondary }]}>
+              Haftanın Günü (Günü gelince ödendi işaretlersin)
+            </Text>
+            <View style={styles.weekdayRow}>
+              {WEEKDAY_CHIPS.map((w) => {
+                const active = dayOfWeek === w.dayIndex;
+                return (
+                  <Pressable
+                    key={w.dayIndex}
+                    onPress={() => setWeekdayOverride(w.dayIndex)}
+                    style={[
+                      styles.weekdayChip,
+                      {
+                        backgroundColor: active ? palette.blue : palette.surface,
+                        borderColor: active ? palette.blue : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.weekdayChipText,
+                        { color: active ? '#FFFFFF' : palette.inkSecondary },
+                      ]}
+                    >
+                      {w.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
 
         <Text style={[styles.label, { color: palette.inkSecondary }]}>Kategori</Text>
         <View style={styles.categoryRows}>
@@ -386,6 +472,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 14,
+  },
+  freqSegment: {
+    marginBottom: 12,
+  },
+  weekdayBlock: {
+    marginBottom: 12,
+  },
+  weekdayRow: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  weekdayChip: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekdayChipText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   title: {
     fontSize: 17.5,

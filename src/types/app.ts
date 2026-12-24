@@ -75,13 +75,19 @@ export interface ExpenseEntry {
   date: string; // YYYY-MM-DD
 }
 
+export type RecurringFrequency = 'monthly' | 'weekly';
+
 export interface RecurringPayment {
   id: string;
   title: string;
   amount: number;
+  /** 'monthly' (default) repeats on dayOfMonth; 'weekly' repeats every week on dayOfWeek (0=Paz..6=Cmt) */
+  frequency?: RecurringFrequency;
   dayOfMonth: number; // 1..31
+  dayOfWeek?: number; // 0..6 (JS Date.getDay())
   category: ExpenseCategoryId;
-  paidMonths: string[]; // YYYY-MM
+  paidMonths: string[]; // YYYY-MM (monthly)
+  paidDates?: string[]; // YYYY-MM-DD (weekly)
   /** Optional parent recurring payment ID for platform sub-subscriptions (e.g. YouTube -> Kanal Katıl) */
   parentId?: string;
 }

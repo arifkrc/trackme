@@ -12,6 +12,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
@@ -38,6 +39,14 @@ import {
   toDateKey,
   toMonthKey,
 } from '@/utils/dates';
+import {
+  getRecurringMonthlyEstimate,
+  getRecurringScheduleLabel,
+  getWeeklyOccurrenceDateKey,
+  isRecurringDueOnDate,
+  isRecurringExpenseEntry,
+  isRecurringPaidForPeriod,
+} from '@/utils/recurring';
 
 type PeriodView = 'day' | 'week' | 'month';
 
@@ -234,6 +243,14 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
 
   // Build Parent -> Children tree for Sabit Ödemeler
   const currentMonthKey = toMonthKey(today.getFullYear(), today.getMonth());
+  const selectedMonthKey = toMonthKey(selectedDate.getFullYear(), selectedDate.getMonth());
+
+  // Routine-like checkable recurring payments due on the selected day (weekly + monthly)
+  const dueRecurringForDay = useMemo(
+    () => state.recurringPayments.filter((r) => isRecurringDueOnDate(r, selectedDate)),
+    [state.recurringPayments, selectedDate]
+  );
+
   const recurringTree = useMemo(() => {
     const childrenMap = new Map<string, RecurringPayment[]>();
     const parents: RecurringPayment[] = [];
@@ -252,7 +269,8 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           (a, b) => a.dayOfMonth - b.dayOfMonth
         );
         const groupTotal =
-          parent.amount + children.reduce((sum, c) => sum + c.amount, 0);
+          getRecurringMonthlyEstimate(parent) +
+          children.reduce((sum, c) => sum + getRecurringMonthlyEstimate(c), 0);
         return { parent, children, groupTotal };
       })
       .sort((a, b) => (b.children.length > 0 ? 1 : 0) - (a.children.length > 0 ? 1 : 0));
@@ -284,8 +302,6 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     }
     return { expensesByDate: byDate, expensesByMonth: byMonth };
   }, [state.expenses]);
-
-  const selectedMonthKey = toMonthKey(selectedDate.getFullYear(), selectedDate.getMonth());
 
   // Build 7-day window ending on selectedDate's week (Mon..Sun containing selectedDate)
   const weekDays = useMemo(() => {
@@ -759,6 +775,91 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           </View>
         )}
 
+        {/* ROUTINE-LIKE DUE RECURRING PAYMENTS FOR SELECTED DAY (check to include in spending, skip if not attended!) */}
+        {period === 'day' && dueRecurringForDay.length > 0 && (
+          <View
+            style={[
+              styles.card,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.cardHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: palette.ink }]}>
+                  {dayOffset === 0
+                    ? 'Bugünün Planlı Ödemeleri'
+                    : `${formatDayMonthTR(selectedDate)} Planlı Ödemeleri`}
+                </Text>
+                <Text style={[styles.fixedSub, { color: palette.muted }]}>
+                  Ödendi işaretlediklerin giderlerine eklenir
+                </Text>
+              </View>
+              <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
+                {
+                  dueRecurringForDay.filter((r) =>
+                    isRecurringPaidForPeriod(r, selectedMonthKey, selectedKey)
+                  ).length
+                }
+                /{dueRecurringForDay.length}
+              </Text>
+            </View>
+
+            <View style={{ gap: 8, marginTop: 4 }}>
+              {dueRecurringForDay.map((rec) => {
+                const paid = isRecurringPaidForPeriod(rec, selectedMonthKey, selectedKey);
+                return (
+                  <Pressable
+                    key={rec.id}
+                    onPress={() => toggleRecurringPaid(rec.id, selectedMonthKey, selectedKey)}
+                    style={[
+                      styles.dueRecRow,
+                      {
+                        backgroundColor: paid
+                          ? palette.mode === 'dark'
+                            ? 'rgba(52, 211, 153, 0.08)'
+                            : 'rgba(5, 150, 105, 0.05)'
+                          : palette.surfaceTint,
+                        borderColor: paid ? palette.emeraldBorder : palette.border,
+                      },
+                    ]}
+                  >
+                    <AnimatedCheckCircle
+                      checked={paid}
+                      size={24}
+                      activeColor={palette.emerald}
+                      inactiveBorderColor={palette.blue}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.fixedTitle,
+                          { color: paid ? palette.mutedLight : palette.ink },
+                          paid && styles.strikeText,
+                        ]}
+                      >
+                        {rec.title}
+                      </Text>
+                      <Text style={[styles.fixedMeta, { color: palette.muted }]}>
+                        {getRecurringScheduleLabel(rec)} · {paid ? 'Ödendi' : 'Bekliyor'}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.fixedAmount,
+                        { color: paid ? palette.emerald : palette.ink },
+                      ]}
+                    >
+                      {fmtMoney(rec.amount)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
         {/* SCOPED EXPENSES (In Day view: ONLY that day's expenses!) */}
         <View
           style={[
@@ -837,9 +938,26 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       <Ionicons name={cat.icon} size={19} color={palette.blue} />
                     </View>
                     <View style={styles.expenseMid}>
-                      <Text numberOfLines={1} style={[styles.expenseTitle, { color: palette.ink }]}>
-                        {ex.title}
-                      </Text>
+                      <View style={styles.fixedTitleRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.expenseTitle, { color: palette.ink, flexShrink: 1 }]}
+                        >
+                          {ex.title}
+                        </Text>
+                        {isRecurringExpenseEntry(ex.id) && (
+                          <View
+                            style={[
+                              styles.childCountBadge,
+                              { backgroundColor: palette.emeraldBg },
+                            ]}
+                          >
+                            <Text style={[styles.childCountText, { color: palette.emerald }]}>
+                              Düzenli
+                            </Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={[styles.expenseMeta, { color: palette.mutedLight }]}>
                         {cat.label}
                         {period !== 'day' ? ` · ${formatDayMonthTR(dateObj)}` : ''}
@@ -954,7 +1072,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 const cat = getCategoryById(parent.category);
                 const hasChildren = children.length > 0;
                 const isExpanded = Boolean(expandedParentIds[parent.id]);
-                const parentPaid = parent.paidMonths.includes(currentMonthKey);
+                const parentDateKey = getWeeklyOccurrenceDateKey(parent, today);
+                const parentPaid = isRecurringPaidForPeriod(
+                  parent,
+                  currentMonthKey,
+                  parentDateKey
+                );
 
                 return (
                   <SoftEnterView
@@ -978,13 +1101,22 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       onPress={() =>
                         hasChildren
                           ? toggleExpandParent(parent.id)
-                          : toggleRecurringPaid(parent.id, currentMonthKey)
+                          : toggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
                       }
                       style={styles.fixedParentRow}
                     >
-                      <View style={[styles.fixedIconBox, { backgroundColor: palette.blueSoft }]}>
-                        <Ionicons name={cat.icon} size={17} color={palette.blue} />
-                      </View>
+                      {hasChildren ? (
+                        <View style={[styles.fixedIconBox, { backgroundColor: palette.blueSoft }]}>
+                          <Ionicons name={cat.icon} size={17} color={palette.blue} />
+                        </View>
+                      ) : (
+                        <AnimatedCheckCircle
+                          checked={parentPaid}
+                          size={23}
+                          activeColor={palette.emerald}
+                          inactiveBorderColor={palette.blue}
+                        />
+                      )}
 
                       <View style={{ flex: 1 }}>
                         <View style={styles.fixedTitleRow}>
@@ -992,7 +1124,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                             numberOfLines={1}
                             style={[
                               styles.fixedTitle,
-                              { color: palette.ink },
+                              { color: !hasChildren && parentPaid ? palette.mutedLight : palette.ink },
                               !hasChildren && parentPaid && styles.strikeText,
                             ]}
                           >
@@ -1016,12 +1148,17 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                             ? parent.amount > 0
                               ? `Ana ${fmtMoney(parent.amount)} + ${children.length} alt üyelik`
                               : `${children.length} alt abonelik`
-                            : `Her ayın ${parent.dayOfMonth}. günü${parentPaid ? ' · Ödendi' : ''}`}
+                            : `${getRecurringScheduleLabel(parent)}${parentPaid ? ' · Ödendi' : ''}`}
                         </Text>
                       </View>
 
                       <View style={styles.fixedRight}>
-                        <Text style={[styles.fixedAmount, { color: palette.ink }]}>
+                        <Text
+                          style={[
+                            styles.fixedAmount,
+                            { color: !hasChildren && parentPaid ? palette.emerald : palette.ink },
+                          ]}
+                        >
                           {fmtMoney(groupTotal)}
                         </Text>
                         <Pressable
@@ -1059,7 +1196,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       >
                         {parent.amount > 0 && (
                           <Pressable
-                            onPress={() => toggleRecurringPaid(parent.id, currentMonthKey)}
+                            onPress={() =>
+                              toggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
+                            }
                             style={styles.childRow}
                           >
                             <View
@@ -1067,6 +1206,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                                 styles.branchLine,
                                 { backgroundColor: palette.border },
                               ]}
+                            />
+                            <AnimatedCheckCircle
+                              checked={parentPaid}
+                              size={20}
+                              activeColor={palette.emerald}
+                              inactiveBorderColor={palette.blue}
                             />
                             <View style={{ flex: 1 }}>
                               <Text
@@ -1080,7 +1225,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                                 {parent.title} (Ana Üyelik)
                               </Text>
                               <Text style={[styles.childMeta, { color: palette.mutedLight }]}>
-                                Her ayın {parent.dayOfMonth}. günü
+                                {getRecurringScheduleLabel(parent)}
                                 {parentPaid ? ' · Ödendi' : ''}
                               </Text>
                             </View>
@@ -1096,11 +1241,18 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         )}
 
                         {children.map((child) => {
-                          const childPaid = child.paidMonths.includes(currentMonthKey);
+                          const childDateKey = getWeeklyOccurrenceDateKey(child, today);
+                          const childPaid = isRecurringPaidForPeriod(
+                            child,
+                            currentMonthKey,
+                            childDateKey
+                          );
                           return (
                             <Pressable
                               key={child.id}
-                              onPress={() => toggleRecurringPaid(child.id, currentMonthKey)}
+                              onPress={() =>
+                                toggleRecurringPaid(child.id, currentMonthKey, childDateKey)
+                              }
                               style={styles.childRow}
                             >
                               <View
@@ -1108,6 +1260,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                                   styles.branchLine,
                                   { backgroundColor: palette.border },
                                 ]}
+                              />
+                              <AnimatedCheckCircle
+                                checked={childPaid}
+                                size={20}
+                                activeColor={palette.emerald}
+                                inactiveBorderColor={palette.blue}
                               />
                               <View style={{ flex: 1 }}>
                                 <Text
@@ -1121,7 +1279,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                                   {child.title}
                                 </Text>
                                 <Text style={[styles.childMeta, { color: palette.mutedLight }]}>
-                                  Her ayın {child.dayOfMonth}. günü
+                                  {getRecurringScheduleLabel(child)}
                                   {childPaid ? ' · Ödendi' : ''}
                                 </Text>
                               </View>
@@ -1634,6 +1792,15 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     overflow: 'hidden',
+  },
+  dueRecRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 15,
+    borderWidth: 1,
   },
   fixedParentRow: {
     flexDirection: 'row',
