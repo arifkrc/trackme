@@ -16,6 +16,8 @@ interface PortalEntry {
 class PortalStore {
   private entries: PortalEntry[] = [];
   private listeners = new Set<() => void>();
+  private activeOverlayIds = new Set<string>();
+  private overlayListeners = new Set<() => void>();
 
   getSnapshot = (): PortalEntry[] => this.entries;
 
@@ -24,6 +26,28 @@ class PortalStore {
     return () => {
       this.listeners.delete(listener);
     };
+  };
+
+  getHasActiveOverlay = (): boolean => this.activeOverlayIds.size > 0;
+
+  subscribeActiveOverlay = (listener: () => void): (() => void) => {
+    this.overlayListeners.add(listener);
+    return () => {
+      this.overlayListeners.delete(listener);
+    };
+  };
+
+  setOverlayActive = (id: string, active: boolean): void => {
+    const prev = this.activeOverlayIds.size > 0;
+    if (active) {
+      this.activeOverlayIds.add(id);
+    } else {
+      this.activeOverlayIds.delete(id);
+    }
+    const next = this.activeOverlayIds.size > 0;
+    if (prev !== next) {
+      this.overlayListeners.forEach((l) => l());
+    }
   };
 
   mount = (id: string, node: React.ReactNode): void => {
@@ -96,6 +120,33 @@ export function Portal({ children }: { children: React.ReactNode }) {
   }, [store, id]);
 
   return null;
+}
+
+const NOOP_SUBSCRIBE = () => () => {};
+const FALSE_SNAPSHOT = () => false;
+
+/** Registers a visible modal/sheet so PagerView can lock horizontal swiping while open. */
+export function useRegisterActiveOverlay(active: boolean): void {
+  const store = useContext(PortalStoreContext);
+  const id = useId();
+
+  useEffect(() => {
+    if (!store) return;
+    store.setOverlayActive(id, active);
+    return () => {
+      store.setOverlayActive(id, false);
+    };
+  }, [store, id, active]);
+}
+
+/** Returns true whenever any registered SoftSheetModal/overlay is currently open. */
+export function useHasActiveOverlay(): boolean {
+  const store = useContext(PortalStoreContext);
+  return useSyncExternalStore(
+    store ? store.subscribeActiveOverlay : NOOP_SUBSCRIBE,
+    store ? store.getHasActiveOverlay : FALSE_SNAPSHOT,
+    FALSE_SNAPSHOT
+  );
 }
 
 const styles = StyleSheet.create({

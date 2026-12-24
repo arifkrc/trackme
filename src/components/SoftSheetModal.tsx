@@ -23,7 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Portal } from '@/components/PortalHost';
+import { Portal, useRegisterActiveOverlay } from '@/components/PortalHost';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import { useTheme } from '@/store/AppContext';
 
@@ -87,6 +87,9 @@ export function SoftSheetModal({
       setContentReady(false);
     }
   }
+
+  // Lock background PagerView horizontal swiping whenever this sheet is open
+  useRegisterActiveOverlay(visible);
 
   // Reanimated UI-thread SharedValues
   const translateY = useSharedValue(SHEET_TRAVEL_Y);

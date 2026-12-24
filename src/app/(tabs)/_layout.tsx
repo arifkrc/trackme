@@ -29,6 +29,7 @@ import { AddGoalModal } from '@/components/AddGoalModal';
 import { AddHabitModal } from '@/components/AddHabitModal';
 import { AddRecurringModal } from '@/components/AddRecurringModal';
 import { LiquidGlassDock } from '@/components/LiquidGlassDock';
+import { useHasActiveOverlay } from '@/components/PortalHost';
 import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
@@ -300,7 +301,9 @@ function GlobalModalsOverlay() {
 
 export default function TabLayout() {
   const { palette } = useTheme();
-  const { setActiveModal } = useModalStore();
+  const { activeModal, setActiveModal } = useModalStore();
+  const hasActiveOverlay = useHasActiveOverlay();
+  const isAnyModalOpen = activeModal !== 'none' || hasActiveOverlay;
   const pagerRef = useRef<PagerView>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
@@ -366,6 +369,7 @@ export default function TabLayout() {
           style={[styles.pager, { backgroundColor: palette.bg }]}
           initialPage={0}
           offscreenPageLimit={3}
+          scrollEnabled={!isAnyModalOpen}
           onPageScroll={handlePageScroll}
           onPageSelected={handlePageSelected}
         >
