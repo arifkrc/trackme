@@ -9,6 +9,7 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { OnboardingGuide } from '@/components/OnboardingGuide';
@@ -157,13 +158,15 @@ export default function RootLayout() {
   }
 
   return (
-    <SafeAreaProvider>
-      <AppProvider>
-        <PortalProvider>
-          <RootNavigator />
-        </PortalProvider>
-      </AppProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.flex}>
+      <SafeAreaProvider>
+        <AppProvider>
+          <PortalProvider>
+            <RootNavigator />
+          </PortalProvider>
+        </AppProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

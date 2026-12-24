@@ -1,9 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
   BackHandler,
   Dimensions,
-  Easing,
   type LayoutChangeEvent,
   Platform,
   Pressable,
@@ -12,6 +10,17 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Portal } from '@/components/PortalHost';
@@ -28,18 +37,17 @@ interface SoftSheetModalProps {
   children: React.ReactNode;
 }
 
-// Official Apple iOS sheet velvety deceleration curve + crisp accelerating exit curve
-const IOS_SHEET_OPEN_EASE = Easing.bezier(0.32, 0.72, 0, 1);
-const IOS_SHEET_CLOSE_EASE = Easing.bezier(0.4, 0, 1, 1);
-const SHEET_TRAVEL_Y = 160;
+const SHEET_TRAVEL_Y = 180;
+const OPEN_EASE = Easing.bezier(0.32, 0.72, 0, 1);
+const CLOSE_EASE = Easing.bezier(0.4, 0, 1, 1);
 
 /**
- * Root-Portal Floating Sheet Modal with Apple iOS sheet physics & Warm Mount:
- * - Zero Android <Modal> Dialog latency (renders in root <PortalHost>)
- * - Sheet itself stays opacity: 1 (zero offscreen alpha-blending overhead on Android!);
- *   only the dim backdrop fades smoothly (140ms) while the physical surface glides up
- *   with Apple's Easing.bezier(0.32, 0.72, 0, 1) (300ms).
- * - Warm-mounted after first open -> 0ms re-mount delay on subsequent opens!
+ * 120Hz Reanimated Root-Portal Floating Sheet Modal with Swipe-to-Dismiss & Warm Mount:
+ * - Zero Android <Modal> Dialog overhead (renders inside root <PortalHost>)
+ * - Runs 100% on the native UI thread via Reanimated SharedValues & worklets
+ * - Supports interactive finger swipe-to-dismiss (Gesture.Pan) with rubber-band resistance
+ * - Warm-mounted after first open -> 0ms re-mount delay on subsequent opens
+ * - Exact keyboard avoidance (~4px above keyboard) + auto-scroll to focused inputs
  */
 export function SoftSheetModal({
   visible,
@@ -52,7 +60,6 @@ export function SoftSheetModal({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
 
-  // Warm mount: once opened for the first time, keep shell mounted offscreen so 2nd+ opens start at 0ms!
   const [hasEverOpened, setHasEverOpened] = useState(visible);
   const [isShowing, setIsShowing] = useState(visible);
   const [contentReady, setContentReady] = useState(!deferHeavyContent);
@@ -81,8 +88,64 @@ export function SoftSheetModal({
     }
   }
 
-  const [backdropOpacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(SHEET_TRAVEL_Y));
+  // Reanimated UI-thread SharedValues
+  const translateY = useSharedValue(SHEET_TRAVEL_Y);
+  const backdropProgress = useSharedValue(0);
+
+  const finishOpen = useCallback(() => {
+    if (deferHeavyContent) {
+      setContentReady(true);
+    }
+  }, [deferHeavyContent]);
+
+  const finishClose = useCallback(() => {
+    setIsShowing(false);
+    if (deferHeavyContent) {
+      setContentReady(false);
+    }
+  }, [deferHeavyContent]);
+
+  // Interactive UI-thread swipe-to-dismiss gesture on the top drag handle
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .onUpdate((e) => {
+          'worklet';
+          const nextY = e.translationY < 0 ? e.translationY * 0.14 : e.translationY;
+          translateY.set(nextY);
+          backdropProgress.set(
+            interpolate(nextY, [0, 220], [1, 0], Extrapolation.CLAMP)
+          );
+        })
+        .onEnd((e) => {
+          'worklet';
+          const shouldDismiss = e.translationY > 75 || e.velocityY > 650;
+          if (shouldDismiss) {
+            backdropProgress.set(withTiming(0, { duration: 120 }));
+            translateY.set(
+              withTiming(
+                SHEET_TRAVEL_Y + 80,
+                { duration: 140, easing: CLOSE_EASE },
+                (finished) => {
+                  if (finished) {
+                    runOnJS(onClose)();
+                  }
+                }
+              )
+            );
+          } else {
+            backdropProgress.set(withTiming(1, { duration: 140 }));
+            translateY.set(
+              withSpring(0, {
+                stiffness: 320,
+                damping: 30,
+                mass: 0.9,
+              })
+            );
+          }
+        }),
+    [translateY, backdropProgress, onClose]
+  );
 
   // Hardware Android back button closes the open sheet cleanly
   useEffect(() => {
@@ -97,69 +160,71 @@ export function SoftSheetModal({
   useEffect(() => {
     let rafId: number | null = null;
 
-    const runOpen = () => {
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 1,
-          duration: 140,
+    const startOpen = () => {
+      backdropProgress.set(
+        withTiming(1, {
+          duration: 150,
           easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 250,
-          easing: IOS_SHEET_OPEN_EASE,
-          useNativeDriver: true,
-        }),
-      ]).start(({ finished }) => {
-        if (finished && deferHeavyContent) {
-          setContentReady(true);
-        }
-      });
+        })
+      );
+      translateY.set(
+        withTiming(
+          0,
+          { duration: 250, easing: OPEN_EASE },
+          (finished) => {
+            if (finished) {
+              runOnJS(finishOpen)();
+            }
+          }
+        )
+      );
     };
 
     if (visible) {
-      backdropOpacity.stopAnimation();
-      translateY.stopAnimation();
-      backdropOpacity.setValue(0);
-      translateY.setValue(SHEET_TRAVEL_Y);
+      backdropProgress.set(0);
+      translateY.set(SHEET_TRAVEL_Y);
 
       if (isWarmRef.current) {
-        // Already warm-mounted: start immediately on Frame 0 (0ms delay!)
-        runOpen();
+        // Warm-mounted: start immediately on UI thread (0ms mount delay!)
+        startOpen();
       } else {
-        // First mount: single rAF lets Portal commit, then marks warm for 0ms subsequent opens
         rafId = requestAnimationFrame(() => {
           isWarmRef.current = true;
-          runOpen();
+          startOpen();
         });
       }
     } else if (isShowing) {
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 0,
+      backdropProgress.set(
+        withTiming(0, {
           duration: 130,
           easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: SHEET_TRAVEL_Y,
-          duration: 145,
-          easing: IOS_SHEET_CLOSE_EASE,
-          useNativeDriver: true,
-        }),
-      ]).start(({ finished }) => {
-        if (finished) {
-          setIsShowing(false);
-          if (deferHeavyContent) setContentReady(false);
-        }
-      });
+        })
+      );
+      translateY.set(
+        withTiming(
+          SHEET_TRAVEL_Y + 40,
+          { duration: 145, easing: CLOSE_EASE },
+          (finished) => {
+            if (finished) {
+              runOnJS(finishClose)();
+            }
+          }
+        )
+      );
     }
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [visible, isShowing, deferHeavyContent, backdropOpacity, translateY]);
+  }, [visible, isShowing, backdropProgress, translateY, finishOpen, finishClose]);
+
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: backdropProgress.value,
+  }));
+
+  const sheetAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }],
+  }));
 
   if (!hasEverOpened) return null;
 
@@ -200,7 +265,7 @@ export function SoftSheetModal({
         onLayout={handleRootLayout}
         pointerEvents={visible ? 'auto' : 'none'}
       >
-        {/* Stationary dim overlay — ONLY layer animating opacity */}
+        {/* Stationary dim overlay — UI thread opacity */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -209,8 +274,8 @@ export function SoftSheetModal({
               backgroundColor: isDark
                 ? 'rgba(4, 10, 24, 0.36)'
                 : 'rgba(15, 23, 42, 0.18)',
-              opacity: backdropOpacity,
             },
+            backdropAnimStyle,
           ]}
         />
 
@@ -225,7 +290,7 @@ export function SoftSheetModal({
         >
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
-          {/* Physical solid sheet: opacity stays 1 (zero Android alpha-blending cost!) */}
+          {/* Physical solid sheet: opacity stays 1, 120fps UI-thread transform */}
           <Animated.View
             renderToHardwareTextureAndroid
             style={[
@@ -235,20 +300,26 @@ export function SoftSheetModal({
                 backgroundColor: palette.surfaceElevated,
                 borderColor: palette.border,
                 shadowColor: isDark ? '#000000' : '#111827',
-                transform: [{ translateY }],
               },
+              sheetAnimStyle,
             ]}
           >
-            <View
-              style={[
-                styles.grabber,
-                {
-                  backgroundColor: isDark
-                    ? 'rgba(148, 163, 184, 0.32)'
-                    : 'rgba(148, 163, 184, 0.38)',
-                },
-              ]}
-            />
+            {/* Generous top swipe-to-dismiss drag zone */}
+            <GestureDetector gesture={panGesture}>
+              <View style={styles.grabberZone}>
+                <View
+                  style={[
+                    styles.grabber,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(148, 163, 184, 0.36)'
+                        : 'rgba(148, 163, 184, 0.44)',
+                    },
+                  ]}
+                />
+              </View>
+            </GestureDetector>
+
             {!contentReady ? (
               <View style={styles.skeletonWrap}>
                 <View
@@ -304,7 +375,6 @@ const styles = StyleSheet.create({
   sheet: {
     borderRadius: 30,
     paddingHorizontal: 20,
-    paddingTop: 10,
     paddingBottom: 18,
     borderWidth: 1.2,
     ...Platform.select({
@@ -323,12 +393,17 @@ const styles = StyleSheet.create({
       },
     }),
   },
+  grabberZone: {
+    paddingTop: 10,
+    paddingBottom: 14,
+    marginHorizontal: -20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   grabber: {
-    width: 38,
-    height: 4,
+    width: 40,
+    height: 4.5,
     borderRadius: 99,
-    alignSelf: 'center',
-    marginBottom: 12,
   },
   scrollContent: {
     paddingBottom: 4,

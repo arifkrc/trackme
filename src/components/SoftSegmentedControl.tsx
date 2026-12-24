@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Animated,
   LayoutChangeEvent,
   Platform,
   Pressable,
@@ -9,11 +8,16 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 
 import { useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
-import { APPLE_EASE } from '@/utils/softMotion';
 
 export interface SegmentOption<T extends string> {
   id: T;
@@ -31,9 +35,11 @@ interface SoftSegmentedControlProps<T extends string> {
 
 const TRACK_PADDING = 3;
 
+const SEGMENT_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+
 /**
  * Liquid-smooth sliding segmented control:
- * Active pill glides horizontally on the native UI thread (280ms Apple deceleration)
+ * Active pill glides horizontally on the Reanimated UI thread (240ms Apple deceleration)
  * with airy light-neutral / crisp dark-elevated surfaces and zero Android text clipping.
  */
 export function SoftSegmentedControl<T extends string>({
@@ -46,7 +52,7 @@ export function SoftSegmentedControl<T extends string>({
 }: SoftSegmentedControlProps<T>) {
   const { palette } = useTheme();
   const [trackWidth, setTrackWidth] = useState(0);
-  const [slideX] = useState(() => new Animated.Value(0));
+  const slideX = useSharedValue(0);
   const initializedRef = useRef(false);
 
   const activeIndex = Math.max(
@@ -60,17 +66,19 @@ export function SoftSegmentedControl<T extends string>({
     if (pillWidth <= 0) return;
     const targetX = activeIndex * pillWidth;
     if (!initializedRef.current) {
-      slideX.setValue(targetX);
+      slideX.value = targetX;
       initializedRef.current = true;
       return;
     }
-    Animated.timing(slideX, {
-      toValue: targetX,
-      duration: 280,
-      easing: APPLE_EASE,
-      useNativeDriver: true,
-    }).start();
+    slideX.value = withTiming(targetX, {
+      duration: 240,
+      easing: SEGMENT_EASE,
+    });
   }, [activeIndex, pillWidth, slideX]);
+
+  const pillAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: slideX.value }],
+  }));
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const w = event.nativeEvent.layout.width;
@@ -100,8 +108,8 @@ export function SoftSegmentedControl<T extends string>({
               width: pillWidth,
               backgroundColor: palette.segmentPill,
               borderColor: palette.segmentPillBorder,
-              transform: [{ translateX: slideX }],
             },
+            pillAnimStyle,
           ]}
         />
       )}

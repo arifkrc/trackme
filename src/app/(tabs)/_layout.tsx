@@ -5,7 +5,6 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
@@ -26,14 +25,28 @@ import { getTodayDate } from '@/utils/dates';
 type TabBarFn = NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>;
 type TabScreenOptions = NonNullable<React.ComponentProps<typeof Tabs>['screenOptions']>;
 
-// Module-level stable tabBar renderer & directional slide transition timing
+// Module-level stable tabBar renderer & crisp native-style fade transition (zero heavy SVG horizontal drag)
 const renderDockTabBar: TabBarFn = (props) => <LiquidGlassDock {...props} />;
 const TAB_TRANSITION_SPEC = {
   animation: 'timing' as const,
   config: {
-    duration: 240,
-    easing: Easing.bezier(0.22, 1, 0.36, 1),
+    duration: 140,
+    easing: Easing.out(Easing.cubic),
   },
+};
+const TAB_SCREEN_OPTIONS: TabScreenOptions = {
+  headerShown: false,
+  lazy: false,
+  transitionSpec: TAB_TRANSITION_SPEC,
+  sceneStyleInterpolator: ({ current }) => ({
+    sceneStyle: {
+      opacity: current.progress.interpolate({
+        inputRange: [-1, 0, 1],
+        outputRange: [0, 1, 0],
+        extrapolate: 'clamp',
+      }),
+    },
+  }),
 };
 
 /**
@@ -265,35 +278,9 @@ function GlobalModalsOverlay() {
 }
 
 export default function TabLayout() {
-  const { width: screenWidth } = useWindowDimensions();
-
-  // Directional horizontal slide:
-  // Moving right in dock (e.g. Zincir -> Harcama): new screen slides right-to-left (+W -> 0), old slides left (0 -> -W)
-  // Moving left in dock (e.g. Harcama -> Zincir): new screen slides left-to-right (-W -> 0), old slides right (0 -> +W)
-  const screenOptions = useMemo<TabScreenOptions>(
-    () => ({
-      headerShown: false,
-      lazy: false,
-      transitionSpec: TAB_TRANSITION_SPEC,
-      sceneStyleInterpolator: ({ current }) => ({
-        sceneStyle: {
-          transform: [
-            {
-              translateX: current.progress.interpolate({
-                inputRange: [-1, 0, 1],
-                outputRange: [-screenWidth, 0, screenWidth],
-              }),
-            },
-          ],
-        },
-      }),
-    }),
-    [screenWidth]
-  );
-
   return (
     <View style={styles.root}>
-      <Tabs screenOptions={screenOptions} tabBar={renderDockTabBar}>
+      <Tabs screenOptions={TAB_SCREEN_OPTIONS} tabBar={renderDockTabBar}>
         <Tabs.Screen name="index" options={{ title: 'Zincir' }} />
         <Tabs.Screen name="finance" options={{ title: 'Harcama' }} />
         <Tabs.Screen name="calendar" options={{ title: 'Takvim' }} />

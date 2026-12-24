@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Animated,
-  Easing,
   LayoutChangeEvent,
   Platform,
   Pressable,
   StyleSheet,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import type { Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
@@ -41,6 +45,8 @@ type LiquidGlassDockProps = Parameters<
   NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>
 >[0];
 
+const DOCK_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+
 export function LiquidGlassDock({
   state,
   emitter,
@@ -50,7 +56,7 @@ export function LiquidGlassDock({
   const { palette } = useTheme();
   const { activeModal, setActiveModal } = useModalStore();
   const [dockWidth, setDockWidth] = useState(0);
-  const [dropletX] = useState(() => new Animated.Value(0));
+  const dropletX = useSharedValue(0);
   const hasPositionedRef = useRef(false);
 
   const innerWidth = Math.max(0, dockWidth - DOCK_PADDING * 2);
@@ -67,18 +73,20 @@ export function LiquidGlassDock({
     if (tabWidth <= 0) return;
     const targetX = getTabOffsetX(state.index, tabWidth);
     if (!hasPositionedRef.current) {
-      dropletX.setValue(targetX);
+      dropletX.value = targetX;
       hasPositionedRef.current = true;
       return;
     }
-    // Soft, liquid-smooth glide with zero bounce/jitter (280ms Apple deceleration)
-    Animated.timing(dropletX, {
-      toValue: targetX,
-      duration: 280,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-      useNativeDriver: true,
-    }).start();
+    // Soft, liquid-smooth UI-thread glide with zero bounce/jitter (260ms Apple deceleration)
+    dropletX.value = withTiming(targetX, {
+      duration: 260,
+      easing: DOCK_EASE,
+    });
   }, [state.index, tabWidth, dropletX]);
+
+  const dropletAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: dropletX.value }],
+  }));
 
   const handleLayout = (event: LayoutChangeEvent) => {
     setDockWidth(event.nativeEvent.layout.width);
@@ -179,10 +187,8 @@ export function LiquidGlassDock({
           pointerEvents="none"
           style={[
             styles.dropletWrapper,
-            {
-              width: tabWidth,
-              transform: [{ translateX: dropletX }],
-            },
+            { width: tabWidth },
+            dropletAnimStyle,
           ]}
         >
           <LinearGradient

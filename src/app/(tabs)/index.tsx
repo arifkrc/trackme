@@ -4,7 +4,6 @@ import React, {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from 'react';
@@ -19,11 +18,12 @@ import {
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
+import Reanimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   AnimatedHabitCard,
-  type HabitMotionState,
+  HABIT_LAYOUT_TRANSITION,
 } from '@/components/AnimatedHabitCard';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
@@ -64,62 +64,6 @@ const GOAL_PERIOD_OPTIONS = [
   { id: 'yearly' as const, label: 'Yıllık' },
 ];
 
-interface FlipEvent {
-  nonce: number;
-  todoFromIndex: number;
-  todoDeltaY: number;
-  doneFromIndex: number;
-  doneDeltaY: number;
-}
-
-const EMPTY_FLIP: FlipEvent = {
-  nonce: 0,
-  todoFromIndex: 999,
-  todoDeltaY: 0,
-  doneFromIndex: 999,
-  doneDeltaY: 0,
-};
-
-interface ToggleMotionState {
-  motionMap: Record<string, HabitMotionState>;
-  flipEvent: FlipEvent;
-}
-
-type ToggleMotionAction =
-  | { type: 'set'; key: string; state: HabitMotionState }
-  | { type: 'clear'; key: string; onlyIf?: HabitMotionState }
-  | { type: 'commitFlip'; key: string; state: HabitMotionState; flipEvent: FlipEvent };
-
-const INITIAL_TOGGLE_MOTION: ToggleMotionState = {
-  motionMap: {},
-  flipEvent: EMPTY_FLIP,
-};
-
-function toggleMotionReducer(
-  prev: ToggleMotionState,
-  action: ToggleMotionAction
-): ToggleMotionState {
-  if (action.type === 'set') {
-    if (prev.motionMap[action.key] === action.state) return prev;
-    return {
-      ...prev,
-      motionMap: { ...prev.motionMap, [action.key]: action.state },
-    };
-  }
-  if (action.type === 'clear') {
-    const curr = prev.motionMap[action.key];
-    if (!curr || (action.onlyIf && curr !== action.onlyIf)) return prev;
-    const nextMap = { ...prev.motionMap };
-    delete nextMap[action.key];
-    return { ...prev, motionMap: nextMap };
-  }
-  // Single atomic commit for FLIP shift + arrival motion (1 render instead of 2!)
-  return {
-    motionMap: { ...prev.motionMap, [action.key]: action.state },
-    flipEvent: action.flipEvent,
-  };
-}
-
 const HabitsScreenContent = React.memo(function HabitsScreenContent({
   store,
 }: {
@@ -145,11 +89,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const [prewarmStage, setPrewarmStage] = useState(0);
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
-  const [{ motionMap, flipEvent }, dispatchMotion] = useReducer(
-    toggleMotionReducer,
-    INITIAL_TOGGLE_MOTION
-  );
-  const flipNonceRef = useRef(0);
 
   useEffect(() => {
     const t1 = setTimeout(() => setPrewarmStage((s) => (s < 1 ? 1 : s)), 450);
@@ -243,38 +182,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
       return 0;
     });
   }, [triggerDaySlide, triggerChainPull, chainMode]);
-  const pendingTimersRef = useRef<
-    Map<
-      string,
-      {
-        timer: ReturnType<typeof setTimeout>;
-        dateKey: string;
-        habitId: string;
-        kind: 'completing' | 'unchecking';
-      }
-    >
-  >(new Map());
-  const returnTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const toggleHabitRef = useRef(toggleHabitCompletion);
-  useEffect(() => {
-    toggleHabitRef.current = toggleHabitCompletion;
-  }, [toggleHabitCompletion]);
-
-  useEffect(() => {
-    const pendingMap = pendingTimersRef.current;
-    const returnMap = returnTimersRef.current;
-    return () => {
-      // Flush any in-flight completion/undo on unmount so a quick tab switch never drops a tap
-      pendingMap.forEach((entry) => {
-        clearTimeout(entry.timer);
-        toggleHabitRef.current(entry.dateKey, entry.habitId);
-      });
-      pendingMap.clear();
-      returnMap.forEach((t) => clearTimeout(t));
-      returnMap.clear();
-    };
-  }, []);
-
   const today = useMemo(() => getTodayDate(), []);
   const selectedDate = useMemo(
     () => addDays(today, selectedDayOffset),
@@ -285,15 +192,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const nextDate = useMemo(() => addDays(selectedDate, 1), [selectedDate]);
   const isFutureDay = selectedDayOffset > 0;
 
-  // Hold heavy SpiralChainView + 90-day stats frozen while a habit card is mid-flight
-  // so ZERO SVG reconciliation or streak loops ever run during the 60/120fps card glide!
-  const isHabitInFlight = Object.keys(motionMap).length > 0;
-  const [settledCompletions, setSettledCompletions] = useState(state.completions);
-  if (!isHabitInFlight && settledCompletions !== state.completions) {
-    setSettledCompletions(state.completions);
-  }
-
-  const deferredCompletions = useDeferredValue(settledCompletions);
+  const deferredCompletions = useDeferredValue(state.completions);
   const deferredHabits = useDeferredValue(state.habits);
 
   // Fire chain mode-switch pull synchronously AFTER the new mode commits (useLayoutEffect)
@@ -314,106 +213,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const { todoHabits, doneHabits } = useMemo(
     () => getHabitsForDate(selectedKey, state.habits, state.completions),
     [selectedKey, state.habits, state.completions]
-  );
-
-  // Refs for latest list indices inside FLIP timers without recreating callbacks
-  const todoHabitsRef = useRef(todoHabits);
-  const doneHabitsRef = useRef(doneHabits);
-  const allHabitsRef = useRef(state.habits);
-  useEffect(() => {
-    todoHabitsRef.current = todoHabits;
-    doneHabitsRef.current = doneHabits;
-    allHabitsRef.current = state.habits;
-  }, [todoHabits, doneHabits, state.habits]);
-
-  const handleToggleHabitAnimated = useCallback(
-    (dateKey: string, habitId: string, currentlyDone: boolean) => {
-      const key = `${dateKey}::${habitId}`;
-      const existing = pendingTimersRef.current.get(key);
-
-      // Tapping again while focusing/gliding cancels immediately & springs straight back!
-      if (existing) {
-        clearTimeout(existing.timer);
-        pendingTimersRef.current.delete(key);
-        dispatchMotion({ type: 'clear', key });
-        return;
-      }
-
-      if (currentlyDone) {
-        // Undo from Yapılanlar: lift IN FRONT & glide smoothly over the front back to Yapılacaklar
-        dispatchMotion({ type: 'set', key, state: 'unchecking' });
-        const timer = setTimeout(() => {
-          pendingTimersRef.current.delete(key);
-
-          // Compute exact FLIP shift indices before state commit (zero LayoutAnimation stutter!)
-          const doneIdx = doneHabitsRef.current.findIndex((h) => h.id === habitId);
-          const allOrder = allHabitsRef.current;
-          const targetOrderIdx = allOrder.findIndex((h) => h.id === habitId);
-          let insertTodoIdx = 0;
-          for (let i = 0; i < todoHabitsRef.current.length; i += 1) {
-            const idx = allOrder.findIndex((h) => h.id === todoHabitsRef.current[i].id);
-            if (idx >= 0 && idx < targetOrderIdx) insertTodoIdx += 1;
-          }
-
-          flipNonceRef.current += 1;
-          toggleHabitRef.current(dateKey, habitId);
-          dispatchMotion({
-            type: 'commitFlip',
-            key,
-            state: 'returning',
-            flipEvent: {
-              nonce: flipNonceRef.current,
-              todoFromIndex: insertTodoIdx + 1,
-              todoDeltaY: -66,
-              doneFromIndex: doneIdx >= 0 ? doneIdx : 999,
-              doneDeltaY: 66,
-            },
-          });
-
-          const prevRet = returnTimersRef.current.get(key);
-          if (prevRet) clearTimeout(prevRet);
-          const retTimer = setTimeout(() => {
-            returnTimersRef.current.delete(key);
-            dispatchMotion({ type: 'clear', key, onlyIf: 'returning' });
-          }, 240);
-          returnTimersRef.current.set(key, retTimer);
-        }, 145);
-        pendingTimersRef.current.set(key, { timer, dateKey, habitId, kind: 'unchecking' });
-        return;
-      }
-
-      // Complete from Yapılacaklar: instant crisp focus -> glide BEHIND while siblings wave -> FLIP settle
-      dispatchMotion({ type: 'set', key, state: 'completing' });
-      const timer = setTimeout(() => {
-        pendingTimersRef.current.delete(key);
-        const removedTodoIdx = todoHabitsRef.current.findIndex((h) => h.id === habitId);
-
-        flipNonceRef.current += 1;
-        toggleHabitRef.current(dateKey, habitId);
-        dispatchMotion({
-          type: 'commitFlip',
-          key,
-          state: 'arrivedDone',
-          flipEvent: {
-            nonce: flipNonceRef.current,
-            todoFromIndex: removedTodoIdx >= 0 ? removedTodoIdx : 999,
-            todoDeltaY: 66,
-            doneFromIndex: 999,
-            doneDeltaY: 0,
-          },
-        });
-
-        const prevRet = returnTimersRef.current.get(key);
-        if (prevRet) clearTimeout(prevRet);
-        const retTimer = setTimeout(() => {
-          returnTimersRef.current.delete(key);
-          dispatchMotion({ type: 'clear', key, onlyIf: 'arrivedDone' });
-        }, 230);
-        returnTimersRef.current.set(key, retTimer);
-      }, 255);
-      pendingTimersRef.current.set(key, { timer, dateKey, habitId, kind: 'completing' });
-    },
-    []
   );
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
@@ -496,10 +295,10 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   }, []);
 
   const handleHabitCardToggle = useCallback(
-    (habitId: string, isDone: boolean) => {
-      handleToggleHabitAnimated(selectedKey, habitId, isDone);
+    (habitId: string) => {
+      toggleHabitCompletion(selectedKey, habitId);
     },
-    [handleToggleHabitAnimated, selectedKey]
+    [toggleHabitCompletion, selectedKey]
   );
 
   const handleHabitStepToggle = useCallback(
@@ -509,42 +308,15 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     [toggleRoutineStep, selectedKey]
   );
 
-  // Find index of any currently-completing habit in Yapılacaklar so cards below it ripple in a wave
-  const completingTodoIdx = useMemo(() => {
-    for (let i = 0; i < todoHabits.length; i += 1) {
-      if (motionMap[`${selectedKey}::${todoHabits[i].id}`] === 'completing') {
-        return i;
-      }
-    }
-    return -1;
-  }, [todoHabits, motionMap, selectedKey]);
-
-  const renderHabitRow = (habit: HabitItem, isDone: boolean, rowIndex: number) => {
+  const renderHabitRow = (habit: HabitItem, isDone: boolean) => {
     const stepState = state.routineStepState[selectedKey]?.[habit.id];
-    const motionState: HabitMotionState =
-      motionMap[`${selectedKey}::${habit.id}`] ??
-      (habit.id === lastAddedId ? 'entering' : 'idle');
-    const waveIndex =
-      !isDone && completingTodoIdx >= 0 && rowIndex > completingTodoIdx
-        ? rowIndex - completingTodoIdx - 1
-        : -1;
-    const flipFromY = !isDone
-      ? rowIndex >= flipEvent.todoFromIndex
-        ? flipEvent.todoDeltaY
-        : 0
-      : rowIndex >= flipEvent.doneFromIndex
-      ? flipEvent.doneDeltaY
-      : 0;
 
     return (
       <AnimatedHabitCard
         key={habit.id}
         habit={habit}
         isDone={isDone}
-        motionState={motionState}
-        waveIndex={waveIndex}
-        flipNonce={flipEvent.nonce}
-        flipFromY={flipFromY}
+        isNew={habit.id === lastAddedId}
         isFutureDay={isFutureDay}
         isExpanded={expandedRoutineId === habit.id}
         stepState={stepState}
@@ -822,28 +594,38 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                     Henüz alışkanlık yok. Ortadaki + ile ilk halkayı ekle
                   </Text>
                 </View>
-              ) : todoHabits.length === 0 ? (
-                <View style={[styles.allDoneBanner, { backgroundColor: palette.emeraldBg }]}>
-                  <Ionicons name="checkmark-circle" size={17} color={palette.emerald} />
-                  <Text style={[styles.allDoneText, { color: palette.emerald }]}>
-                    Harika! Bu günün tüm halkaları tamamlandı
-                  </Text>
-                </View>
               ) : (
+                /* Unified single parent container so toggled cards NEVER unmount/remount —
+                   Reanimated LinearTransition glides them smoothly on the UI thread at 120fps! */
                 <View style={styles.listGap}>
-                  {todoHabits.map((h, idx) => renderHabitRow(h, false, idx))}
-                </View>
-              )}
+                  {todoHabits.length === 0 && (
+                    <Reanimated.View
+                      key="__all_done_banner__"
+                      layout={HABIT_LAYOUT_TRANSITION}
+                      style={[styles.allDoneBanner, { backgroundColor: palette.emeraldBg }]}
+                    >
+                      <Ionicons name="checkmark-circle" size={17} color={palette.emerald} />
+                      <Text style={[styles.allDoneText, { color: palette.emerald }]}>
+                        Harika! Bu günün tüm halkaları tamamlandı
+                      </Text>
+                    </Reanimated.View>
+                  )}
 
-              {/* Yapılanlar */}
-              {doneHabits.length > 0 && (
-                <View style={[styles.doneSection, { borderTopColor: palette.borderSoft }]}>
-                  <Text style={[styles.sectionLabel, { color: palette.muted, marginBottom: 8 }]}>
-                    YAPILANLAR ({doneHabits.length})
-                  </Text>
-                  <View style={styles.listGap}>
-                    {doneHabits.map((h, idx) => renderHabitRow(h, true, idx))}
-                  </View>
+                  {todoHabits.map((h) => renderHabitRow(h, false))}
+
+                  {doneHabits.length > 0 && (
+                    <Reanimated.View
+                      key="__done_divider__"
+                      layout={HABIT_LAYOUT_TRANSITION}
+                      style={[styles.doneSection, { borderTopColor: palette.borderSoft }]}
+                    >
+                      <Text style={[styles.sectionLabel, { color: palette.muted }]}>
+                        YAPILANLAR ({doneHabits.length})
+                      </Text>
+                    </Reanimated.View>
+                  )}
+
+                  {doneHabits.map((h) => renderHabitRow(h, true))}
                 </View>
               )}
             </Animated.View>
