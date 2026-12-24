@@ -1,6 +1,6 @@
 import type { HabitItem } from '@/types/app';
 import { addDays, getTodayDate, toDateKey } from '@/utils/dates';
-import { getHabitIntervalDays, isHabitDueOnDate } from '@/utils/habitVisibility';
+import { isHabitDueOnDate } from '@/utils/habitVisibility';
 
 export interface ChainStats {
   streak: number;

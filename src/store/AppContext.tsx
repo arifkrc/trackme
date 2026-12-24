@@ -497,6 +497,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.paymentGroups !== s.paymentGroups ||
       prevCore.userName !== s.userName ||
       prevCore.hasCompletedOnboarding !== s.hasCompletedOnboarding ||
+      prevCore.installedAt !== s.installedAt ||
       prevCore.reminders !== s.reminders ||
       prevCore.themeMode !== s.themeMode ||
       prevCore.currency !== s.currency;
