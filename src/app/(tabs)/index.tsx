@@ -139,8 +139,10 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const { setActiveModal } = useModalStore();
   const openGoalModal = useCallback(() => setActiveModal('goal'), [setActiveModal]);
 
-  // Default: Haftalık (Weekly) chain view — direct single-frame switch (SpiralChainView caches geo & nodes)
+  // Default: Haftalık (Weekly) chain view — pre-warm Monthly & Yearly SVGs in idle time
+  // so switching Haftalık <-> Aylık <-> Yıllık destroys/creates 0 native RNSVG views!
   const [chainMode, setChainMode] = useState<ChainViewMode>('weekly');
+  const [prewarmStage, setPrewarmStage] = useState(0);
   const [selectedDayOffset, setSelectedDayOffset] = useState(0);
   const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
   const [{ motionMap, flipEvent }, dispatchMotion] = useReducer(
@@ -149,11 +151,19 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   );
   const flipNonceRef = useRef(0);
 
-  // Directional native-driver animations for Day Swipe, Goal Tabs, and Chain Pull/Tug
+  useEffect(() => {
+    const t1 = setTimeout(() => setPrewarmStage((s) => (s < 1 ? 1 : s)), 450);
+    const t2 = setTimeout(() => setPrewarmStage((s) => (s < 2 ? 2 : s)), 900);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, []);
+
+  // Directional native-driver animations for Day Swipe and Chain Pull/Tug
   const [daySlideX] = useState(() => new Animated.Value(0));
   const [dayOpacity] = useState(() => new Animated.Value(1));
   const [chainPullX] = useState(() => new Animated.Value(0));
-  const [chainPullRot] = useState(() => new Animated.Value(0));
   const [chainPullScale] = useState(() => new Animated.Value(1));
   const [chainPullOpacity] = useState(() => new Animated.Value(1));
 
@@ -183,52 +193,35 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const triggerChainPull = useCallback(
     (dir: -1 | 1, modeForPull: ChainViewMode) => {
       chainPullX.stopAnimation();
-      chainPullRot.stopAnimation();
       chainPullScale.stopAnimation();
       chainPullOpacity.stopAnimation();
 
       const isSpiral = modeForPull !== 'weekly';
-      chainPullX.setValue(dir * (isSpiral ? 34 : 68));
-      chainPullRot.setValue(isSpiral ? dir * 8 : 0);
-      chainPullScale.setValue(isSpiral ? 0.955 : 0.985);
-      chainPullOpacity.setValue(0.32);
+      chainPullX.setValue(dir * (isSpiral ? 32 : 54));
+      chainPullScale.setValue(isSpiral ? 0.975 : 0.988);
+      chainPullOpacity.setValue(0.35);
 
       Animated.parallel([
         Animated.timing(chainPullX, {
           toValue: 0,
-          duration: 320,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(chainPullRot, {
-          toValue: 0,
-          duration: 330,
+          duration: 240,
           easing: APPLE_EASE,
           useNativeDriver: true,
         }),
         Animated.timing(chainPullScale, {
           toValue: 1,
-          duration: 320,
+          duration: 240,
           easing: APPLE_EASE,
           useNativeDriver: true,
         }),
         Animated.timing(chainPullOpacity, {
           toValue: 1,
-          duration: 240,
+          duration: 200,
           useNativeDriver: true,
         }),
       ]).start();
     },
-    [chainPullX, chainPullRot, chainPullScale, chainPullOpacity]
-  );
-
-  const chainRotateInterpolate = useMemo(
-    () =>
-      chainPullRot.interpolate({
-        inputRange: [-12, 0, 12],
-        outputRange: ['-12deg', '0deg', '12deg'],
-      }),
-    [chainPullRot]
+    [chainPullX, chainPullScale, chainPullOpacity]
   );
 
   const goDayBy = useCallback(
@@ -436,13 +429,6 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
       ? 'Yarın'
       : formatDayMonthTR(selectedDate);
 
-  const centerLabel =
-    chainMode === 'weekly'
-      ? `${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${weekOfMonth}.H`
-      : chainMode === 'monthly'
-      ? `${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${selectedDate.getFullYear()}`
-      : `${selectedDate.getFullYear()} ZİNCİRİM`;
-
   const chainNavCenterLabel =
     chainMode === 'weekly'
       ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta`
@@ -627,26 +613,56 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
 
           <View style={styles.chainViewport}>
             <Animated.View
+              renderToHardwareTextureAndroid
               style={{
                 width: '100%',
                 opacity: chainPullOpacity,
                 transform: [
                   { translateX: chainPullX },
-                  { rotate: chainRotateInterpolate },
                   { scale: chainPullScale },
                 ],
               }}
             >
-              <SpiralChainView
-                mode={chainMode}
-                anchorDate={selectedDate}
-                completions={deferredCompletions}
-                habits={deferredHabits}
-                selectedDateKey={selectedKey}
-                score={stats.score}
-                centerLabel={centerLabel}
-                onSelectDateKey={handleSelectSpiralDate}
-              />
+              <View style={chainMode !== 'weekly' && styles.hiddenChain}>
+                <SpiralChainView
+                  mode="weekly"
+                  anchorDate={selectedDate}
+                  completions={deferredCompletions}
+                  habits={deferredHabits}
+                  selectedDateKey={selectedKey}
+                  score={stats.score}
+                  centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${weekOfMonth}.H`}
+                  onSelectDateKey={handleSelectSpiralDate}
+                />
+              </View>
+              {(prewarmStage >= 1 || chainMode === 'monthly') && (
+                <View style={chainMode !== 'monthly' && styles.hiddenChain}>
+                  <SpiralChainView
+                    mode="monthly"
+                    anchorDate={selectedDate}
+                    completions={deferredCompletions}
+                    habits={deferredHabits}
+                    selectedDateKey={selectedKey}
+                    score={stats.score}
+                    centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${selectedDate.getFullYear()}`}
+                    onSelectDateKey={handleSelectSpiralDate}
+                  />
+                </View>
+              )}
+              {(prewarmStage >= 2 || chainMode === 'yearly') && (
+                <View style={chainMode !== 'yearly' && styles.hiddenChain}>
+                  <SpiralChainView
+                    mode="yearly"
+                    anchorDate={selectedDate}
+                    completions={deferredCompletions}
+                    habits={deferredHabits}
+                    selectedDateKey={selectedKey}
+                    score={stats.score}
+                    centerLabel={`${selectedDate.getFullYear()} ZİNCİRİM`}
+                    onSelectDateKey={handleSelectSpiralDate}
+                  />
+                </View>
+              )}
             </Animated.View>
           </View>
         </View>
@@ -1105,6 +1121,9 @@ const styles = StyleSheet.create({
   },
   goalTabsWrap: {
     marginBottom: 12,
+  },
+  hiddenChain: {
+    display: 'none',
   },
   modeTabBtn: {
     flex: 1,
