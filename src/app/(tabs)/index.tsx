@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -301,9 +302,16 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
 
   const deferredCompletions = useDeferredValue(settledCompletions);
   const deferredHabits = useDeferredValue(state.habits);
-  const deferredChainMode = useDeferredValue(chainMode);
-  const deferredSelectedDate = useDeferredValue(selectedDate);
-  const deferredSelectedKey = useDeferredValue(selectedKey);
+
+  // Fire chain mode-switch pull synchronously AFTER the new mode commits (useLayoutEffect)
+  // so the old mode (e.g. Haftalık) NEVER re-animates before Aylık/Yıllık appears!
+  const pendingModePullRef = useRef<{ dir: -1 | 1; mode: ChainViewMode } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingModePullRef.current;
+    if (!pending) return;
+    pendingModePullRef.current = null;
+    triggerChainPull(pending.dir, pending.mode);
+  }, [chainMode, triggerChainPull]);
 
   const stats = useMemo(
     () => computeChainStats(deferredCompletions, deferredHabits, 'all'),
@@ -611,7 +619,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
             value={chainMode}
             onChange={(next) => {
               const dir: -1 | 1 = MODE_ORDER[next] >= MODE_ORDER[chainMode] ? 1 : -1;
-              triggerChainPull(dir, next);
+              pendingModePullRef.current = { dir, mode: next };
               setChainMode(next);
             }}
             style={styles.modeTabsWrap}
@@ -630,11 +638,11 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
               }}
             >
               <SpiralChainView
-                mode={deferredChainMode}
-                anchorDate={deferredSelectedDate}
+                mode={chainMode}
+                anchorDate={selectedDate}
                 completions={deferredCompletions}
                 habits={deferredHabits}
-                selectedDateKey={deferredSelectedKey}
+                selectedDateKey={selectedKey}
                 score={stats.score}
                 centerLabel={centerLabel}
                 onSelectDateKey={handleSelectSpiralDate}
