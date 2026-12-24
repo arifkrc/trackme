@@ -344,6 +344,32 @@ function OnboardingGuideContent({
                     {currentSlide.summary}
                   </Text>
 
+                  {step === SCREEN_SLIDES.length - 1 && (
+                    <View
+                      style={[
+                        styles.demoNoteBox,
+                        {
+                          backgroundColor: palette.blueSoft,
+                          borderColor: palette.borderSoft,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="information-circle-outline"
+                        size={17}
+                        color={palette.blue}
+                        style={{ marginTop: 1 }}
+                      />
+                      <Text style={[styles.demoNoteText, { color: palette.inkSecondary }]}>
+                        Uygulama keşfetmen için örnek demo verileriyle açılır. İstediğin zaman{' '}
+                        <Text style={{ fontFamily: FONTS.bodyBold, color: palette.rose }}>
+                          Profil › Demo Verilerini Sil
+                        </Text>{' '}
+                        butonundan temizleyip sıfırdan başlayabilirsin.
+                      </Text>
+                    </View>
+                  )}
+
                   {/* 4 Screen Progress Dots */}
                   <View style={styles.dotsRow}>
                     {SCREEN_SLIDES.map((s, idx) => {
@@ -631,6 +657,23 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodyRegular,
     lineHeight: 21,
     textAlign: 'center',
+  },
+  demoNoteBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 4,
+    width: '100%',
+  },
+  demoNoteText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: FONTS.bodyMedium,
+    lineHeight: 17.5,
   },
   dotsRow: {
     flexDirection: 'row',
