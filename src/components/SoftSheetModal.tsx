@@ -70,8 +70,8 @@ export function SoftSheetModal({
 
   const [backdropOpacity] = useState(() => new Animated.Value(0));
   const [sheetOpacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(44));
-  const [scale] = useState(() => new Animated.Value(0.975));
+  const [translateY] = useState(() => new Animated.Value(84));
+  const [scale] = useState(() => new Animated.Value(0.985));
 
   // Hardware Android back button closes the open sheet cleanly
   useEffect(() => {
@@ -84,7 +84,10 @@ export function SoftSheetModal({
   }, [visible, onClose]);
 
   useEffect(() => {
-    let rafId: number | null = null;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    let contentTimer: ReturnType<typeof setTimeout> | null = null;
+
     if (visible) {
       backdropOpacity.stopAnimation();
       sheetOpacity.stopAnimation();
@@ -93,43 +96,50 @@ export function SoftSheetModal({
 
       backdropOpacity.setValue(0);
       sheetOpacity.setValue(0);
-      translateY.setValue(44);
-      scale.setValue(0.975);
+      translateY.setValue(84);
+      scale.setValue(0.985);
 
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 1,
-          duration: 180,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(sheetOpacity, {
-          toValue: 1,
-          duration: 150,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.spring(translateY, {
-          toValue: 0,
-          stiffness: 320,
-          damping: 28,
-          mass: 0.9,
-          useNativeDriver: true,
-        }),
-        Animated.spring(scale, {
-          toValue: 1,
-          stiffness: 320,
-          damping: 28,
-          mass: 0.9,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      // Double rAF waits until Android Yoga layout & native Portal views finish mounting
+      // so the spring glides uninterrupted from pixel 0 (zero skipped first frames!).
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          Animated.parallel([
+            Animated.timing(backdropOpacity, {
+              toValue: 1,
+              duration: 190,
+              easing: Easing.out(Easing.quad),
+              useNativeDriver: true,
+            }),
+            Animated.timing(sheetOpacity, {
+              toValue: 1,
+              duration: 165,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+            Animated.spring(translateY, {
+              toValue: 0,
+              stiffness: 320,
+              damping: 28,
+              mass: 0.9,
+              useNativeDriver: true,
+            }),
+            Animated.spring(scale, {
+              toValue: 1,
+              stiffness: 320,
+              damping: 28,
+              mass: 0.9,
+              useNativeDriver: true,
+            }),
+          ]).start();
 
-      if (deferHeavyContent) {
-        rafId = requestAnimationFrame(() => {
-          setContentReady(true);
+          if (deferHeavyContent) {
+            // Mount heavy body only once the sheet has visually settled -> zero mid-flight height jump!
+            contentTimer = setTimeout(() => {
+              setContentReady(true);
+            }, 210);
+          }
         });
-      }
+      });
     } else if (keepMounted) {
       Animated.parallel([
         Animated.timing(backdropOpacity, {
@@ -145,13 +155,13 @@ export function SoftSheetModal({
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
-          toValue: 32,
+          toValue: 56,
           duration: 175,
           easing: Easing.bezier(0.32, 0, 0.67, 0),
           useNativeDriver: true,
         }),
         Animated.timing(scale, {
-          toValue: 0.98,
+          toValue: 0.985,
           duration: 175,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
@@ -164,7 +174,9 @@ export function SoftSheetModal({
       });
     }
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (raf1 !== null) cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+      if (contentTimer !== null) clearTimeout(contentTimer);
     };
   }, [
     visible,
@@ -325,7 +337,7 @@ const styles = StyleSheet.create({
         shadowRadius: 28,
       },
       android: {
-        elevation: 16,
+        elevation: 0,
       },
       default: {
         shadowOffset: { width: 0, height: 14 },
@@ -347,6 +359,7 @@ const styles = StyleSheet.create({
   skeletonWrap: {
     gap: 12,
     paddingVertical: 10,
+    minHeight: 280,
   },
   skeletonBarLg: {
     height: 20,
