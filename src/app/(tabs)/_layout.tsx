@@ -1,16 +1,27 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
-  Easing,
+  Animated as RNAnimated,
+  Easing as RNEasing,
   Platform,
   Pressable,
   StyleSheet,
   View,
 } from 'react-native';
+import PagerView, {
+  type PagerViewOnPageScrollEventData,
+  type PagerViewOnPageSelectedEvent,
+  type PagerViewProps,
+} from 'react-native-pager-view';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  useEvent,
+  useHandler,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
-import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AddExpenseModal } from '@/components/AddExpenseModal';
@@ -22,32 +33,42 @@ import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
 
-type TabBarFn = NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>;
-type TabScreenOptions = NonNullable<React.ComponentProps<typeof Tabs>['screenOptions']>;
+import CalendarScreen from './calendar';
+import FinanceScreen from './finance';
+import ZincirScreen from './index';
+import ProfileScreen from './profile';
 
-// Module-level stable tabBar renderer & crisp native-style fade transition (zero heavy SVG horizontal drag)
-const renderDockTabBar: TabBarFn = (props) => <LiquidGlassDock {...props} />;
-const TAB_TRANSITION_SPEC = {
-  animation: 'timing' as const,
-  config: {
-    duration: 140,
-    easing: Easing.out(Easing.cubic),
-  },
+const AnimatedPagerView = Reanimated.createAnimatedComponent(PagerView);
+
+// Memoized screen pages so changing activeIndex never re-renders any tab screen
+const MemoZincirPage = React.memo(ZincirScreen);
+const MemoFinancePage = React.memo(FinanceScreen);
+const MemoCalendarPage = React.memo(CalendarScreen);
+const MemoProfilePage = React.memo(ProfileScreen);
+
+type PageScrollHandlerMap = {
+  onPageScroll: (e: PagerViewOnPageScrollEventData) => void;
 };
-const TAB_SCREEN_OPTIONS: TabScreenOptions = {
-  headerShown: false,
-  lazy: false,
-  transitionSpec: TAB_TRANSITION_SPEC,
-  sceneStyleInterpolator: ({ current }) => ({
-    sceneStyle: {
-      opacity: current.progress.interpolate({
-        inputRange: [-1, 0, 1],
-        outputRange: [0, 1, 0],
-        extrapolate: 'clamp',
-      }),
+
+function usePagerScrollHandler(
+  handlers: PageScrollHandlerMap,
+  dependencies?: unknown[]
+): PagerViewProps['onPageScroll'] {
+  const { doDependenciesDiffer } = useHandler(handlers, dependencies);
+  const subscribeForEvents = ['onPageScroll'];
+
+  return useEvent<PagerViewOnPageScrollEventData>(
+    (event) => {
+      'worklet';
+      const { onPageScroll } = handlers;
+      if (onPageScroll && event.eventName.endsWith('PageScroll')) {
+        onPageScroll(event);
+      }
     },
-  }),
-};
+    subscribeForEvents,
+    doDependenciesDiffer
+  ) as unknown as PagerViewProps['onPageScroll'];
+}
 
 /**
  * Isolated overlay subscribing ONLY to ModalContext, ThemeContext, and stable AppActions.
@@ -83,9 +104,9 @@ function GlobalModalsOverlay() {
     setLastQuickMenuKind(activeModal);
   }
 
-  const [menuOpacity] = useState(() => new Animated.Value(0));
-  const [menuScale] = useState(() => new Animated.Value(0.95));
-  const [menuY] = useState(() => new Animated.Value(20));
+  const [menuOpacity] = useState(() => new RNAnimated.Value(0));
+  const [menuScale] = useState(() => new RNAnimated.Value(0.95));
+  const [menuY] = useState(() => new RNAnimated.Value(20));
 
   useEffect(() => {
     if (isQuickMenuOpen) {
@@ -93,44 +114,44 @@ function GlobalModalsOverlay() {
       menuScale.setValue(0.95);
       menuY.setValue(20);
 
-      Animated.parallel([
-        Animated.timing(menuOpacity, {
+      RNAnimated.parallel([
+        RNAnimated.timing(menuOpacity, {
           toValue: 1,
           duration: 200,
-          easing: Easing.out(Easing.cubic),
+          easing: RNEasing.out(RNEasing.cubic),
           useNativeDriver: true,
         }),
-        Animated.timing(menuScale, {
+        RNAnimated.timing(menuScale, {
           toValue: 1,
           duration: 240,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
+          easing: RNEasing.bezier(0.22, 1, 0.36, 1),
           useNativeDriver: true,
         }),
-        Animated.timing(menuY, {
+        RNAnimated.timing(menuY, {
           toValue: 0,
           duration: 240,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
+          easing: RNEasing.bezier(0.22, 1, 0.36, 1),
           useNativeDriver: true,
         }),
       ]).start();
     } else if (keepMenuMounted) {
-      Animated.parallel([
-        Animated.timing(menuOpacity, {
+      RNAnimated.parallel([
+        RNAnimated.timing(menuOpacity, {
           toValue: 0,
           duration: 155,
-          easing: Easing.in(Easing.quad),
+          easing: RNEasing.in(RNEasing.quad),
           useNativeDriver: true,
         }),
-        Animated.timing(menuScale, {
+        RNAnimated.timing(menuScale, {
           toValue: 0.96,
           duration: 165,
-          easing: Easing.in(Easing.quad),
+          easing: RNEasing.in(RNEasing.quad),
           useNativeDriver: true,
         }),
-        Animated.timing(menuY, {
+        RNAnimated.timing(menuY, {
           toValue: 14,
           duration: 165,
-          easing: Easing.in(Easing.quad),
+          easing: RNEasing.in(RNEasing.quad),
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -156,7 +177,7 @@ function GlobalModalsOverlay() {
     <>
       {(keepMenuMounted || isQuickMenuOpen) && (
         <View style={styles.popoverOverlay} pointerEvents="box-none">
-          <Animated.View
+          <RNAnimated.View
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
@@ -169,7 +190,7 @@ function GlobalModalsOverlay() {
             ]}
           />
           <Pressable style={StyleSheet.absoluteFill} onPress={closeModal} />
-          <Animated.View
+          <RNAnimated.View
             style={[
               styles.menuCard,
               {
@@ -243,7 +264,7 @@ function GlobalModalsOverlay() {
                 </Pressable>
               </>
             )}
-          </Animated.View>
+          </RNAnimated.View>
         </View>
       )}
 
@@ -278,14 +299,96 @@ function GlobalModalsOverlay() {
 }
 
 export default function TabLayout() {
+  const { palette } = useTheme();
+  const { setActiveModal } = useModalStore();
+  const pagerRef = useRef<PagerView>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  const scrollProgress = useSharedValue(0);
+
+  // 1:1 UI-thread native PagerView scroll tracking -> drives LiquidGlassDock droplet at 120Hz
+  const handlePageScroll = usePagerScrollHandler(
+    {
+      onPageScroll: (e) => {
+        'worklet';
+        scrollProgress.set(e.position + e.offset);
+      },
+    },
+    [scrollProgress]
+  );
+
+  const handlePageSelected = useCallback(
+    (e: PagerViewOnPageSelectedEvent) => {
+      const nextIdx = e.nativeEvent.position;
+      scrollProgress.set(nextIdx);
+      if (nextIdx !== activeIndexRef.current) {
+        activeIndexRef.current = nextIdx;
+        setActiveIndex(nextIdx);
+        setActiveModal('none');
+        if (Platform.OS !== 'web') {
+          Haptics.selectionAsync().catch(() => {});
+        }
+      }
+    },
+    [scrollProgress, setActiveModal]
+  );
+
+  const handleSelectTab = useCallback(
+    (index: number) => {
+      activeIndexRef.current = index;
+      setActiveIndex(index);
+      if (Platform.OS === 'web') {
+        scrollProgress.set(
+          withTiming(index, {
+            duration: 240,
+            easing: ReanimatedEasing.bezier(0.22, 1, 0.36, 1),
+          })
+        );
+      } else {
+        pagerRef.current?.setPage(index);
+      }
+    },
+    [scrollProgress]
+  );
+
   return (
-    <View style={styles.root}>
-      <Tabs screenOptions={TAB_SCREEN_OPTIONS} tabBar={renderDockTabBar}>
-        <Tabs.Screen name="index" options={{ title: 'Zincir' }} />
-        <Tabs.Screen name="finance" options={{ title: 'Harcama' }} />
-        <Tabs.Screen name="calendar" options={{ title: 'Takvim' }} />
-        <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
-      </Tabs>
+    <View style={[styles.root, { backgroundColor: palette.bg }]}>
+      {Platform.OS === 'web' ? (
+        <View style={styles.page}>
+          {activeIndex === 0 && <MemoZincirPage />}
+          {activeIndex === 1 && <MemoFinancePage />}
+          {activeIndex === 2 && <MemoCalendarPage />}
+          {activeIndex === 3 && <MemoProfilePage />}
+        </View>
+      ) : (
+        <AnimatedPagerView
+          ref={pagerRef}
+          style={[styles.pager, { backgroundColor: palette.bg }]}
+          initialPage={0}
+          offscreenPageLimit={3}
+          onPageScroll={handlePageScroll}
+          onPageSelected={handlePageSelected}
+        >
+          <View key="index" style={styles.page} collapsable={false}>
+            <MemoZincirPage />
+          </View>
+          <View key="finance" style={styles.page} collapsable={false}>
+            <MemoFinancePage />
+          </View>
+          <View key="calendar" style={styles.page} collapsable={false}>
+            <MemoCalendarPage />
+          </View>
+          <View key="profile" style={styles.page} collapsable={false}>
+            <MemoProfilePage />
+          </View>
+        </AnimatedPagerView>
+      )}
+
+      <LiquidGlassDock
+        activeIndex={activeIndex}
+        scrollProgress={scrollProgress}
+        onSelectTab={handleSelectTab}
+      />
       <GlobalModalsOverlay />
     </View>
   );
@@ -293,6 +396,12 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   root: {
+    flex: 1,
+  },
+  pager: {
+    flex: 1,
+  },
+  page: {
     flex: 1,
   },
   popoverOverlay: {

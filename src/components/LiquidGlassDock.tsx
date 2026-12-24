@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   LayoutChangeEvent,
   Platform,
@@ -7,89 +7,93 @@ import {
   View,
 } from 'react-native';
 import Animated, {
-  Easing,
+  Extrapolation,
+  interpolate,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
-  withTiming,
 } from 'react-native-reanimated';
 import { AppText as Text } from '@/components/AppText';
-import type { Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
-const TAB_META: Record<string, { label: string; icon: IconName; activeIcon: IconName }> = {
-  index: { label: 'Zincir', icon: 'link-outline', activeIcon: 'link' },
-  finance: { label: 'Harcama', icon: 'wallet-outline', activeIcon: 'wallet' },
-  calendar: { label: 'Takvim', icon: 'calendar-outline', activeIcon: 'calendar' },
-  profile: { label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
-};
+export interface DockTabItem {
+  key: 'index' | 'finance' | 'calendar' | 'profile';
+  label: string;
+  icon: IconName;
+  activeIcon: IconName;
+}
+
+export const DOCK_TABS: readonly DockTabItem[] = [
+  { key: 'index', label: 'Zincir', icon: 'link-outline', activeIcon: 'link' },
+  { key: 'finance', label: 'Harcama', icon: 'wallet-outline', activeIcon: 'wallet' },
+  { key: 'calendar', label: 'Takvim', icon: 'calendar-outline', activeIcon: 'calendar' },
+  { key: 'profile', label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
+];
 
 const DOCK_PADDING = 5;
 const DOCK_HEIGHT = 57;
 const CENTER_SLOT_WIDTH = 56;
 
-function getTabOffsetX(tabIndex: number, tabWidth: number): number {
-  if (tabIndex < 2) return tabIndex * tabWidth;
-  return tabIndex * tabWidth + CENTER_SLOT_WIDTH;
+interface LiquidGlassDockProps {
+  activeIndex: number;
+  scrollProgress: SharedValue<number>;
+  onSelectTab: (index: number) => void;
 }
 
-type LiquidGlassDockProps = Parameters<
-  NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>
->[0];
-
-const DOCK_EASE = Easing.bezier(0.22, 1, 0.36, 1);
-
-export function LiquidGlassDock({
-  state,
-  emitter,
-  navigateToTab,
-  insets,
+export const LiquidGlassDock = React.memo(function LiquidGlassDock({
+  activeIndex,
+  scrollProgress,
+  onSelectTab,
 }: LiquidGlassDockProps) {
+  const insets = useSafeAreaInsets();
   const { palette } = useTheme();
   const { activeModal, setActiveModal } = useModalStore();
   const [dockWidth, setDockWidth] = useState(0);
-  const dropletX = useSharedValue(0);
-  const hasPositionedRef = useRef(false);
+  const tabWidthSV = useSharedValue(0);
 
   const innerWidth = Math.max(0, dockWidth - DOCK_PADDING * 2);
   const tabWidth = innerWidth > CENTER_SLOT_WIDTH ? (innerWidth - CENTER_SLOT_WIDTH) / 4 : 0;
   const useNativeLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
-  const activeRouteName = state.routes[state.index]?.name ?? 'index';
+  const activeRouteName = DOCK_TABS[activeIndex]?.key ?? 'index';
   const isQuickMenuOpen =
     activeModal === 'quickMenuHabits' ||
     activeModal === 'quickMenuFinance' ||
     activeModal === 'quickMenuAll';
   const isDark = palette.mode === 'dark';
 
-  useEffect(() => {
-    if (tabWidth <= 0) return;
-    const targetX = getTabOffsetX(state.index, tabWidth);
-    if (!hasPositionedRef.current) {
-      dropletX.value = targetX;
-      hasPositionedRef.current = true;
-      return;
+  // 1:1 UI-thread finger tracking directly bound to native PagerView scrollProgress (0..3)
+  const dropletAnimStyle = useAnimatedStyle(() => {
+    const w = tabWidthSV.value;
+    if (w <= 0) {
+      return { transform: [{ translateX: 0 }] };
     }
-    // Soft, liquid-smooth UI-thread glide with zero bounce/jitter (260ms Apple deceleration)
-    dropletX.value = withTiming(targetX, {
-      duration: 260,
-      easing: DOCK_EASE,
-    });
-  }, [state.index, tabWidth, dropletX]);
-
-  const dropletAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: dropletX.value }],
-  }));
+    const x = interpolate(
+      scrollProgress.value,
+      [0, 1, 2, 3],
+      [0, w, 2 * w + CENTER_SLOT_WIDTH, 3 * w + CENTER_SLOT_WIDTH],
+      Extrapolation.CLAMP
+    );
+    return {
+      transform: [{ translateX: x }],
+    };
+  });
 
   const handleLayout = (event: LayoutChangeEvent) => {
-    setDockWidth(event.nativeEvent.layout.width);
+    const w = event.nativeEvent.layout.width;
+    setDockWidth(w);
+    const nextInner = Math.max(0, w - DOCK_PADDING * 2);
+    const nextTabW = nextInner > CENTER_SLOT_WIDTH ? (nextInner - CENTER_SLOT_WIDTH) / 4 : 0;
+    tabWidthSV.set(nextTabW);
   };
 
   const handleCenterAddPress = () => {
@@ -112,43 +116,33 @@ export function LiquidGlassDock({
   };
 
   const bottomOffset = Math.max(insets.bottom, 12) + 4;
-  const leftRoutes = state.routes.slice(0, 2);
-  const rightRoutes = state.routes.slice(2, 4);
+  const leftTabs = DOCK_TABS.slice(0, 2);
+  const rightTabs = DOCK_TABS.slice(2, 4);
 
-  const renderTabButton = (route: (typeof state.routes)[number], idx: number) => {
-    const focused = state.index === idx;
-    const meta = TAB_META[route.name] ?? {
-      label: route.name,
-      icon: 'ellipse-outline' as IconName,
-      activeIcon: 'ellipse' as IconName,
-    };
+  const renderTabButton = (tab: DockTabItem, idx: number) => {
+    const focused = activeIndex === idx;
 
     const onPress = () => {
       if (isQuickMenuOpen) setActiveModal('none');
-      const event = emitter.emit({
-        type: 'tabPress',
-        target: route.key,
-        canPreventDefault: true,
-      });
-      if (!focused && !event.defaultPrevented) {
+      if (!focused) {
         if (Platform.OS !== 'web') {
           Haptics.selectionAsync().catch(() => {});
         }
-        navigateToTab(route.key);
+        onSelectTab(idx);
       }
     };
 
     return (
       <Pressable
-        key={route.key}
+        key={tab.key}
         accessibilityRole="tab"
         accessibilityState={focused ? { selected: true } : {}}
-        accessibilityLabel={meta.label}
+        accessibilityLabel={tab.label}
         onPress={onPress}
         style={styles.tabButton}
       >
         <Ionicons
-          name={focused ? meta.activeIcon : meta.icon}
+          name={focused ? tab.activeIcon : tab.icon}
           size={24}
           color={focused ? palette.blue : palette.muted}
         />
@@ -160,7 +154,7 @@ export function LiquidGlassDock({
             { color: focused ? palette.blue : palette.muted },
           ]}
         >
-          {meta.label}
+          {tab.label}
         </Text>
       </Pressable>
     );
@@ -211,9 +205,9 @@ export function LiquidGlassDock({
         </Animated.View>
       )}
 
-      {leftRoutes.map((route, i) => renderTabButton(route, i))}
+      {leftTabs.map((tab, i) => renderTabButton(tab, i))}
       <View style={styles.centerSpacer} pointerEvents="none" />
-      {rightRoutes.map((route, i) => renderTabButton(route, i + 2))}
+      {rightTabs.map((tab, i) => renderTabButton(tab, i + 2))}
     </View>
   );
 
@@ -381,7 +375,7 @@ export function LiquidGlassDock({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outerContainer: {
