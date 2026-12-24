@@ -71,10 +71,10 @@ export function LiquidGlassDock({
       hasPositionedRef.current = true;
       return;
     }
-    // Soft, liquid-smooth glide with zero bounce/jitter (420ms Apple deceleration)
+    // Soft, liquid-smooth glide with zero bounce/jitter (280ms Apple deceleration)
     Animated.timing(dropletX, {
       toValue: targetX,
-      duration: 420,
+      duration: 280,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: true,
     }).start();

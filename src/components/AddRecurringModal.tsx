@@ -374,7 +374,7 @@ export const AddRecurringModal = React.memo(function AddRecurringModal({
   ...rest
 }: AddRecurringModalProps) {
   return (
-    <SoftSheetModal visible={visible} onClose={onClose}>
+    <SoftSheetModal visible={visible} onClose={onClose} deferHeavyContent>
       <AddRecurringModalContent onClose={onClose} {...rest} />
     </SoftSheetModal>
   );

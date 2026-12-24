@@ -30,7 +30,7 @@ const renderDockTabBar: TabBarFn = (props) => <LiquidGlassDock {...props} />;
 const TAB_TRANSITION_SPEC = {
   animation: 'timing' as const,
   config: {
-    duration: 320,
+    duration: 240,
     easing: Easing.bezier(0.22, 1, 0.36, 1),
   },
 };

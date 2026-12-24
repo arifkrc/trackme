@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Animated,
+  BackHandler,
   Dimensions,
   Easing,
   type LayoutChangeEvent,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Portal } from '@/components/PortalHost';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import { useTheme } from '@/store/AppContext';
 
@@ -22,25 +23,30 @@ interface SoftSheetModalProps {
   onClose: () => void;
   /** Wrap content in a keyboard-aware auto-scrolling ScrollView (default: true). */
   scrollable?: boolean;
+  /** Defer heavy body mount by 1 animation frame so spring launch never drops frames 1–2. */
+  deferHeavyContent?: boolean;
   children: React.ReactNode;
 }
 
 /**
- * Soft, silky floating sheet modal with true cross-platform Keyboard Avoidance & Auto-Scroll:
- * - Tracks live keyboard height cleanly even inside Android translucent Modals
- * - Dynamically constrains sheet maxHeight between top SafeArea & keyboard top
- * - Scrollable when shrunk by keyboard and auto-scrolls focused TextInputs above the keyboard
+ * Root-Portal Floating Sheet Modal (0ms Android Dialog overhead!):
+ * - Renders inside root <PortalHost> above <Stack> & <LiquidGlassDock> — zero native <Modal> lag
+ * - Snappy native-driver spring physics (stiffness: 320, damping: 28, mass: 0.9)
+ * - Hardware Android back-button dismissal via BackHandler
+ * - Exact keyboard avoidance (~4px above keyboard) + auto-scroll to focused inputs
  */
 export function SoftSheetModal({
   visible,
   onClose,
   scrollable = true,
+  deferHeavyContent = false,
   children,
 }: SoftSheetModalProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [keepMounted, setKeepMounted] = useState(visible);
+  const [contentReady, setContentReady] = useState(!deferHeavyContent);
   const [rootHeight, setRootHeight] = useState(0);
 
   const handleRootLayout = useCallback((e: LayoutChangeEvent) => {
@@ -57,84 +63,118 @@ export function SoftSheetModal({
 
   if (visible && !keepMounted) {
     setKeepMounted(true);
+    if (deferHeavyContent && contentReady) {
+      setContentReady(false);
+    }
   }
 
   const [backdropOpacity] = useState(() => new Animated.Value(0));
   const [sheetOpacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(52));
-  const [scale] = useState(() => new Animated.Value(0.985));
+  const [translateY] = useState(() => new Animated.Value(44));
+  const [scale] = useState(() => new Animated.Value(0.975));
+
+  // Hardware Android back button closes the open sheet cleanly
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onClose]);
 
   useEffect(() => {
     let rafId: number | null = null;
     if (visible) {
+      backdropOpacity.stopAnimation();
+      sheetOpacity.stopAnimation();
+      translateY.stopAnimation();
+      scale.stopAnimation();
+
       backdropOpacity.setValue(0);
       sheetOpacity.setValue(0);
-      translateY.setValue(52);
-      scale.setValue(0.985);
+      translateY.setValue(44);
+      scale.setValue(0.975);
 
-      // Start on next animation frame after native Modal mounts so frame 1 never drops
-      rafId = requestAnimationFrame(() => {
-        Animated.parallel([
-          Animated.timing(backdropOpacity, {
-            toValue: 1,
-            duration: 250,
-            easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
-          }),
-          Animated.timing(sheetOpacity, {
-            toValue: 1,
-            duration: 230,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-          Animated.timing(translateY, {
-            toValue: 0,
-            duration: 310,
-            easing: Easing.bezier(0.22, 1, 0.36, 1),
-            useNativeDriver: true,
-          }),
-          Animated.timing(scale, {
-            toValue: 1,
-            duration: 310,
-            easing: Easing.bezier(0.22, 1, 0.36, 1),
-            useNativeDriver: true,
-          }),
-        ]).start();
-      });
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetOpacity, {
+          toValue: 1,
+          duration: 150,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateY, {
+          toValue: 0,
+          stiffness: 320,
+          damping: 28,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+        Animated.spring(scale, {
+          toValue: 1,
+          stiffness: 320,
+          damping: 28,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      if (deferHeavyContent) {
+        rafId = requestAnimationFrame(() => {
+          setContentReady(true);
+        });
+      }
     } else if (keepMounted) {
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 0,
-          duration: 200,
+          duration: 165,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
         Animated.timing(sheetOpacity, {
           toValue: 0,
-          duration: 190,
+          duration: 155,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
-          toValue: 36,
-          duration: 210,
+          toValue: 32,
+          duration: 175,
           easing: Easing.bezier(0.32, 0, 0.67, 0),
           useNativeDriver: true,
         }),
         Animated.timing(scale, {
-          toValue: 0.985,
-          duration: 210,
+          toValue: 0.98,
+          duration: 175,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
-        if (finished) setKeepMounted(false);
+        if (finished) {
+          setKeepMounted(false);
+          if (deferHeavyContent) setContentReady(false);
+        }
       });
     }
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [visible, keepMounted, backdropOpacity, sheetOpacity, translateY, scale]);
+  }, [
+    visible,
+    keepMounted,
+    deferHeavyContent,
+    backdropOpacity,
+    sheetOpacity,
+    translateY,
+    scale,
+  ]);
 
   if (!keepMounted && !visible) return null;
 
@@ -143,7 +183,7 @@ export function SoftSheetModal({
   const topSafe = Math.max(insets.top, 12);
   const bottomSafe = Math.max(insets.bottom, 12);
 
-  // Detect whether Android adjustResize already shrank the Modal root window so we NEVER
+  // Detect whether Android adjustResize already shrank the main Activity window so we NEVER
   // double-count keyboardHeight (keeps modal sitting cleanly ~4px above the keyboard!).
   const measuredRoot = rootHeight > 0 ? rootHeight : windowHeight;
   const alreadyResizedByOS =
@@ -169,23 +209,21 @@ export function SoftSheetModal({
       : Math.min(windowHeight * 0.85, windowHeight - topSafe - bottomSafe - 20);
 
   return (
-    <Modal
-      visible={keepMounted || visible}
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={onClose}
-    >
-      <View style={styles.root} onLayout={handleRootLayout}>
-        {/* Subtle stationary dim overlay — fades gently in place, never slides */}
+    <Portal>
+      <View
+        style={styles.root}
+        onLayout={handleRootLayout}
+        pointerEvents={visible ? 'auto' : 'none'}
+      >
+        {/* Subtle stationary dim overlay — fades gently in place */}
         <Animated.View
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
             {
               backgroundColor: isDark
-                ? 'rgba(4, 10, 24, 0.34)'
-                : 'rgba(15, 23, 42, 0.16)',
+                ? 'rgba(4, 10, 24, 0.36)'
+                : 'rgba(15, 23, 42, 0.18)',
               opacity: backdropOpacity,
             },
           ]}
@@ -226,7 +264,19 @@ export function SoftSheetModal({
                 },
               ]}
             />
-            {scrollable ? (
+            {!contentReady ? (
+              <View style={styles.skeletonWrap}>
+                <View
+                  style={[styles.skeletonBarLg, { backgroundColor: palette.surfaceSoft }]}
+                />
+                <View
+                  style={[styles.skeletonBarSm, { backgroundColor: palette.surfaceTint }]}
+                />
+                <View
+                  style={[styles.skeletonBox, { backgroundColor: palette.surfaceTint }]}
+                />
+              </View>
+            ) : scrollable ? (
               <ScrollView
                 ref={scrollViewRef}
                 showsVerticalScrollIndicator={false}
@@ -245,13 +295,17 @@ export function SoftSheetModal({
           </Animated.View>
         </View>
       </View>
-    </Modal>
+    </Portal>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   container: {
     flex: 1,
@@ -289,5 +343,24 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 4,
+  },
+  skeletonWrap: {
+    gap: 12,
+    paddingVertical: 10,
+  },
+  skeletonBarLg: {
+    height: 20,
+    width: '55%',
+    borderRadius: 10,
+  },
+  skeletonBarSm: {
+    height: 14,
+    width: '80%',
+    borderRadius: 8,
+  },
+  skeletonBox: {
+    height: 120,
+    width: '100%',
+    borderRadius: 18,
   },
 });

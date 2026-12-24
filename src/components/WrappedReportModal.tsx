@@ -357,7 +357,7 @@ export const WrappedReportModal = React.memo(function WrappedReportModal({
   onClose,
 }: WrappedReportModalProps) {
   return (
-    <SoftSheetModal visible={visible} onClose={onClose} scrollable={false}>
+    <SoftSheetModal visible={visible} onClose={onClose} scrollable={false} deferHeavyContent>
       <WrappedReportContent onClose={onClose} />
     </SoftSheetModal>
   );

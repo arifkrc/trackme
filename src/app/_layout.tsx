@@ -12,6 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { OnboardingGuide } from '@/components/OnboardingGuide';
+import { PortalProvider } from '@/components/PortalHost';
 import { AppProvider, useAppActions, useAppSelector, useTheme } from '@/store/AppContext';
 
 // Keep native me. splash visible until DM Sans fonts + AsyncStorage hydration finish (zero blank Expo flash!)
@@ -158,7 +159,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AppProvider>
-        <RootNavigator />
+        <PortalProvider>
+          <RootNavigator />
+        </PortalProvider>
       </AppProvider>
     </SafeAreaProvider>
   );
