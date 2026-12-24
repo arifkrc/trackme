@@ -1,11 +1,10 @@
 import React, {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useId,
-  useMemo,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -14,68 +13,87 @@ interface PortalEntry {
   node: React.ReactNode;
 }
 
-interface PortalContextValue {
-  mount: (id: string, node: React.ReactNode) => void;
-  unmount: (id: string) => void;
+class PortalStore {
+  private entries: PortalEntry[] = [];
+  private listeners = new Set<() => void>();
+
+  getSnapshot = (): PortalEntry[] => this.entries;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  mount = (id: string, node: React.ReactNode): void => {
+    const idx = this.entries.findIndex((e) => e.id === id);
+    if (idx === -1) {
+      this.entries = [...this.entries, { id, node }];
+    } else {
+      const next = [...this.entries];
+      next[idx] = { id, node };
+      this.entries = next;
+    }
+    this.listeners.forEach((l) => l());
+  };
+
+  unmount = (id: string): void => {
+    if (!this.entries.some((e) => e.id === id)) return;
+    this.entries = this.entries.filter((e) => e.id !== id);
+    this.listeners.forEach((l) => l());
+  };
 }
 
-const PortalContext = createContext<PortalContextValue | null>(null);
+const PortalStoreContext = createContext<PortalStore | null>(null);
 
 /**
- * Zero-dependency root Portal provider + host:
- * Renders floating sheets/overlays at the root _layout.tsx level ABOVE <Stack> & <LiquidGlassDock>,
- * eliminating Android native <Modal> Dialog creation latency (0ms!) and keeping keyboard layout
- * 100% consistent inside the main Activity window.
+ * Isolated Portal Host layer:
+ * Subscribes to PortalStore via useSyncExternalStore so opening/closing ANY modal
+ * re-renders ONLY this overlay layer — ZERO re-renders on PortalProvider, RootNavigator,
+ * <Stack>, or <LiquidGlassDock>!
  */
-export function PortalProvider({ children }: { children: React.ReactNode }) {
-  const [entries, setEntries] = useState<PortalEntry[]>([]);
-
-  const mount = useCallback((id: string, node: React.ReactNode) => {
-    setEntries((prev) => {
-      const idx = prev.findIndex((e) => e.id === id);
-      if (idx === -1) return [...prev, { id, node }];
-      const next = [...prev];
-      next[idx] = { id, node };
-      return next;
-    });
-  }, []);
-
-  const unmount = useCallback((id: string) => {
-    setEntries((prev) => {
-      if (!prev.some((e) => e.id === id)) return prev;
-      return prev.filter((e) => e.id !== id);
-    });
-  }, []);
-
-  const ctx = useMemo<PortalContextValue>(() => ({ mount, unmount }), [mount, unmount]);
+const PortalHostLayer = React.memo(function PortalHostLayer({
+  store,
+}: {
+  store: PortalStore;
+}) {
+  const entries = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  if (entries.length === 0) return null;
 
   return (
-    <PortalContext.Provider value={ctx}>
+    <View style={styles.portalHost} pointerEvents="box-none">
+      {entries.map((entry) => (
+        <React.Fragment key={entry.id}>{entry.node}</React.Fragment>
+      ))}
+    </View>
+  );
+});
+
+export function PortalProvider({ children }: { children: React.ReactNode }) {
+  const [store] = useState(() => new PortalStore());
+
+  return (
+    <PortalStoreContext.Provider value={store}>
       {children}
-      {entries.length > 0 && (
-        <View style={styles.portalHost} pointerEvents="box-none">
-          {entries.map((entry) => (
-            <React.Fragment key={entry.id}>{entry.node}</React.Fragment>
-          ))}
-        </View>
-      )}
-    </PortalContext.Provider>
+      <PortalHostLayer store={store} />
+    </PortalStoreContext.Provider>
   );
 }
 
 export function Portal({ children }: { children: React.ReactNode }) {
-  const ctx = useContext(PortalContext);
+  const store = useContext(PortalStoreContext);
   const id = useId();
 
   useEffect(() => {
-    if (!ctx) return;
-    ctx.mount(id, children);
-  }, [ctx, id, children]);
+    if (!store) return;
+    store.mount(id, children);
+  }, [store, id, children]);
 
   useEffect(() => {
-    if (!ctx) return;
-    return () => ctx.unmount(id);
-  }, [ctx, id]);
+    if (!store) return;
+    return () => store.unmount(id);
+  }, [store, id]);
 
   return null;
 }

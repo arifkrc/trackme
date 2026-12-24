@@ -86,7 +86,6 @@ export function SoftSheetModal({
   useEffect(() => {
     let raf1: number | null = null;
     let raf2: number | null = null;
-    let contentTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (visible) {
       backdropOpacity.stopAnimation();
@@ -130,14 +129,12 @@ export function SoftSheetModal({
               mass: 0.9,
               useNativeDriver: true,
             }),
-          ]).start();
-
-          if (deferHeavyContent) {
-            // Mount heavy body only once the sheet has visually settled -> zero mid-flight height jump!
-            contentTimer = setTimeout(() => {
+          ]).start(({ finished }) => {
+            // Mount heavy body only AFTER the spring completes -> zero tail jank!
+            if (finished && deferHeavyContent) {
               setContentReady(true);
-            }, 210);
-          }
+            }
+          });
         });
       });
     } else if (keepMounted) {
@@ -176,7 +173,6 @@ export function SoftSheetModal({
     return () => {
       if (raf1 !== null) cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
-      if (contentTimer !== null) clearTimeout(contentTimer);
     };
   }, [
     visible,

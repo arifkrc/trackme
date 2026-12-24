@@ -269,11 +269,10 @@ export function LiquidGlassDock({
             >
               {renderDockContent()}
             </GlassView>
-          ) : (
+          ) : Platform.OS === 'ios' ? (
             <BlurView
-              intensity={Platform.OS === 'ios' ? 75 : 55}
+              intensity={75}
               tint={isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-              experimentalBlurMethod="dimezisBlurView"
               style={[styles.glassSurface, { borderColor: palette.dockBorder }]}
             >
               <LinearGradient
@@ -284,6 +283,27 @@ export function LiquidGlassDock({
               />
               {renderDockContent()}
             </BlurView>
+          ) : (
+            /* Android: crisp frosted translucent glass layer without real-time dimezisBlurView GPU overdraw! */
+            <View
+              style={[
+                styles.glassSurface,
+                {
+                  borderColor: palette.dockBorder,
+                  backgroundColor: isDark
+                    ? 'rgba(18, 24, 36, 0.94)'
+                    : 'rgba(248, 250, 252, 0.95)',
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={[palette.dockFallbackTop, palette.dockFallbackBottom]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              {renderDockContent()}
+            </View>
           )}
         </View>
 
