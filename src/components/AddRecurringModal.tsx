@@ -145,8 +145,8 @@ function AddRecurringModalContent({
   };
 
   return (
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
+    <>
+      <View style={styles.header}>
           <Text style={[styles.title, { color: palette.ink }]}>
             {editingItem ? 'Sabit Ödemeyi Düzenle' : 'Aylık Düzenli Ödeme'}
           </Text>
@@ -364,7 +364,7 @@ function AddRecurringModalContent({
             </Text>
           </Pressable>
         </View>
-      </ScrollView>
+    </>
   );
 }
 

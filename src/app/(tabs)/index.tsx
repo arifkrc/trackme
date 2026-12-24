@@ -571,7 +571,10 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
+          {
+            paddingTop: Math.max(insets.top, 12) + 12,
+            paddingBottom: Math.max(insets.bottom, 12) + 79,
+          },
         ]}
       >
         {/* Clean Minimal Header (No top filter pills!) */}

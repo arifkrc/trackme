@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
+import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import { type AppContextValue, useModalStore } from '@/store/AppContext';
 import { getCardShadow, type ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
@@ -187,6 +188,8 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   store: AppContextValue;
 }) {
   const insets = useSafeAreaInsets();
+  const { scrollViewRef, keyboardHeight, handleScroll, scheduleFocusScroll } =
+    useKeyboardScroll(28);
   const {
     state,
     palette,
@@ -422,11 +425,21 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       style={styles.screen}
     >
       <ScrollView
+        ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        onScroll={handleScroll}
+        scrollEventThrottle={32}
+        onTouchEnd={scheduleFocusScroll}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
+          {
+            paddingTop: Math.max(insets.top, 12) + 12,
+            paddingBottom:
+              keyboardHeight > 0
+                ? keyboardHeight + 28
+                : Math.max(insets.bottom, 12) + 79,
+          },
         ]}
       >
         {/* Minimal Header + Genel Özet Toggle */}

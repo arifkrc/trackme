@@ -17,6 +17,7 @@ import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { WrappedReportModal } from '@/components/WrappedReportModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
+import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import type { AppContextValue } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
@@ -64,6 +65,8 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   store: AppContextValue;
 }) {
   const insets = useSafeAreaInsets();
+  const { scrollViewRef, keyboardHeight, handleScroll, scheduleFocusScroll } =
+    useKeyboardScroll(28);
   const {
     state,
     palette,
@@ -156,10 +159,21 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       style={styles.screen}
     >
       <ScrollView
+        ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        onScroll={handleScroll}
+        scrollEventThrottle={32}
+        onTouchEnd={scheduleFocusScroll}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 79 },
+          {
+            paddingTop: Math.max(insets.top, 12) + 12,
+            paddingBottom:
+              keyboardHeight > 0
+                ? keyboardHeight + 28
+                : Math.max(insets.bottom, 12) + 79,
+          },
         ]}
       >
         <View>
@@ -474,6 +488,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               <TextInput
                 value={newGroupName}
                 onChangeText={setNewGroupName}
+                onFocus={scheduleFocusScroll}
                 placeholder="Örn: YouTube, Netflix, Apple..."
                 placeholderTextColor={palette.mutedLight}
                 returnKeyType="done"
@@ -790,7 +805,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
         visible={scoreGuideOpen}
         onClose={() => setScoreGuideOpen(false)}
       >
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+        <View style={{ gap: 12 }}>
           <View style={styles.modalHeader}>
             <Text style={[styles.modalTitle, { color: palette.ink }]}>
               Zincir Skoru Rehberi
@@ -886,7 +901,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </View>
             </View>
           </View>
-        </ScrollView>
+        </View>
       </SoftSheetModal>
       {/* Currency Selector Soft Modal */}
       <SoftSheetModal
@@ -903,10 +918,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </Pressable>
         </View>
 
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.currencyList}
-        >
+        <View style={styles.currencyList}>
           {CURRENCY_OPTIONS.map((opt) => {
             const selected = opt.code === activeCurrency.code;
             return (
@@ -960,7 +972,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       </SoftSheetModal>
 
       {/* Replayable Usage Guide (4 Screen Summary Cards) */}

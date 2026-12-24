@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -14,6 +13,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import { useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import type { IoniconsName } from '@/types/app';
@@ -90,6 +90,8 @@ function OnboardingGuideContent({
 }: Omit<OnboardingGuideProps, 'visible'>) {
   const insets = useSafeAreaInsets();
   const { palette } = useTheme();
+  const { scrollViewRef, keyboardHeight, handleScroll, scheduleFocusScroll } =
+    useKeyboardScroll(28);
   const isFirstLaunch = mode === 'first-launch';
 
   // step -1 = Name welcome step (only on first-launch), 0..3 = 4 screen summary slides
@@ -171,13 +173,22 @@ function OnboardingGuideContent({
       colors={[palette.bgGradientTop, palette.bg, palette.bgGradientBottom]}
       style={styles.screen}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={[
+      <ScrollView
+        ref={scrollViewRef}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        onScroll={handleScroll}
+        scrollEventThrottle={32}
+        onTouchEnd={scheduleFocusScroll}
+        contentContainerStyle={[
           styles.inner,
           {
+            flexGrow: 1,
             paddingTop: Math.max(insets.top, 16) + 8,
-            paddingBottom: Math.max(insets.bottom, 16) + 12,
+            paddingBottom:
+              keyboardHeight > 0
+                ? keyboardHeight + 24
+                : Math.max(insets.bottom, 16) + 12,
           },
         ]}
       >
@@ -410,7 +421,7 @@ function OnboardingGuideContent({
             </View>
           )
         )}
-      </KeyboardAvoidingView>
+      </ScrollView>
     </LinearGradient>
   );
 }

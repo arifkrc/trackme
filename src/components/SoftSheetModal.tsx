@@ -2,32 +2,50 @@ import React, { useEffect, useState } from 'react';
 import {
   Animated,
   Easing,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import { useTheme } from '@/store/AppContext';
 
 interface SoftSheetModalProps {
   visible: boolean;
   onClose: () => void;
+  /** Wrap content in a keyboard-aware auto-scrolling ScrollView (default: true). */
+  scrollable?: boolean;
   children: React.ReactNode;
 }
 
 /**
- * Soft, silky floating sheet modal:
- * - Stationary subtle dim backdrop fading gently in place (never sliding up!)
- * - Smooth 310ms Apple-deceleration upward slide-in & 210ms gentle dismiss
+ * Soft, silky floating sheet modal with true cross-platform Keyboard Avoidance & Auto-Scroll:
+ * - Tracks live keyboard height cleanly even inside Android translucent Modals
+ * - Dynamically constrains sheet maxHeight between top SafeArea & keyboard top
+ * - Scrollable when shrunk by keyboard and auto-scrolls focused TextInputs above the keyboard
  */
-export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalProps) {
+export function SoftSheetModal({
+  visible,
+  onClose,
+  scrollable = true,
+  children,
+}: SoftSheetModalProps) {
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [keepMounted, setKeepMounted] = useState(visible);
+
+  const {
+    scrollViewRef,
+    keyboardHeight,
+    handleScroll,
+    scheduleFocusScroll,
+  } = useKeyboardScroll(26);
 
   if (visible && !keepMounted) {
     setKeepMounted(true);
@@ -113,6 +131,13 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
   if (!keepMounted && !visible) return null;
 
   const isDark = palette.mode === 'dark';
+  const topSafe = Math.max(insets.top, 16);
+  const bottomSafe = Math.max(insets.bottom, 12);
+  const containerBottomPad = keyboardHeight > 0 ? keyboardHeight + 10 : bottomSafe + 8;
+  const sheetMaxHeight =
+    keyboardHeight > 0
+      ? Math.max(220, windowHeight - keyboardHeight - topSafe - 24)
+      : Math.min(windowHeight * 0.85, windowHeight - topSafe - bottomSafe - 20);
 
   return (
     <Modal
@@ -137,9 +162,14 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
           ]}
         />
 
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={[styles.container, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
+        <View
+          style={[
+            styles.container,
+            {
+              paddingTop: topSafe + 8,
+              paddingBottom: containerBottomPad,
+            },
+          ]}
         >
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
@@ -148,6 +178,7 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
             style={[
               styles.sheet,
               {
+                maxHeight: sheetMaxHeight,
                 backgroundColor: palette.surfaceElevated,
                 borderColor: palette.border,
                 shadowColor: isDark ? '#000000' : '#111827',
@@ -166,9 +197,24 @@ export function SoftSheetModal({ visible, onClose, children }: SoftSheetModalPro
                 },
               ]}
             />
-            {children}
+            {scrollable ? (
+              <ScrollView
+                ref={scrollViewRef}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+                onScroll={handleScroll}
+                scrollEventThrottle={32}
+                onTouchEnd={scheduleFocusScroll}
+                contentContainerStyle={styles.scrollContent}
+              >
+                {children}
+              </ScrollView>
+            ) : (
+              children
+            )}
           </Animated.View>
-        </KeyboardAvoidingView>
+        </View>
       </View>
     </Modal>
   );
@@ -187,8 +233,7 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 20,
-    maxHeight: '84%',
+    paddingBottom: 18,
     borderWidth: 1.2,
     ...Platform.select({
       ios: {
@@ -212,5 +257,8 @@ const styles = StyleSheet.create({
     borderRadius: 99,
     alignSelf: 'center',
     marginBottom: 12,
+  },
+  scrollContent: {
+    paddingBottom: 4,
   },
 });

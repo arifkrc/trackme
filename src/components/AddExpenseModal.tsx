@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   TextInput,
@@ -48,8 +47,7 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
 
   return (
     <SoftSheetModal visible={visible} onClose={onClose}>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
+      <View style={styles.header}>
           <Text style={[styles.title, { color: palette.ink }]}>Harcama Ekle</Text>
           <Pressable
             onPress={onClose}
@@ -162,7 +160,6 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
         >
           <Text style={styles.submitText}>Harcamayı Kaydet</Text>
         </Pressable>
-      </ScrollView>
     </SoftSheetModal>
   );
 }
