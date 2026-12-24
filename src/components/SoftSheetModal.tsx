@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
@@ -23,17 +23,21 @@ interface SoftSheetModalProps {
   onClose: () => void;
   /** Wrap content in a keyboard-aware auto-scrolling ScrollView (default: true). */
   scrollable?: boolean;
-  /** Defer heavy body mount by 1 animation frame so spring launch never drops frames 1–2. */
+  /** Defer heavy body mount until the open glide settles so frames 1–2 never drop. */
   deferHeavyContent?: boolean;
   children: React.ReactNode;
 }
 
+// Official Apple iOS sheet velvety deceleration curve
+const IOS_SHEET_EASE = Easing.bezier(0.32, 0.72, 0, 1);
+
 /**
- * Root-Portal Floating Sheet Modal (0ms Android Dialog overhead!):
- * - Renders inside root <PortalHost> above <Stack> & <LiquidGlassDock> — zero native <Modal> lag
- * - Snappy native-driver spring physics (stiffness: 320, damping: 28, mass: 0.9)
- * - Hardware Android back-button dismissal via BackHandler
- * - Exact keyboard avoidance (~4px above keyboard) + auto-scroll to focused inputs
+ * Root-Portal Floating Sheet Modal with Apple iOS sheet physics & Warm Mount:
+ * - Zero Android <Modal> Dialog latency (renders in root <PortalHost>)
+ * - Sheet itself stays opacity: 1 (zero offscreen alpha-blending overhead on Android!);
+ *   only the dim backdrop fades smoothly (140ms) while the physical surface glides up
+ *   with Apple's Easing.bezier(0.32, 0.72, 0, 1) (300ms).
+ * - Warm-mounted after first open -> 0ms re-mount delay on subsequent opens!
  */
 export function SoftSheetModal({
   visible,
@@ -45,9 +49,13 @@ export function SoftSheetModal({
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const [keepMounted, setKeepMounted] = useState(visible);
+
+  // Warm mount: once opened for the first time, keep shell mounted offscreen so 2nd+ opens start at 0ms!
+  const [hasEverOpened, setHasEverOpened] = useState(visible);
+  const [isShowing, setIsShowing] = useState(visible);
   const [contentReady, setContentReady] = useState(!deferHeavyContent);
   const [rootHeight, setRootHeight] = useState(0);
+  const isWarmRef = useRef(false);
 
   const handleRootLayout = useCallback((e: LayoutChangeEvent) => {
     const h = e.nativeEvent.layout.height;
@@ -61,17 +69,18 @@ export function SoftSheetModal({
     scheduleFocusScroll,
   } = useKeyboardScroll(16);
 
-  if (visible && !keepMounted) {
-    setKeepMounted(true);
+  if (visible && !hasEverOpened) {
+    setHasEverOpened(true);
+  }
+  if (visible && !isShowing) {
+    setIsShowing(true);
     if (deferHeavyContent && contentReady) {
       setContentReady(false);
     }
   }
 
   const [backdropOpacity] = useState(() => new Animated.Value(0));
-  const [sheetOpacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(84));
-  const [scale] = useState(() => new Animated.Value(0.985));
+  const [translateY] = useState(() => new Animated.Value(120));
 
   // Hardware Android back button closes the open sheet cleanly
   useEffect(() => {
@@ -87,104 +96,74 @@ export function SoftSheetModal({
     let raf1: number | null = null;
     let raf2: number | null = null;
 
+    const runOpen = () => {
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 140,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateY, {
+          toValue: 0,
+          duration: 300,
+          easing: IOS_SHEET_EASE,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished && deferHeavyContent) {
+          setContentReady(true);
+        }
+      });
+    };
+
     if (visible) {
       backdropOpacity.stopAnimation();
-      sheetOpacity.stopAnimation();
       translateY.stopAnimation();
-      scale.stopAnimation();
-
       backdropOpacity.setValue(0);
-      sheetOpacity.setValue(0);
-      translateY.setValue(84);
-      scale.setValue(0.985);
+      translateY.setValue(120);
 
-      // Double rAF waits until Android Yoga layout & native Portal views finish mounting
-      // so the spring glides uninterrupted from pixel 0 (zero skipped first frames!).
-      raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => {
-          Animated.parallel([
-            Animated.timing(backdropOpacity, {
-              toValue: 1,
-              duration: 190,
-              easing: Easing.out(Easing.quad),
-              useNativeDriver: true,
-            }),
-            Animated.timing(sheetOpacity, {
-              toValue: 1,
-              duration: 165,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }),
-            Animated.spring(translateY, {
-              toValue: 0,
-              stiffness: 320,
-              damping: 28,
-              mass: 0.9,
-              useNativeDriver: true,
-            }),
-            Animated.spring(scale, {
-              toValue: 1,
-              stiffness: 320,
-              damping: 28,
-              mass: 0.9,
-              useNativeDriver: true,
-            }),
-          ]).start(({ finished }) => {
-            // Mount heavy body only AFTER the spring completes -> zero tail jank!
-            if (finished && deferHeavyContent) {
-              setContentReady(true);
-            }
+      if (isWarmRef.current) {
+        // Already warm-mounted: start immediately on Frame 0 (0ms delay!)
+        runOpen();
+      } else {
+        // First mount: wait for native Portal + Yoga layout to complete, then mark warm
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(() => {
+            isWarmRef.current = true;
+            runOpen();
           });
         });
-      });
-    } else if (keepMounted) {
+      }
+    } else if (isShowing) {
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 0,
-          duration: 165,
-          easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(sheetOpacity, {
-          toValue: 0,
-          duration: 155,
+          duration: 160,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
-          toValue: 56,
-          duration: 175,
+          toValue: 120,
+          duration: 210,
           easing: Easing.bezier(0.32, 0, 0.67, 0),
-          useNativeDriver: true,
-        }),
-        Animated.timing(scale, {
-          toValue: 0.985,
-          duration: 175,
-          easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
         if (finished) {
-          setKeepMounted(false);
+          setIsShowing(false);
           if (deferHeavyContent) setContentReady(false);
         }
       });
     }
+
     return () => {
       if (raf1 !== null) cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
     };
-  }, [
-    visible,
-    keepMounted,
-    deferHeavyContent,
-    backdropOpacity,
-    sheetOpacity,
-    translateY,
-    scale,
-  ]);
+  }, [visible, isShowing, deferHeavyContent, backdropOpacity, translateY]);
 
-  if (!keepMounted && !visible) return null;
+  if (!hasEverOpened) return null;
 
   const isDark = palette.mode === 'dark';
   const screenHeight = Dimensions.get('screen').height;
@@ -219,11 +198,11 @@ export function SoftSheetModal({
   return (
     <Portal>
       <View
-        style={styles.root}
+        style={[styles.root, !isShowing && styles.warmHidden]}
         onLayout={handleRootLayout}
         pointerEvents={visible ? 'auto' : 'none'}
       >
-        {/* Subtle stationary dim overlay — fades gently in place */}
+        {/* Stationary dim overlay — ONLY layer animating opacity */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -248,6 +227,7 @@ export function SoftSheetModal({
         >
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
+          {/* Physical solid sheet: opacity stays 1 (zero Android alpha-blending cost!) */}
           <Animated.View
             renderToHardwareTextureAndroid
             style={[
@@ -257,8 +237,7 @@ export function SoftSheetModal({
                 backgroundColor: palette.surfaceElevated,
                 borderColor: palette.border,
                 shadowColor: isDark ? '#000000' : '#111827',
-                opacity: sheetOpacity,
-                transform: [{ translateY }, { scale }],
+                transform: [{ translateY }],
               },
             ]}
           >
@@ -314,6 +293,10 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
+  },
+  warmHidden: {
+    opacity: 0,
+    transform: [{ translateY: 9999 }],
   },
   container: {
     flex: 1,

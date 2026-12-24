@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -126,6 +127,15 @@ function GlobalModalsOverlay() {
   }, [isQuickMenuOpen, keepMenuMounted, menuOpacity, menuScale, menuY]);
 
   const closeModal = useCallback(() => setActiveModal('none'), [setActiveModal]);
+  const openModalWithHaptic = useCallback(
+    (kind: 'habit' | 'goal' | 'expense' | 'recurring') => {
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      setActiveModal(kind);
+    },
+    [setActiveModal]
+  );
   const todayDay = useMemo(() => getTodayDate().getDate(), []);
   const isDark = palette.mode === 'dark';
 
@@ -165,7 +175,7 @@ function GlobalModalsOverlay() {
               lastQuickMenuKind === 'quickMenuAll') && (
               <>
                 <Pressable
-                  onPress={() => setActiveModal('habit')}
+                  onPress={() => openModalWithHaptic('habit')}
                   style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}
                 >
                   <View style={[styles.menuIconBox, { backgroundColor: palette.blueSoft }]}>
@@ -179,7 +189,7 @@ function GlobalModalsOverlay() {
                 <View style={[styles.divider, { backgroundColor: palette.borderSoft }]} />
 
                 <Pressable
-                  onPress={() => setActiveModal('goal')}
+                  onPress={() => openModalWithHaptic('goal')}
                   style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}
                 >
                   <View style={[styles.menuIconBox, { backgroundColor: palette.blueSoft }]}>
@@ -198,7 +208,7 @@ function GlobalModalsOverlay() {
               lastQuickMenuKind === 'quickMenuAll') && (
               <>
                 <Pressable
-                  onPress={() => setActiveModal('expense')}
+                  onPress={() => openModalWithHaptic('expense')}
                   style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}
                 >
                   <View style={[styles.menuIconBox, { backgroundColor: palette.blueSoft }]}>
@@ -210,7 +220,7 @@ function GlobalModalsOverlay() {
                 <View style={[styles.divider, { backgroundColor: palette.borderSoft }]} />
 
                 <Pressable
-                  onPress={() => setActiveModal('recurring')}
+                  onPress={() => openModalWithHaptic('recurring')}
                   style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}
                 >
                   <View style={[styles.menuIconBox, { backgroundColor: palette.blueSoft }]}>
@@ -354,6 +364,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 8,
   },
   pressed: {
-    opacity: 0.78,
+    opacity: 0.82,
+    transform: [{ scale: 0.96 }],
   },
 });
