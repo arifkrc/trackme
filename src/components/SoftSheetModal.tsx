@@ -28,8 +28,10 @@ interface SoftSheetModalProps {
   children: React.ReactNode;
 }
 
-// Official Apple iOS sheet velvety deceleration curve
-const IOS_SHEET_EASE = Easing.bezier(0.32, 0.72, 0, 1);
+// Official Apple iOS sheet velvety deceleration curve + crisp accelerating exit curve
+const IOS_SHEET_OPEN_EASE = Easing.bezier(0.32, 0.72, 0, 1);
+const IOS_SHEET_CLOSE_EASE = Easing.bezier(0.4, 0, 1, 1);
+const SHEET_TRAVEL_Y = 160;
 
 /**
  * Root-Portal Floating Sheet Modal with Apple iOS sheet physics & Warm Mount:
@@ -80,7 +82,7 @@ export function SoftSheetModal({
   }
 
   const [backdropOpacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(120));
+  const [translateY] = useState(() => new Animated.Value(SHEET_TRAVEL_Y));
 
   // Hardware Android back button closes the open sheet cleanly
   useEffect(() => {
@@ -93,8 +95,7 @@ export function SoftSheetModal({
   }, [visible, onClose]);
 
   useEffect(() => {
-    let raf1: number | null = null;
-    let raf2: number | null = null;
+    let rafId: number | null = null;
 
     const runOpen = () => {
       Animated.parallel([
@@ -106,8 +107,8 @@ export function SoftSheetModal({
         }),
         Animated.timing(translateY, {
           toValue: 0,
-          duration: 300,
-          easing: IOS_SHEET_EASE,
+          duration: 250,
+          easing: IOS_SHEET_OPEN_EASE,
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -121,32 +122,30 @@ export function SoftSheetModal({
       backdropOpacity.stopAnimation();
       translateY.stopAnimation();
       backdropOpacity.setValue(0);
-      translateY.setValue(120);
+      translateY.setValue(SHEET_TRAVEL_Y);
 
       if (isWarmRef.current) {
         // Already warm-mounted: start immediately on Frame 0 (0ms delay!)
         runOpen();
       } else {
-        // First mount: wait for native Portal + Yoga layout to complete, then mark warm
-        raf1 = requestAnimationFrame(() => {
-          raf2 = requestAnimationFrame(() => {
-            isWarmRef.current = true;
-            runOpen();
-          });
+        // First mount: single rAF lets Portal commit, then marks warm for 0ms subsequent opens
+        rafId = requestAnimationFrame(() => {
+          isWarmRef.current = true;
+          runOpen();
         });
       }
     } else if (isShowing) {
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 0,
-          duration: 160,
+          duration: 130,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
-          toValue: 120,
-          duration: 210,
-          easing: Easing.bezier(0.32, 0, 0.67, 0),
+          toValue: SHEET_TRAVEL_Y,
+          duration: 145,
+          easing: IOS_SHEET_CLOSE_EASE,
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -158,8 +157,7 @@ export function SoftSheetModal({
     }
 
     return () => {
-      if (raf1 !== null) cancelAnimationFrame(raf1);
-      if (raf2 !== null) cancelAnimationFrame(raf2);
+      if (rafId !== null) cancelAnimationFrame(rafId);
     };
   }, [visible, isShowing, deferHeavyContent, backdropOpacity, translateY]);
 
