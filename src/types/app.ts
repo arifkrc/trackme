@@ -45,6 +45,14 @@ export interface GoalArchiveEntry {
   archivedAt: string; // YYYY-MM-DD
 }
 
+export interface SavingsGoalItem {
+  id: string;
+  title: string;
+  target: number;
+  saved: number;
+  createdAt: string; // YYYY-MM-DD
+}
+
 export interface IncomeEntry {
   id: string;
   title: string;
@@ -197,6 +205,8 @@ export interface AppPersistedState {
   monthlyBudget?: number;
   /** Optional per-category monthly spending limits */
   categoryBudgets?: Partial<Record<ExpenseCategoryId, number>>;
+  /** Dedicated savings / piggy-bank goals shown on Finance screen */
+  savingsGoals?: SavingsGoalItem[];
   userName: string;
   hasCompletedOnboarding: boolean;
   /** First launch / fresh start date (YYYY-MM-DD); chain starts from here without pre-install broken links. */

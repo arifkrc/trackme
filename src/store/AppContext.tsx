@@ -98,6 +98,7 @@ export function createEmptyState(
     expenses: [],
     recurringPayments: [],
     paymentGroups: [],
+    savingsGoals: [],
     userName: userName.trim() || 'Kullanıcı',
     hasCompletedOnboarding: true,
     installedAt: toDateKey(getTodayDate()),
@@ -252,6 +253,15 @@ export function createInitialSeedState(): AppPersistedState {
       { id: 'r4', title: 'Spor Salonu', amount: 1650, dayOfMonth: 24, category: 'saglik', paidMonths: [] },
     ],
     paymentGroups: ['YouTube', 'Apple'],
+    savingsGoals: [
+      {
+        id: 'sg_1',
+        title: 'Tatil Kumbarası',
+        target: 15000,
+        saved: 6750,
+        createdAt: toDateKey(addDays(today, -14)),
+      },
+    ],
     userName: 'Arif K.',
     hasCompletedOnboarding: false,
     installedAt: toDateKey(addDays(today, -364)),
@@ -379,6 +389,10 @@ export interface AppContextValue {
   deleteRecurringPayment: (recurringId: string) => void;
   setMonthlyBudget: (amount: number | undefined) => void;
   setCategoryBudget: (category: ExpenseCategoryId, amount: number | undefined) => void;
+  addSavingsGoal: (params: { title: string; target: number; saved?: number }) => void;
+  depositSavingsGoal: (goalId: string, delta: number) => void;
+  updateSavingsGoal: (params: { id: string; title: string; target: number; saved: number }) => void;
+  deleteSavingsGoal: (goalId: string) => void;
   addPaymentGroup: (name: string) => void;
   deletePaymentGroup: (name: string) => void;
   addReminder: (params: { label: string; time: string }) => void;
@@ -576,6 +590,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.paymentGroups !== s.paymentGroups ||
       prevCore.monthlyBudget !== s.monthlyBudget ||
       prevCore.categoryBudgets !== s.categoryBudgets ||
+      prevCore.savingsGoals !== s.savingsGoals ||
       prevCore.userName !== s.userName ||
       prevCore.hasCompletedOnboarding !== s.hasCompletedOnboarding ||
       prevCore.installedAt !== s.installedAt ||
@@ -1421,6 +1436,78 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const addSavingsGoal = useCallback(
+    (params: { title: string; target: number; saved?: number }) => {
+      const cleanTitle = params.title.trim();
+      if (!cleanTitle || params.target <= 0) return;
+      triggerHaptic('success');
+      const newId = `sg_${Date.now()}`;
+      markJustAdded(newId);
+      setState((prev) => ({
+        ...prev,
+        savingsGoals: [
+          ...(prev.savingsGoals ?? []),
+          {
+            id: newId,
+            title: cleanTitle,
+            target: Math.round(params.target),
+            saved: Math.max(0, Math.round(params.saved ?? 0)),
+            createdAt: toDateKey(getTodayDate()),
+          },
+        ],
+      }));
+    },
+    [markJustAdded]
+  );
+
+  const depositSavingsGoal = useCallback((goalId: string, delta: number) => {
+    if (!delta) return;
+    triggerHaptic(delta > 0 ? 'medium' : 'light');
+    if (delta > 0) {
+      playCompletionChime();
+    }
+    setState((prev) => ({
+      ...prev,
+      savingsGoals: (prev.savingsGoals ?? []).map((g) => {
+        if (g.id !== goalId) return g;
+        return {
+          ...g,
+          saved: Math.max(0, Math.round(g.saved + delta)),
+        };
+      }),
+    }));
+  }, []);
+
+  const updateSavingsGoal = useCallback(
+    (params: { id: string; title: string; target: number; saved: number }) => {
+      const cleanTitle = params.title.trim();
+      if (!cleanTitle || params.target <= 0) return;
+      triggerHaptic('success');
+      setState((prev) => ({
+        ...prev,
+        savingsGoals: (prev.savingsGoals ?? []).map((g) =>
+          g.id === params.id
+            ? {
+                ...g,
+                title: cleanTitle,
+                target: Math.round(params.target),
+                saved: Math.max(0, Math.round(params.saved)),
+              }
+            : g
+        ),
+      }));
+    },
+    []
+  );
+
+  const deleteSavingsGoal = useCallback((goalId: string) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      savingsGoals: (prev.savingsGoals ?? []).filter((g) => g.id !== goalId),
+    }));
+  }, []);
+
   const addPaymentGroup = useCallback((name: string) => {
     const clean = name.trim();
     if (!clean) return;
@@ -1563,6 +1650,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteRecurringPayment,
       setMonthlyBudget,
       setCategoryBudget,
+      addSavingsGoal,
+      depositSavingsGoal,
+      updateSavingsGoal,
+      deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,
@@ -1602,6 +1693,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteRecurringPayment,
       setMonthlyBudget,
       setCategoryBudget,
+      addSavingsGoal,
+      depositSavingsGoal,
+      updateSavingsGoal,
+      deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,
@@ -1638,6 +1733,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteRecurringPayment,
       setMonthlyBudget,
       setCategoryBudget,
+      addSavingsGoal,
+      depositSavingsGoal,
+      updateSavingsGoal,
+      deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,
@@ -1671,6 +1770,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteRecurringPayment,
       setMonthlyBudget,
       setCategoryBudget,
+      addSavingsGoal,
+      depositSavingsGoal,
+      updateSavingsGoal,
+      deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
       addReminder,

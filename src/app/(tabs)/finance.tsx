@@ -29,6 +29,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
+import { SavingsGoalsCard } from '@/components/SavingsGoalsCard';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
@@ -235,6 +236,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     toggleRecurringPaid,
     setMonthlyBudget,
     setCategoryBudget,
+    addSavingsGoal,
+    depositSavingsGoal,
+    updateSavingsGoal,
+    deleteSavingsGoal,
   } = store;
   const { openRecurringModal, openExpenseModal } = useModalStore();
 
@@ -1766,6 +1771,20 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             </View>
           )}
         </View>
+
+        {/* BIRIKIM KUMBARASI (LIQUID-FILLING SAVINGS GOALS) */}
+        <SavingsGoalsCard
+          goals={state.savingsGoals ?? []}
+          currencySymbol={currencySymbol}
+          lastAddedId={lastAddedId}
+          palette={palette}
+          cardShadow={cardShadow}
+          fmtMoney={fmtMoney}
+          onAdd={addSavingsGoal}
+          onDeposit={depositSavingsGoal}
+          onUpdate={updateSavingsGoal}
+          onDelete={deleteSavingsGoal}
+        />
       </ScrollView>
 
       {/* Monthly & Category Budget Limits Modal */}
