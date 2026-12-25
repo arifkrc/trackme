@@ -1,6 +1,13 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, {
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useMemo,
+  useState,
+} from 'react';
 import {
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,7 +15,14 @@ import {
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  FadeInDown,
+  FadeOutUp,
+  LinearTransition,
+  runOnJS,
+} from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -53,6 +67,14 @@ import {
 } from '@/utils/recurring';
 
 type PeriodView = 'day' | 'week' | 'month';
+
+const FINANCE_LAYOUT = LinearTransition.duration(240).easing(
+  ReanimatedEasing.bezier(0.22, 1, 0.36, 1)
+);
+const FINANCE_ENTER = FadeInDown.duration(210).easing(
+  ReanimatedEasing.bezier(0.22, 1, 0.36, 1)
+);
+const FINANCE_EXIT = FadeOutUp.duration(160);
 
 const FINANCE_PERIOD_OPTIONS = [
   { id: 'day' as const, label: 'Gün' },
@@ -214,7 +236,25 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     setMonthlyBudget,
     setCategoryBudget,
   } = store;
-  const { openRecurringModal } = useModalStore();
+  const { openRecurringModal, openExpenseModal } = useModalStore();
+
+  const handleToggleRecurringPaid = useCallback(
+    (recurringId: string, monthKey: string, dateKey?: string) => {
+      startTransition(() => {
+        toggleRecurringPaid(recurringId, monthKey, dateKey);
+      });
+    },
+    [toggleRecurringPaid]
+  );
+
+  const handleDeleteExpense = useCallback(
+    (expenseId: string) => {
+      startTransition(() => {
+        deleteExpense(expenseId);
+      });
+    },
+    [deleteExpense]
+  );
 
   const [period, setPeriod] = useState<PeriodView>('day');
   const [dayOffset, setDayOffset] = useState(0);
@@ -520,14 +560,15 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     setBudgetModalOpen(false);
   }, [monthlyBudgetInput, catBudgetInputs, setMonthlyBudget, setCategoryBudget]);
 
-  // Month view search & category filter
+  // Month view search & category filter (deferred search keeps keyboard 120fps)
+  const deferredExpenseSearch = useDeferredValue(expenseSearch);
   const isMonthFilterActive =
     period === 'month' &&
-    (expenseSearch.trim().length > 0 || selectedCategoryFilter !== 'all');
+    (deferredExpenseSearch.trim().length > 0 || selectedCategoryFilter !== 'all');
 
   const filteredScopedExpenses = useMemo(() => {
     if (period !== 'month') return scopedExpenses;
-    const q = expenseSearch.trim().toLowerCase();
+    const q = deferredExpenseSearch.trim().toLowerCase();
     return scopedExpenses.filter((ex) => {
       if (selectedCategoryFilter !== 'all' && ex.category !== selectedCategoryFilter) {
         return false;
@@ -538,7 +579,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       }
       return true;
     });
-  }, [period, scopedExpenses, expenseSearch, selectedCategoryFilter]);
+  }, [period, scopedExpenses, deferredExpenseSearch, selectedCategoryFilter]);
 
   const isMonthExpandable =
     period === 'month' && !isMonthFilterActive && filteredScopedExpenses.length > 5;
@@ -776,14 +817,15 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           </Pressable>
         )}
 
-        {/* OPTIONAL GENERAL OVERVIEW (collapsible like iOS Screen Time summary) */}
+        {/* OPTIONAL GENERAL OVERVIEW (smooth Reanimated reveal) */}
         {showOverview && (
-          <LinearGradient
-            colors={[palette.blue, '#1D63ED', palette.blueNavy]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[styles.balanceCard, cardShadow]}
-          >
+          <Reanimated.View entering={FINANCE_ENTER} exiting={FINANCE_EXIT}>
+            <LinearGradient
+              colors={[palette.blue, '#1D63ED', palette.blueNavy]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[styles.balanceCard, cardShadow]}
+            >
             <View style={styles.balanceTopRow}>
               <View>
                 <Text style={styles.balanceLabel}>Genel Net Bakiye</Text>
@@ -824,6 +866,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               </View>
             )}
           </LinearGradient>
+          </Reanimated.View>
         )}
 
         {/* SCREEN TIME STYLE PERIOD SWITCHER: Gün | Hafta | Ay */}
@@ -1086,7 +1129,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 return (
                   <Pressable
                     key={rec.id}
-                    onPress={() => toggleRecurringPaid(rec.id, selectedMonthKey, selectedKey)}
+                    onPress={() => handleToggleRecurringPaid(rec.id, selectedMonthKey, selectedKey)}
                     style={[
                       styles.dueRecRow,
                       {
@@ -1288,10 +1331,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               {displayedExpenses.map((ex, index) => {
                 const cat = getCategoryById(ex.category);
                 const dateObj = parseDateKey(ex.date);
+                const isRecAuto = isRecurringExpenseEntry(ex.id);
                 return (
                   <SoftEnterView
                     key={ex.id}
                     animate={ex.id === lastAddedId}
+                    layoutAnimated
                     style={[
                       styles.expenseRow,
                       index > 0 && {
@@ -1303,7 +1348,17 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                     <View style={[styles.catIconBox, { backgroundColor: palette.blueSoft }]}>
                       <Ionicons name={cat.icon} size={19} color={palette.blue} />
                     </View>
-                    <View style={styles.expenseMid}>
+                    <Pressable
+                      onLongPress={() => {
+                        if (isRecAuto) return;
+                        if (Platform.OS !== 'web') {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                        }
+                        openExpenseModal(ex.id);
+                      }}
+                      delayLongPress={280}
+                      style={styles.expenseMid}
+                    >
                       <View style={styles.fixedTitleRow}>
                         <Text
                           numberOfLines={1}
@@ -1311,7 +1366,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         >
                           {ex.title}
                         </Text>
-                        {isRecurringExpenseEntry(ex.id) && (
+                        {isRecAuto && (
                           <View
                             style={[
                               styles.childCountBadge,
@@ -1328,13 +1383,23 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         {cat.label}
                         {period !== 'day' ? ` · ${formatDayMonthTR(dateObj)}` : ''}
                       </Text>
-                    </View>
+                    </Pressable>
                     <View style={styles.expenseRight}>
                       <Text style={[styles.expenseAmount, { color: palette.rose }]}>
                         -{fmtMoney(ex.amount)}
                       </Text>
+                      {!isRecAuto && (
+                        <Pressable
+                          accessibilityLabel="Harcamayı düzenle"
+                          onPress={() => openExpenseModal(ex.id)}
+                          hitSlop={8}
+                          style={styles.deleteBtn}
+                        >
+                          <Ionicons name="create-outline" size={14} color={palette.muted} />
+                        </Pressable>
+                      )}
                       <Pressable
-                        onPress={() => deleteExpense(ex.id)}
+                        onPress={() => handleDeleteExpense(ex.id)}
                         hitSlop={8}
                         style={styles.deleteBtn}
                       >
@@ -1452,6 +1517,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       parent.id === lastAddedId ||
                       children.some((c) => c.id === lastAddedId)
                     }
+                    layoutAnimated
                     style={[
                       styles.fixedGroupBox,
                       {
@@ -1467,7 +1533,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       onPress={() =>
                         hasChildren
                           ? toggleExpandParent(parent.id)
-                          : toggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
+                          : handleToggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
                       }
                       style={styles.fixedParentRow}
                     >
@@ -1552,9 +1618,11 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       </View>
                     </Pressable>
 
-                    {/* Indented Child Sub-Subscriptions Branch */}
+                    {/* Indented Child Sub-Subscriptions Branch (smooth Reanimated reveal) */}
                     {hasChildren && isExpanded && (
-                      <View
+                      <Reanimated.View
+                        entering={FINANCE_ENTER}
+                        layout={FINANCE_LAYOUT}
                         style={[
                           styles.childrenTree,
                           { borderTopColor: palette.borderSoft },
@@ -1563,7 +1631,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         {parent.amount > 0 && (
                           <Pressable
                             onPress={() =>
-                              toggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
+                              handleToggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
                             }
                             style={styles.childRow}
                           >
@@ -1617,7 +1685,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                             <Pressable
                               key={child.id}
                               onPress={() =>
-                                toggleRecurringPaid(child.id, currentMonthKey, childDateKey)
+                                handleToggleRecurringPaid(child.id, currentMonthKey, childDateKey)
                               }
                               style={styles.childRow}
                             >
@@ -1690,7 +1758,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                             Alt Ödeme Ekle
                           </Text>
                         </Pressable>
-                      </View>
+                      </Reanimated.View>
                     )}
                   </SoftEnterView>
                 );

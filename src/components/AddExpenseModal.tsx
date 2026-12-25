@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -13,12 +13,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 
 import { SoftSheetModal } from '@/components/SoftSheetModal';
-import { useTheme } from '@/store/AppContext';
+import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
 
 interface AddExpenseModalProps {
   visible: boolean;
+  editingId?: string | null;
   onClose: () => void;
   onSubmit: (params: {
     amount: number;
@@ -26,17 +27,50 @@ interface AddExpenseModalProps {
     category: ExpenseCategoryId;
     alsoRecurring: boolean;
   }) => void;
+  onUpdate?: (params: {
+    id: string;
+    amount: number;
+    title: string;
+    category: ExpenseCategoryId;
+  }) => void;
+  onDelete?: (expenseId: string) => void;
 }
 
-function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalProps) {
+function AddExpenseModalInner({
+  visible,
+  editingId,
+  onClose,
+  onSubmit,
+  onUpdate,
+  onDelete,
+}: AddExpenseModalProps) {
   const { palette, currency } = useTheme();
+  const expenses = useAppSelector((s) => s.state.expenses);
+  const editingExpense = useMemo(
+    () => (editingId ? expenses.find((e) => e.id === editingId) ?? null : null),
+    [editingId, expenses]
+  );
+
   const currencySymbol = getCurrencyOption(currency).symbol;
-  const [amountRaw, setAmountRaw] = useState('');
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<ExpenseCategoryId>('market');
+  const [amountOverride, setAmountOverride] = useState<string | null>(null);
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
+  const [categoryOverride, setCategoryOverride] = useState<ExpenseCategoryId | null>(null);
   const [alsoRecurring, setAlsoRecurring] = useState(false);
   const [addedToast, setAddedToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const amountRaw =
+    amountOverride ?? (editingExpense ? String(editingExpense.amount) : '');
+  const title = titleOverride ?? (editingExpense ? editingExpense.title : '');
+  const category: ExpenseCategoryId =
+    categoryOverride ?? (editingExpense ? editingExpense.category : 'market');
+
+  const clearOverrides = () => {
+    setAmountOverride(null);
+    setTitleOverride(null);
+    setCategoryOverride(null);
+    setAlsoRecurring(false);
+  };
 
   useEffect(() => {
     return () => {
@@ -45,6 +79,7 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
   }, []);
 
   const handleClose = () => {
+    clearOverrides();
     setAddedToast(null);
     onClose();
   };
@@ -54,12 +89,24 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
     const trimmed = title.trim();
     if (!amount || amount <= 0 || !trimmed) return;
 
+    if (editingExpense && onUpdate) {
+      onUpdate({
+        id: editingExpense.id,
+        amount,
+        title: trimmed,
+        category,
+      });
+      clearOverrides();
+      onClose();
+      return;
+    }
+
     // 0ms instant multi-add: keep modal & keyboard open, clear inputs, show confirmation pill
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    setAmountRaw('');
-    setTitle('');
+    setAmountOverride('');
+    setTitleOverride('');
     setAlsoRecurring(false);
     setAddedToast(trimmed);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -75,10 +122,19 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
     });
   };
 
+  const handleDelete = () => {
+    if (!editingExpense || !onDelete) return;
+    onDelete(editingExpense.id);
+    clearOverrides();
+    onClose();
+  };
+
   return (
     <SoftSheetModal visible={visible} onClose={handleClose}>
       <View style={styles.header}>
-          <Text style={[styles.title, { color: palette.ink }]}>Harcama Ekle</Text>
+          <Text style={[styles.title, { color: palette.ink }]}>
+            {editingExpense ? 'Harcamayı Düzenle' : 'Harcama Ekle'}
+          </Text>
           <Pressable
             onPress={handleClose}
             style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
@@ -92,7 +148,7 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
         </Text>
         <TextInput
           value={amountRaw}
-          onChangeText={setAmountRaw}
+          onChangeText={setAmountOverride}
           keyboardType="numeric"
           placeholder="0"
           placeholderTextColor={palette.mutedLight}
@@ -111,7 +167,7 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
         </Text>
         <TextInput
           value={title}
-          onChangeText={setTitle}
+          onChangeText={setTitleOverride}
           placeholder="Örn: Kahve, Market, Kulaklık..."
           placeholderTextColor={palette.mutedLight}
           style={[
@@ -133,7 +189,7 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
                 return (
                   <Pressable
                     key={cat.id}
-                    onPress={() => setCategory(cat.id)}
+                    onPress={() => setCategoryOverride(cat.id)}
                     style={[
                       styles.catChip,
                       {
@@ -163,22 +219,24 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
           ))}
         </View>
 
-        <View
-          style={[
-            styles.recurringRow,
-            { backgroundColor: palette.surfaceTint, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.recurringText, { color: palette.inkSecondary }]}>
-            Takvime aylık düzenli ödeme olarak da ekle
-          </Text>
-          <Switch
-            value={alsoRecurring}
-            onValueChange={setAlsoRecurring}
-            trackColor={{ false: palette.border, true: palette.blue }}
-            thumbColor="#FFFFFF"
-          />
-        </View>
+        {!editingExpense && (
+          <View
+            style={[
+              styles.recurringRow,
+              { backgroundColor: palette.surfaceTint, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.recurringText, { color: palette.inkSecondary }]}>
+              Takvime aylık düzenli ödeme olarak da ekle
+            </Text>
+            <Switch
+              value={alsoRecurring}
+              onValueChange={setAlsoRecurring}
+              trackColor={{ false: palette.border, true: palette.blue }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
+        )}
 
         {addedToast !== null && (
           <Animated.View
@@ -199,16 +257,45 @@ function AddExpenseModalInner({ visible, onClose, onSubmit }: AddExpenseModalPro
           </Animated.View>
         )}
 
-        <Pressable
-          onPress={handleSave}
-          style={({ pressed }) => [
-            styles.submitBtn,
-            { backgroundColor: palette.blue },
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.submitText}>Harcamayı Kaydet</Text>
-        </Pressable>
+        {editingExpense ? (
+          <View style={styles.editActionRow}>
+            <Pressable
+              onPress={handleDelete}
+              style={({ pressed }) => [
+                styles.deleteExpBtn,
+                {
+                  backgroundColor: palette.roseSoft,
+                  borderColor: palette.rose,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="trash-outline" size={16} color={palette.rose} />
+              <Text style={[styles.deleteExpText, { color: palette.rose }]}>Sil</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleSave}
+              style={({ pressed }) => [
+                styles.submitBtn,
+                { flex: 1, backgroundColor: palette.blue },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.submitText}>Güncelle</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={handleSave}
+            style={({ pressed }) => [
+              styles.submitBtn,
+              { backgroundColor: palette.blue },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.submitText}>Harcamayı Kaydet</Text>
+          </Pressable>
+        )}
     </SoftSheetModal>
   );
 }
@@ -329,5 +416,25 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.88,
+  },
+  editActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  deleteExpBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  deleteExpText: {
+    fontSize: 14,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
 });

@@ -280,6 +280,8 @@ interface ModalContextValue {
   setActiveModal: (modal: ActiveModalType) => void;
   editingHabitId: string | null;
   openHabitModal: (editingId?: string) => void;
+  editingExpenseId: string | null;
+  openExpenseModal: (editingId?: string) => void;
   editingRecurringId: string | null;
   prefillParentTitle: string;
   openRecurringModal: (opts?: { editingId?: string; parentTitle?: string }) => void;
@@ -345,6 +347,12 @@ export interface AppContextValue {
     category: ExpenseCategoryId;
     date?: string;
     alsoRecurring?: boolean;
+  }) => void;
+  updateExpense: (params: {
+    id: string;
+    amount: number;
+    title: string;
+    category: ExpenseCategoryId;
   }) => void;
   deleteExpense: (expenseId: string) => void;
   addRecurringPayment: (params: {
@@ -416,6 +424,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 850);
   }, []);
   const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [editingRecurringId, setEditingRecurringId] = useState<string | null>(null);
   const [prefillParentTitle, setPrefillParentTitle] = useState('');
 
@@ -423,6 +432,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setActiveModalRaw(modal);
     if (modal !== 'habit') {
       setEditingHabitId(null);
+    }
+    if (modal !== 'expense') {
+      setEditingExpenseId(null);
     }
     if (modal !== 'recurring') {
       setEditingRecurringId(null);
@@ -433,6 +445,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const openHabitModal = useCallback((editingId?: string) => {
     setEditingHabitId(editingId ?? null);
     setActiveModalRaw('habit');
+  }, []);
+
+  const openExpenseModal = useCallback((editingId?: string) => {
+    setEditingExpenseId(editingId ?? null);
+    setActiveModalRaw('expense');
   }, []);
 
   const openRecurringModal = useCallback(
@@ -450,6 +467,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setActiveModal,
       editingHabitId,
       openHabitModal,
+      editingExpenseId,
+      openExpenseModal,
       editingRecurringId,
       prefillParentTitle,
       openRecurringModal,
@@ -459,6 +478,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setActiveModal,
       editingHabitId,
       openHabitModal,
+      editingExpenseId,
+      openExpenseModal,
       editingRecurringId,
       prefillParentTitle,
       openRecurringModal,
@@ -1085,6 +1106,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [markJustAdded]
   );
 
+  const updateExpense = useCallback(
+    (params: {
+      id: string;
+      amount: number;
+      title: string;
+      category: ExpenseCategoryId;
+    }) => {
+      const cleanTitle = params.title.trim();
+      if (!cleanTitle || params.amount <= 0) return;
+      triggerHaptic('success');
+      setState((prev) => ({
+        ...prev,
+        expenses: prev.expenses.map((e) =>
+          e.id === params.id
+            ? {
+                ...e,
+                title: cleanTitle,
+                amount: params.amount,
+                category: params.category,
+              }
+            : e
+        ),
+      }));
+    },
+    []
+  );
+
   const deleteExpense = useCallback((expenseId: string) => {
     triggerHaptic('light');
     setState((prev) => {
@@ -1507,6 +1555,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addIncome,
       deleteIncome,
       addExpense,
+      updateExpense,
       deleteExpense,
       addRecurringPayment,
       updateRecurringPayment,
@@ -1545,6 +1594,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addIncome,
       deleteIncome,
       addExpense,
+      updateExpense,
       deleteExpense,
       addRecurringPayment,
       updateRecurringPayment,
@@ -1580,6 +1630,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addIncome,
       deleteIncome,
       addExpense,
+      updateExpense,
       deleteExpense,
       addRecurringPayment,
       updateRecurringPayment,
@@ -1612,6 +1663,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addIncome,
       deleteIncome,
       addExpense,
+      updateExpense,
       deleteExpense,
       addRecurringPayment,
       updateRecurringPayment,

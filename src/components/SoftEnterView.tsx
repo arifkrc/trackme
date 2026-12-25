@@ -1,67 +1,38 @@
-import React, { useEffect, useState } from 'react';
-import { Animated, type StyleProp, type ViewStyle } from 'react-native';
+import React from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
+import Animated, {
+  Easing,
+  FadeInDown,
+  LinearTransition,
+} from 'react-native-reanimated';
 
-import { APPLE_EASE } from '@/utils/softMotion';
+const SOFT_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+const SOFT_ENTER = FadeInDown.duration(260).easing(SOFT_EASE);
+const SOFT_LAYOUT = LinearTransition.duration(240).easing(SOFT_EASE);
 
 interface SoftEnterViewProps {
   animate: boolean;
+  /** Optional smooth Reanimated LinearTransition when siblings expand/collapse or delete */
+  layoutAnimated?: boolean;
   style?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }
 
 /**
- * Smooth 60fps native-driver entrance wrapper for newly created list items
- * (when added via '+' modals: Habit, Goal, Expense, Recurring Payment, Reminder).
+ * 120Hz Reanimated UI-thread entrance & optional layout wrapper for list items
+ * (Expenses, Recurring Payments, Goals, Reminders, Calendar rows).
  */
-export function SoftEnterView({ animate, style, children }: SoftEnterViewProps) {
-  const [translateY] = useState(() => new Animated.Value(animate ? 16 : 0));
-  const [scale] = useState(() => new Animated.Value(animate ? 0.955 : 1));
-  const [opacity] = useState(() => new Animated.Value(animate ? 0 : 1));
-
-  useEffect(() => {
-    if (!animate) return;
-    translateY.setValue(16);
-    scale.setValue(0.955);
-    opacity.setValue(0);
-
-    Animated.parallel([
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: 320,
-        easing: APPLE_EASE,
-        useNativeDriver: true,
-      }),
-      Animated.sequence([
-        Animated.timing(scale, {
-          toValue: 1.016,
-          duration: 210,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(scale, {
-          toValue: 1,
-          duration: 150,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-      ]),
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 220,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [animate, translateY, scale, opacity]);
-
+export function SoftEnterView({
+  animate,
+  layoutAnimated = false,
+  style,
+  children,
+}: SoftEnterViewProps) {
   return (
     <Animated.View
-      style={[
-        style,
-        {
-          opacity,
-          transform: [{ translateY }, { scale }],
-        },
-      ]}
+      entering={animate ? SOFT_ENTER : undefined}
+      layout={layoutAnimated ? SOFT_LAYOUT : undefined}
+      style={style}
     >
       {children}
     </Animated.View>

@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated as RNAnimated,
-  Easing as RNEasing,
   Platform,
   Pressable,
   StyleSheet,
@@ -14,6 +12,8 @@ import PagerView, {
 } from 'react-native-pager-view';
 import Reanimated, {
   Easing as ReanimatedEasing,
+  runOnJS,
+  useAnimatedStyle,
   useEvent,
   useHandler,
   useSharedValue,
@@ -84,6 +84,8 @@ function GlobalModalsOverlay() {
     deleteHabit,
     addGoal,
     addExpense,
+    updateExpense,
+    deleteExpense,
     addRecurringPayment,
     updateRecurringPayment,
     deleteRecurringPayment,
@@ -92,6 +94,7 @@ function GlobalModalsOverlay() {
     activeModal,
     setActiveModal,
     editingHabitId,
+    editingExpenseId,
     editingRecurringId,
     prefillParentTitle,
   } = useModalStore();
@@ -112,61 +115,75 @@ function GlobalModalsOverlay() {
     setLastQuickMenuKind(activeModal);
   }
 
-  const [menuOpacity] = useState(() => new RNAnimated.Value(0));
-  const [menuScale] = useState(() => new RNAnimated.Value(0.95));
-  const [menuY] = useState(() => new RNAnimated.Value(20));
+  const menuOpacity = useSharedValue(0);
+  const menuScale = useSharedValue(0.95);
+  const menuY = useSharedValue(18);
+
+  const finishCloseMenu = useCallback(() => {
+    setKeepMenuMounted(false);
+  }, []);
 
   useEffect(() => {
     if (isQuickMenuOpen) {
-      menuOpacity.setValue(0);
-      menuScale.setValue(0.95);
-      menuY.setValue(20);
+      menuOpacity.set(0);
+      menuScale.set(0.95);
+      menuY.set(18);
 
-      RNAnimated.parallel([
-        RNAnimated.timing(menuOpacity, {
-          toValue: 1,
-          duration: 200,
-          easing: RNEasing.out(RNEasing.cubic),
-          useNativeDriver: true,
-        }),
-        RNAnimated.timing(menuScale, {
-          toValue: 1,
-          duration: 240,
-          easing: RNEasing.bezier(0.22, 1, 0.36, 1),
-          useNativeDriver: true,
-        }),
-        RNAnimated.timing(menuY, {
-          toValue: 0,
-          duration: 240,
-          easing: RNEasing.bezier(0.22, 1, 0.36, 1),
-          useNativeDriver: true,
-        }),
-      ]).start();
+      menuOpacity.set(
+        withTiming(1, {
+          duration: 185,
+          easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+        })
+      );
+      menuScale.set(
+        withTiming(1, {
+          duration: 220,
+          easing: ReanimatedEasing.bezier(0.22, 1, 0.36, 1),
+        })
+      );
+      menuY.set(
+        withTiming(0, {
+          duration: 220,
+          easing: ReanimatedEasing.bezier(0.22, 1, 0.36, 1),
+        })
+      );
     } else if (keepMenuMounted) {
-      RNAnimated.parallel([
-        RNAnimated.timing(menuOpacity, {
-          toValue: 0,
-          duration: 155,
-          easing: RNEasing.in(RNEasing.quad),
-          useNativeDriver: true,
-        }),
-        RNAnimated.timing(menuScale, {
-          toValue: 0.96,
-          duration: 165,
-          easing: RNEasing.in(RNEasing.quad),
-          useNativeDriver: true,
-        }),
-        RNAnimated.timing(menuY, {
-          toValue: 14,
-          duration: 165,
-          easing: RNEasing.in(RNEasing.quad),
-          useNativeDriver: true,
-        }),
-      ]).start(({ finished }) => {
-        if (finished) setKeepMenuMounted(false);
-      });
+      menuOpacity.set(
+        withTiming(
+          0,
+          {
+            duration: 140,
+            easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+          },
+          (finished) => {
+            'worklet';
+            if (finished) runOnJS(finishCloseMenu)();
+          }
+        )
+      );
+      menuScale.set(
+        withTiming(0.96, {
+          duration: 145,
+          easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+        })
+      );
+      menuY.set(
+        withTiming(14, {
+          duration: 145,
+          easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+        })
+      );
     }
-  }, [isQuickMenuOpen, keepMenuMounted, menuOpacity, menuScale, menuY]);
+  }, [isQuickMenuOpen, keepMenuMounted, menuOpacity, menuScale, menuY, finishCloseMenu]);
+
+  const menuBackdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: menuOpacity.value,
+  }));
+
+  const menuCardAnimStyle = useAnimatedStyle(() => ({
+    opacity: menuOpacity.value,
+    transform: [{ translateY: menuY.value }, { scale: menuScale.value }],
+  }));
 
   const closeModal = useCallback(() => setActiveModal('none'), [setActiveModal]);
   const openModalWithHaptic = useCallback(
@@ -185,7 +202,7 @@ function GlobalModalsOverlay() {
     <>
       {(keepMenuMounted || isQuickMenuOpen) && (
         <View style={styles.popoverOverlay} pointerEvents="box-none">
-          <RNAnimated.View
+          <Reanimated.View
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
@@ -193,12 +210,12 @@ function GlobalModalsOverlay() {
                 backgroundColor: isDark
                   ? 'rgba(4, 10, 24, 0.24)'
                   : 'rgba(15, 23, 42, 0.10)',
-                opacity: menuOpacity,
               },
+              menuBackdropAnimStyle,
             ]}
           />
           <Pressable style={StyleSheet.absoluteFill} onPress={closeModal} />
-          <RNAnimated.View
+          <Reanimated.View
             style={[
               styles.menuCard,
               {
@@ -208,9 +225,8 @@ function GlobalModalsOverlay() {
                   : 'rgba(219, 234, 254, 0.96)',
                 shadowColor: isDark ? '#000000' : '#0D3482',
                 bottom: Math.max(insets.bottom, 12) + 88,
-                opacity: menuOpacity,
-                transform: [{ translateY: menuY }, { scale: menuScale }],
               },
+              menuCardAnimStyle,
             ]}
           >
             {(lastQuickMenuKind === 'quickMenuHabits' ||
@@ -272,7 +288,7 @@ function GlobalModalsOverlay() {
                 </Pressable>
               </>
             )}
-          </RNAnimated.View>
+          </Reanimated.View>
         </View>
       )}
 
@@ -292,8 +308,11 @@ function GlobalModalsOverlay() {
       />
       <AddExpenseModal
         visible={activeModal === 'expense'}
+        editingId={editingExpenseId}
         onClose={closeModal}
         onSubmit={addExpense}
+        onUpdate={updateExpense}
+        onDelete={deleteExpense}
       />
       <AddRecurringModal
         visible={activeModal === 'recurring'}
