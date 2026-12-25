@@ -6,6 +6,8 @@ import Animated, {
   LinearTransition,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
@@ -23,7 +25,7 @@ import {
 } from '@/utils/habitVisibility';
 import { playCompletionChime } from '@/utils/notifications';
 
-export const HABIT_LAYOUT_TRANSITION = LinearTransition.duration(300).easing(
+export const HABIT_LAYOUT_TRANSITION = LinearTransition.duration(320).easing(
   Easing.bezier(0.22, 1, 0.36, 1)
 );
 
@@ -31,8 +33,8 @@ const HABIT_ENTERING = FadeInDown.duration(250).easing(
   Easing.bezier(0.22, 1, 0.36, 1)
 );
 
-const FOCUS_PHASE_MS = 120;
-const SETTLE_PHASE_MS = 320;
+const FOCUS_PHASE_MS = 110;
+const SMOOTH_EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
 interface AnimatedHabitCardProps {
   habit: HabitItem;
@@ -70,12 +72,12 @@ function AnimatedHabitCardInner({
   onToggleStep,
 }: AnimatedHabitCardProps) {
   const [optimisticDone, setOptimisticDone] = useState<boolean | null>(null);
-  const [layerState, setLayerState] = useState<'idle' | 'behind' | 'over'>('idle');
   const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // 100% UI-thread SharedValues — ZERO React state changes during the glide!
   const cardScale = useSharedValue(1);
   const cardOpacity = useSharedValue(1);
+  const cardZIndex = useSharedValue(2);
 
   // Sync optimistic check when global state catches up
   const displayDone = optimisticDone !== null ? optimisticDone : isDone;
@@ -86,14 +88,12 @@ function AnimatedHabitCardInner({
   useEffect(() => {
     return () => {
       if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
-      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
     };
   }, []);
 
   const handleCheckboxPress = () => {
     if (isFutureDay) return;
     if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
-    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
 
     const nextDone = !displayDone;
     setOptimisticDone(nextDone);
@@ -107,64 +107,56 @@ function AnimatedHabitCardInner({
       playCompletionChime();
     }
 
-    // Stage 1 (0-120ms): pure UI-thread focus & instant checkmark fill before reordering
-    cardScale.set(
-      withTiming(1.025, {
-        duration: 110,
-        easing: Easing.out(Easing.quad),
-      })
-    );
+    if (nextDone) {
+      // Completing (Todo -> Done):
+      // Set zIndex: 0 BEFORE reorder starts, then run Focus -> Behind-Glide -> Settle purely on UI thread!
+      cardZIndex.set(0);
+      cardScale.set(
+        withSequence(
+          withTiming(1.022, { duration: 100, easing: Easing.out(Easing.quad) }),
+          withTiming(0.97, { duration: 180, easing: Easing.out(Easing.cubic) }),
+          withDelay(
+            130,
+            withTiming(1, { duration: 180, easing: SMOOTH_EASE }, (finished) => {
+              'worklet';
+              if (finished) cardZIndex.set(2);
+            })
+          )
+        )
+      );
+      cardOpacity.set(
+        withSequence(
+          withDelay(100, withTiming(0.86, { duration: 160, easing: Easing.out(Easing.quad) })),
+          withDelay(140, withTiming(1, { duration: 180, easing: Easing.out(Easing.quad) }))
+        )
+      );
+    } else {
+      // Uncompleting (Done -> Todo):
+      // Lift zIndex: 20 BEFORE reorder starts (no mid-frame Android elevation shadow rebuild jank!),
+      // glide smoothly OVER siblings, and settle purely on UI thread!
+      cardZIndex.set(20);
+      cardOpacity.set(1);
+      cardScale.set(
+        withSequence(
+          withTiming(1.028, { duration: 105, easing: Easing.out(Easing.quad) }),
+          withDelay(
+            260,
+            withTiming(1, { duration: 180, easing: SMOOTH_EASE }, (finished) => {
+              'worklet';
+              if (finished) cardZIndex.set(2);
+            })
+          )
+        )
+      );
+    }
 
     stageTimerRef.current = setTimeout(() => {
-      // Stage 2: Layered zIndex/elevation separation + LinearTransition reorder
-      if (nextDone) {
-        // Completing: glide BEHIND stationary cards (zIndex: 0 vs 2)
-        setLayerState('behind');
-        cardScale.set(
-          withTiming(0.97, {
-            duration: 180,
-            easing: Easing.out(Easing.cubic),
-          })
-        );
-        cardOpacity.set(
-          withTiming(0.85, {
-            duration: 180,
-            easing: Easing.out(Easing.quad),
-          })
-        );
-      } else {
-        // Uncompleting: lift and glide OVER stationary cards (zIndex: 20, elevation: 6)
-        setLayerState('over');
-        cardScale.set(
-          withTiming(1.03, {
-            duration: 160,
-            easing: Easing.out(Easing.cubic),
-          })
-        );
-        cardOpacity.set(withTiming(1, { duration: 120 }));
-      }
-
       onToggleHabit(habit.id);
-
-      settleTimerRef.current = setTimeout(() => {
-        cardScale.set(
-          withTiming(1, {
-            duration: 180,
-            easing: Easing.bezier(0.22, 1, 0.36, 1),
-          })
-        );
-        cardOpacity.set(
-          withTiming(1, {
-            duration: 180,
-            easing: Easing.out(Easing.quad),
-          })
-        );
-        setLayerState('idle');
-      }, SETTLE_PHASE_MS);
     }, FOCUS_PHASE_MS);
   };
 
   const cardAnimStyle = useAnimatedStyle(() => ({
+    zIndex: cardZIndex.value,
     transform: [{ scale: cardScale.value }],
     opacity: cardOpacity.value,
   }));
@@ -182,20 +174,12 @@ function AnimatedHabitCardInner({
         : 0
       : 0;
 
-  const layerStyle =
-    layerState === 'over'
-      ? styles.layerOver
-      : layerState === 'behind'
-      ? styles.layerBehind
-      : styles.layerDefault;
-
   return (
     <Animated.View
       layout={HABIT_LAYOUT_TRANSITION}
       entering={isNew ? HABIT_ENTERING : undefined}
       style={[
         styles.habitCard,
-        layerStyle,
         {
           backgroundColor: displayDone
             ? palette.mode === 'dark'
@@ -344,29 +328,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
     position: 'relative',
-  },
-  layerDefault: {
-    zIndex: 2,
-    elevation: 0,
-  },
-  layerBehind: {
-    zIndex: 0,
-    elevation: 0,
-  },
-  layerOver: {
-    zIndex: 20,
-    ...Platform.select({
-      android: {
-        elevation: 6,
-      },
-      ios: {
-        shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.14,
-        shadowRadius: 12,
-      },
-      default: {},
-    }),
   },
   habitRow: {
     flexDirection: 'row',
