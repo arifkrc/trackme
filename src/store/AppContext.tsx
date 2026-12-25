@@ -26,6 +26,7 @@ import type {
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
 import {
   configureForegroundNotificationHandler,
+  playCompletionChime,
   syncScheduledReminders,
 } from '@/utils/notifications';
 import {
@@ -1279,6 +1280,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const alreadyPaid = isWeekly
           ? Boolean(target.paidDates?.includes(periodKey))
           : target.paidMonths.includes(periodKey);
+        if (!alreadyPaid) {
+          playCompletionChime();
+        }
         const linkedExpenseId = getRecurringExpenseId(target.id, periodKey);
 
         const nextRecurringPayments = prev.recurringPayments.map((r) => {

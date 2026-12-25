@@ -1,4 +1,8 @@
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import {
+  createAudioPlayer,
+  setAudioModeAsync,
+  type AudioPlayer,
+} from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
@@ -21,16 +25,25 @@ const SOUND_ASSETS: Partial<Record<NotificationSoundId, number>> = {
 
 let activePreviewPlayer: AudioPlayer | null = null;
 let previewCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+let audioModeConfigured = false;
 
-/**
- * Plays an immediate in-app preview of the selected notification sound (works in both Expo Go & APK!).
- */
-export function playNotificationSoundPreview(soundId: NotificationSoundId): void {
+function ensurePoliteAudioMode(): void {
+  if (Platform.OS === 'web' || audioModeConfigured) return;
+  audioModeConfigured = true;
+  setAudioModeAsync({
+    playsInSilentMode: false,
+    interruptionMode: 'mixWithOthers',
+    shouldPlayInBackground: false,
+  }).catch(() => {});
+}
+
+function playSoundAsset(soundId: NotificationSoundId, volume: number): void {
   if (Platform.OS === 'web') return;
   const asset = SOUND_ASSETS[soundId];
   if (!asset) return;
 
   try {
+    ensurePoliteAudioMode();
     if (previewCleanupTimer) {
       clearTimeout(previewCleanupTimer);
       previewCleanupTimer = null;
@@ -46,6 +59,7 @@ export function playNotificationSoundPreview(soundId: NotificationSoundId): void
     }
 
     const player = createAudioPlayer(asset);
+    player.volume = volume;
     activePreviewPlayer = player;
     player.play();
 
@@ -62,6 +76,16 @@ export function playNotificationSoundPreview(soundId: NotificationSoundId): void
   } catch {
     // ignore preview playback errors on unsupported devices
   }
+}
+
+/** Plays the selected notification sound (used when tapping "Test Gönder"). */
+export function playNotificationSoundPreview(soundId: NotificationSoundId): void {
+  playSoundAsset(soundId, 0.78);
+}
+
+/** Gentle crystal chime played when completing a habit/routine or marking a recurring payment paid. */
+export function playCompletionChime(): void {
+  playSoundAsset('crystal', 0.42);
 }
 
 let handlerConfigured = false;
@@ -187,13 +211,30 @@ async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
 }> {
   const opt = getNotificationSoundOption(soundId);
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(opt.channelId, {
-      name: `MeTracker Hatırlatıcı (${opt.label})`,
-      importance: AndroidImportance.HIGH,
-      sound: opt.file ?? 'default',
-      vibrationPattern: [0, 180, 120, 180],
-      lightColor: '#0B63E5',
-    });
+    try {
+      await Notifications.setNotificationChannelAsync(opt.channelId, {
+        name: `MeTracker Hatırlatıcı (${opt.label})`,
+        importance: AndroidImportance.HIGH,
+        sound: opt.file ?? 'default',
+        vibrationPattern: [0, 180, 120, 180],
+        lightColor: '#0B63E5',
+      });
+      return { channelId: opt.channelId, soundFile: opt.file };
+    } catch {
+      // Fallback for Expo Go where custom res/raw/*.wav files are not bundled in the host APK
+      try {
+        await Notifications.setNotificationChannelAsync('metracker_rem_default', {
+          name: 'MeTracker Hatırlatıcı',
+          importance: AndroidImportance.HIGH,
+          sound: 'default',
+          vibrationPattern: [0, 180, 120, 180],
+          lightColor: '#0B63E5',
+        });
+      } catch {
+        // ignore
+      }
+      return { channelId: 'metracker_rem_default', soundFile: null };
+    }
   }
   return { channelId: opt.channelId, soundFile: opt.file };
 }
@@ -288,6 +329,9 @@ export async function sendTestReminderNotification(
 
   try {
     const { title, body } = buildReminderNotificationPayload(state, 'MeTracker');
+
+    // Play the chosen custom sound preview on Test press (works in both Expo Go & APK)
+    playNotificationSoundPreview(state.notificationSound ?? 'crystal');
 
     await Notifications.scheduleNotificationAsync({
       content: {

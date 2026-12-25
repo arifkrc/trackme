@@ -21,6 +21,7 @@ import {
   getHabitIntervalDays,
   getIntervalLabelTR,
 } from '@/utils/habitVisibility';
+import { playCompletionChime } from '@/utils/notifications';
 
 export const HABIT_LAYOUT_TRANSITION = LinearTransition.duration(300).easing(
   Easing.bezier(0.22, 1, 0.36, 1)
@@ -101,6 +102,9 @@ function AnimatedHabitCardInner({
       Haptics.impactAsync(
         nextDone ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Soft
       ).catch(() => {});
+    }
+    if (nextDone) {
+      playCompletionChime();
     }
 
     // Stage 1 (0-120ms): pure UI-thread focus & instant checkmark fill before reordering
