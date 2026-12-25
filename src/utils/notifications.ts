@@ -135,17 +135,16 @@ export function buildReminderNotificationPayload(
       !isRecurringPaidForPeriod(r, monthKey, todayKey)
   );
 
-  const label = reminderLabel.trim() || 'Hatırlatıcı';
   const habitCount = todoHabits.length;
   const payCount = unpaidPayments.length;
 
-  // Case 1: Both uncompleted habits & unpaid payments due today -> 2-column split (Left: Habits │ Right: Payments)
+  // Case 1: Both uncompleted habits & unpaid payments due today -> 2-column split (Left: Rutin │ Right: Ödeme)
   if (habitCount > 0 && payCount > 0) {
-    const title = `${label} · ${habitCount} alışkanlık · ${payCount} ödeme`;
+    const title = '✨ Kendine zaman ayırmayı unutmuyor musun? Ödemelerin de var';
     const leftColWidth = 17;
     const maxRows = Math.min(5, Math.max(habitCount, payCount));
     const lines: string[] = [
-      `${padRight('Alışkanlık', leftColWidth)} │ Ödeme`,
+      `${padRight('Rutin', leftColWidth)} │ Ödeme`,
     ];
 
     for (let i = 0; i < maxRows; i += 1) {
@@ -169,29 +168,35 @@ export function buildReminderNotificationPayload(
     return { title, body: lines.join('\n') };
   }
 
-  // Case 2: Only uncompleted habits (no unpaid payments today) -> full-width habits only!
+  // Case 2: Only uncompleted habits (no unpaid payments today) -> full-width Rutin list only!
   if (habitCount > 0) {
-    const title = `${label} · ${habitCount} bekleyen alışkanlık`;
+    const title = '✨ Kendine zaman ayırmayı unutmuyor musun?';
     const maxRows = 6;
-    const lines = todoHabits
-      .slice(0, maxRows)
-      .map((h) => `• ${truncateCell(h.title, 34)}`);
+    const lines = [
+      'Rutin',
+      ...todoHabits
+        .slice(0, maxRows)
+        .map((h) => `• ${truncateCell(h.title, 34)}`),
+    ];
     if (habitCount > maxRows) {
-      lines.push(`+${habitCount - maxRows} alışkanlık daha`);
+      lines.push(`+${habitCount - maxRows} rutin daha`);
     }
     return { title, body: lines.join('\n') };
   }
 
   // Case 3: All habits done, only unpaid payments remaining today
   if (payCount > 0) {
-    const title = `${label} · ${payCount} bekleyen ödeme`;
+    const title = '✨ Bugün bekleyen ödemelerin var';
     const maxRows = 5;
-    const lines = unpaidPayments
-      .slice(0, maxRows)
-      .map(
-        (p) =>
-          `• ${truncateCell(p.title, 22)} (${formatCurrency(p.amount, state.currency)})`
-      );
+    const lines = [
+      'Ödeme',
+      ...unpaidPayments
+        .slice(0, maxRows)
+        .map(
+          (p) =>
+            `• ${truncateCell(p.title, 22)} (${formatCurrency(p.amount, state.currency)})`
+        ),
+    ];
     if (payCount > maxRows) {
       lines.push(`+${payCount - maxRows} ödeme daha`);
     }
@@ -200,8 +205,8 @@ export function buildReminderNotificationPayload(
 
   // Case 4: Everything completed today
   return {
-    title: `${label} · Bugün tamamlandı`,
-    body: 'Harika! Bugünün bekleyen alışkanlığı ve ödemesi kalmadı.',
+    title: `✨ ${reminderLabel.trim() || 'MeTracker'} · Bugün her şey tamam`,
+    body: 'Harika! Bugünün bekleyen rutini ve ödemesi kalmadı.',
   };
 }
 

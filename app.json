@@ -48,6 +48,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/notification-icon.png",
           "color": "#0B63E5",
           "sounds": [
             "./assets/sounds/crystal.wav",
