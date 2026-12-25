@@ -20,9 +20,14 @@ import type {
   GoalPeriod,
   HabitFrequency,
   HabitType,
+  NotificationSoundId,
   RecurringFrequency,
 } from '@/types/app';
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
+import {
+  configureForegroundNotificationHandler,
+  syncScheduledReminders,
+} from '@/utils/notifications';
 import {
   getRecurringExpenseId,
   getRecurringFrequency,
@@ -96,6 +101,7 @@ export function createEmptyState(
     hasCompletedOnboarding: true,
     installedAt: toDateKey(getTodayDate()),
     reminders: [],
+    notificationSound: 'crystal',
     themeMode,
     currency,
   };
@@ -252,6 +258,7 @@ export function createInitialSeedState(): AppPersistedState {
       { id: 'rem_1', label: 'Sabah', time: '09:00', enabled: true },
       { id: 'rem_2', label: 'Akşam', time: '21:00', enabled: true },
     ],
+    notificationSound: 'crystal',
     themeMode: 'dark',
     currency: 'TRY',
   };
@@ -368,6 +375,7 @@ export interface AppContextValue {
   addReminder: (params: { label: string; time: string }) => void;
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
+  setNotificationSound: (sound: NotificationSoundId) => void;
   resetWithFreshUser: (userName: string) => Promise<void>;
   resetDemoData: () => Promise<void>;
   completeOnboarding: (userName?: string) => void;
@@ -471,6 +479,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  useEffect(() => {
+    configureForegroundNotificationHandler();
+  }, []);
+
+  // Debounced native OS reminder scheduling: keeps notification content (only uncompleted habits & unpaid due payments)
+  // and selected custom sound in sync without ever blocking UI-thread animations.
+  useEffect(() => {
+    if (!isHydrated) return;
+    const snapshot = state;
+    const timer = setTimeout(() => {
+      syncScheduledReminders(snapshot).catch(() => {});
+    }, 850);
+    return () => clearTimeout(timer);
+  }, [
+    isHydrated,
+    state,
+  ]);
+
   const setCurrency = useCallback((currency: CurrencyCode) => {
     triggerHaptic('light');
     setState((prev) => ({ ...prev, currency }));
@@ -532,6 +558,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.hasCompletedOnboarding !== s.hasCompletedOnboarding ||
       prevCore.installedAt !== s.installedAt ||
       prevCore.reminders !== s.reminders ||
+      prevCore.notificationSound !== s.notificationSound ||
       prevCore.themeMode !== s.themeMode ||
       prevCore.currency !== s.currency;
 
@@ -1399,6 +1426,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const setNotificationSound = useCallback((sound: NotificationSoundId) => {
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      notificationSound: sound,
+    }));
+  }, []);
+
   const resetWithFreshUser = useCallback(async (userName: string) => {
     triggerHaptic('success');
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -1480,6 +1515,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addReminder,
       toggleReminder,
       deleteReminder,
+      setNotificationSound,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,
@@ -1517,6 +1553,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addReminder,
       toggleReminder,
       deleteReminder,
+      setNotificationSound,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,
@@ -1551,6 +1588,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addReminder,
       toggleReminder,
       deleteReminder,
+      setNotificationSound,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,
@@ -1582,6 +1620,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addReminder,
       toggleReminder,
       deleteReminder,
+      setNotificationSound,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,

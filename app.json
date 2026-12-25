@@ -43,6 +43,18 @@
       ],
       "expo-sharing",
       [
+        "expo-notifications",
+        {
+          "color": "#0B63E5",
+          "sounds": [
+            "./assets/sounds/crystal.wav",
+            "./assets/sounds/droplet.wav",
+            "./assets/sounds/zen.wav",
+            "./assets/sounds/pulse.wav"
+          ]
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#F7F7F5",

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -21,9 +21,15 @@ import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import type { AppContextValue } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
-import { CURRENCY_OPTIONS, getCurrencyOption } from '@/types/app';
+import {
+  CURRENCY_OPTIONS,
+  getCurrencyOption,
+  getNotificationSoundOption,
+  NOTIFICATION_SOUND_OPTIONS,
+} from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
+import { sendTestReminderNotification } from '@/utils/notifications';
 
 const REMINDER_PRESETS = [
   { label: 'Sabah', digits: '0830' },
@@ -78,6 +84,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     addReminder,
     toggleReminder,
     deleteReminder,
+    setNotificationSound,
     resetWithFreshUser,
   } = store;
 
@@ -97,6 +104,14 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [newGroupName, setNewGroupName] = useState('');
 
   const activeCurrency = getCurrencyOption(state.currency);
+  const activeSound = getNotificationSoundOption(state.notificationSound);
+  const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
+
+  const handleSendTestNotif = useCallback(async () => {
+    const ok = await sendTestReminderNotification(state);
+    setTestNotifFeedback(ok ? 'Gönderildi' : 'İzin gerekli');
+    setTimeout(() => setTestNotifFeedback(null), 2000);
+  }, [state]);
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
@@ -364,6 +379,67 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                 </SoftEnterView>
               ))
             )}
+          </View>
+
+          {/* Notification Sound Selector + Instant Test Preview */}
+          <View style={[styles.soundSection, { borderTopColor: palette.borderSoft }]}>
+            <View style={styles.soundHeaderRow}>
+              <View style={styles.settingLeft}>
+                <Ionicons name="musical-notes-outline" size={15} color={palette.blue} />
+                <Text style={[styles.soundLabel, { color: palette.ink }]}>
+                  Bildirim Sesi · {activeSound.label}
+                </Text>
+              </View>
+              <Pressable
+                onPress={handleSendTestNotif}
+                style={({ pressed }) => [
+                  styles.testNotifBtn,
+                  {
+                    backgroundColor: palette.blueSoft,
+                    borderColor: palette.borderSoft,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="notifications-outline" size={13} color={palette.blue} />
+                <Text style={[styles.testNotifText, { color: palette.blue }]}>
+                  {testNotifFeedback ?? 'Test Gönder'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.soundChipsRow}
+            >
+              {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
+                const selected = activeSound.id === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setNotificationSound(opt.id)}
+                    style={[
+                      styles.soundChip,
+                      {
+                        backgroundColor: selected ? palette.blue : palette.surfaceSoft,
+                        borderColor: selected ? palette.blue : palette.borderSoft,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.soundChipLabel,
+                        { color: selected ? '#FFFFFF' : palette.inkSecondary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
         </View>
 
@@ -1273,6 +1349,51 @@ const styles = StyleSheet.create({
   },
   remDelBtn: {
     padding: 4,
+  },
+  soundSection: {
+    borderTopWidth: 1,
+    marginTop: 12,
+    paddingTop: 11,
+    gap: 9,
+  },
+  soundHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  soundLabel: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodySemiBold,
+  },
+  testNotifBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  testNotifText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  soundChipsRow: {
+    gap: 6,
+    paddingVertical: 1,
+  },
+  soundChip: {
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+  },
+  soundChipLabel: {
+    fontSize: 12,
+    fontFamily: FONTS.bodySemiBold,
+    includeFontPadding: false,
   },
   infoRow: {
     flexDirection: 'row',

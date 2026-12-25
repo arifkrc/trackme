@@ -94,6 +94,63 @@ export interface RecurringPayment {
   parentId?: string;
 }
 
+export type NotificationSoundId = 'crystal' | 'droplet' | 'zen' | 'pulse' | 'default';
+
+export interface NotificationSoundOption {
+  id: NotificationSoundId;
+  label: string;
+  desc: string;
+  file: string | null;
+  channelId: string;
+}
+
+export const NOTIFICATION_SOUND_OPTIONS: readonly NotificationSoundOption[] = [
+  {
+    id: 'crystal',
+    label: 'Kristal',
+    desc: 'Parlak cam tınısı',
+    file: 'crystal.wav',
+    channelId: 'metracker_rem_crystal',
+  },
+  {
+    id: 'droplet',
+    label: 'Su Damlası',
+    desc: 'Yumuşak damla sesi',
+    file: 'droplet.wav',
+    channelId: 'metracker_rem_droplet',
+  },
+  {
+    id: 'zen',
+    label: 'Zen Çanı',
+    desc: 'Sakin armonik çan',
+    file: 'zen.wav',
+    channelId: 'metracker_rem_zen',
+  },
+  {
+    id: 'pulse',
+    label: 'Modern Tık',
+    desc: 'Net çift vuruş',
+    file: 'pulse.wav',
+    channelId: 'metracker_rem_pulse',
+  },
+  {
+    id: 'default',
+    label: 'Sistem',
+    desc: 'Cihaz varsayılanı',
+    file: null,
+    channelId: 'metracker_rem_default',
+  },
+];
+
+export function getNotificationSoundOption(
+  id?: NotificationSoundId
+): NotificationSoundOption {
+  return (
+    NOTIFICATION_SOUND_OPTIONS.find((s) => s.id === id) ??
+    NOTIFICATION_SOUND_OPTIONS[0]
+  );
+}
+
 export interface ReminderItem {
   id: string;
   label: string;
@@ -145,6 +202,7 @@ export interface AppPersistedState {
   /** First launch / fresh start date (YYYY-MM-DD); chain starts from here without pre-install broken links. */
   installedAt?: string;
   reminders: ReminderItem[];
+  notificationSound?: NotificationSoundId;
   themeMode: ThemeMode;
   currency: CurrencyCode;
 }

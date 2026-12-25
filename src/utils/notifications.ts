@@ -1,0 +1,239 @@
+import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
+import { Platform } from 'react-native';
+
+import {
+  type AppPersistedState,
+  getNotificationSoundOption,
+  type NotificationSoundId,
+} from '@/types/app';
+import { formatCurrency, getTodayDate, toDateKey, toMonthKey } from '@/utils/dates';
+import { getHabitsForDate } from '@/utils/habitVisibility';
+import { isRecurringDueOnDate, isRecurringPaidForPeriod } from '@/utils/recurring';
+
+let handlerConfigured = false;
+
+export function configureForegroundNotificationHandler(): void {
+  if (Platform.OS === 'web' || handlerConfigured) return;
+  handlerConfigured = true;
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
+
+function truncateCell(text: string, maxLen: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`;
+}
+
+function padRight(text: string, width: number): string {
+  if (text.length >= width) return text;
+  return text + ' '.repeat(width - text.length);
+}
+
+/**
+ * Builds a compact-when-collapsed, cleanly expandable notification payload:
+ * - Shows ONLY uncompleted habits & ONLY unpaid due recurring payments for today.
+ * - When both exist: splits the expanded view down the middle (Left: Alışkanlıklar │ Right: Ödemeler).
+ * - When NO unpaid payments are due today: omits the payment column and shows full-width habits only.
+ */
+export function buildReminderNotificationPayload(
+  state: AppPersistedState,
+  reminderLabel: string
+): { title: string; body: string } {
+  const today = getTodayDate();
+  const todayKey = toDateKey(today);
+  const monthKey = toMonthKey(today.getFullYear(), today.getMonth());
+
+  const { todoHabits } = getHabitsForDate(todayKey, state.habits, state.completions);
+  const unpaidPayments = state.recurringPayments.filter(
+    (r) =>
+      isRecurringDueOnDate(r, today) &&
+      !isRecurringPaidForPeriod(r, monthKey, todayKey)
+  );
+
+  const label = reminderLabel.trim() || 'Hatırlatıcı';
+  const habitCount = todoHabits.length;
+  const payCount = unpaidPayments.length;
+
+  // Case 1: Both uncompleted habits & unpaid payments due today -> 2-column split (Left: Habits │ Right: Payments)
+  if (habitCount > 0 && payCount > 0) {
+    const title = `${label} · ${habitCount} alışkanlık · ${payCount} ödeme`;
+    const leftColWidth = 17;
+    const maxRows = Math.min(5, Math.max(habitCount, payCount));
+    const lines: string[] = [
+      `${padRight('Alışkanlık', leftColWidth)} │ Ödeme`,
+    ];
+
+    for (let i = 0; i < maxRows; i += 1) {
+      const h = todoHabits[i];
+      const p = unpaidPayments[i];
+      const leftText = h ? `• ${truncateCell(h.title, leftColWidth - 2)}` : '';
+      const rightText = p
+        ? `• ${truncateCell(p.title, 12)} (${formatCurrency(p.amount, state.currency)})`
+        : '';
+      lines.push(`${padRight(leftText, leftColWidth)} │ ${rightText}`.trimEnd());
+    }
+
+    const extraH = habitCount > maxRows ? habitCount - maxRows : 0;
+    const extraP = payCount > maxRows ? payCount - maxRows : 0;
+    if (extraH > 0 || extraP > 0) {
+      const leftExtra = extraH > 0 ? `+${extraH} daha` : '';
+      const rightExtra = extraP > 0 ? `+${extraP} daha` : '';
+      lines.push(`${padRight(leftExtra, leftColWidth)} │ ${rightExtra}`.trimEnd());
+    }
+
+    return { title, body: lines.join('\n') };
+  }
+
+  // Case 2: Only uncompleted habits (no unpaid payments today) -> full-width habits only!
+  if (habitCount > 0) {
+    const title = `${label} · ${habitCount} bekleyen alışkanlık`;
+    const maxRows = 6;
+    const lines = todoHabits
+      .slice(0, maxRows)
+      .map((h) => `• ${truncateCell(h.title, 34)}`);
+    if (habitCount > maxRows) {
+      lines.push(`+${habitCount - maxRows} alışkanlık daha`);
+    }
+    return { title, body: lines.join('\n') };
+  }
+
+  // Case 3: All habits done, only unpaid payments remaining today
+  if (payCount > 0) {
+    const title = `${label} · ${payCount} bekleyen ödeme`;
+    const maxRows = 5;
+    const lines = unpaidPayments
+      .slice(0, maxRows)
+      .map(
+        (p) =>
+          `• ${truncateCell(p.title, 22)} (${formatCurrency(p.amount, state.currency)})`
+      );
+    if (payCount > maxRows) {
+      lines.push(`+${payCount - maxRows} ödeme daha`);
+    }
+    return { title, body: lines.join('\n') };
+  }
+
+  // Case 4: Everything completed today
+  return {
+    title: `${label} · Bugün tamamlandı`,
+    body: 'Harika! Bugünün bekleyen alışkanlığı ve ödemesi kalmadı.',
+  };
+}
+
+async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
+  channelId: string;
+  soundFile: string | null;
+}> {
+  const opt = getNotificationSoundOption(soundId);
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync(opt.channelId, {
+      name: `MeTracker Hatırlatıcı (${opt.label})`,
+      importance: AndroidImportance.HIGH,
+      sound: opt.file ?? 'default',
+      vibrationPattern: [0, 180, 120, 180],
+      lightColor: '#0B63E5',
+    });
+  }
+  return { channelId: opt.channelId, soundFile: opt.file };
+}
+
+export async function ensureNotificationPermissions(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.granted) return true;
+    const asked = await Notifications.requestPermissionsAsync();
+    return asked.granted;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Syncs all enabled reminders to native OS daily scheduled notifications with the selected sound
+ * and up-to-date uncompleted habit/payment summary.
+ */
+export async function syncScheduledReminders(
+  state: AppPersistedState
+): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  configureForegroundNotificationHandler();
+
+  const enabledReminders = state.reminders.filter((r) => r.enabled);
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    if (enabledReminders.length === 0) return true;
+
+    const granted = await ensureNotificationPermissions();
+    if (!granted) return false;
+
+    const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+
+    for (const rem of enabledReminders) {
+      const [hStr, mStr] = rem.time.split(':');
+      const hour = Math.min(23, Math.max(0, Number(hStr) || 9));
+      const minute = Math.min(59, Math.max(0, Number(mStr) || 0));
+      const { title, body } = buildReminderNotificationPayload(state, rem.label);
+
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          body,
+          sound: soundFile ?? 'default',
+          data: { reminderId: rem.id },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour,
+          minute,
+          ...(Platform.OS === 'android' ? { channelId } : {}),
+        },
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fires an immediate test notification with the user's selected sound and current 2-column content
+ * so they can preview both the custom sound and the expandable panel right away.
+ */
+export async function sendTestReminderNotification(
+  state: AppPersistedState
+): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  configureForegroundNotificationHandler();
+  const granted = await ensureNotificationPermissions();
+  if (!granted) return false;
+
+  try {
+    const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+    const { title, body } = buildReminderNotificationPayload(state, 'MeTracker');
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: soundFile ?? 'default',
+        data: { test: true },
+      },
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId }
+          : null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
