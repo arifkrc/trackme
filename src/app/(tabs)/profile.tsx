@@ -1,5 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +31,10 @@ import {
 } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
-import { sendTestReminderNotification } from '@/utils/notifications';
+import {
+  playNotificationSoundPreview,
+  sendTestReminderNotification,
+} from '@/utils/notifications';
 
 const REMINDER_PRESETS = [
   { label: 'Sabah', digits: '0830' },
@@ -108,8 +113,22 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
 
   const handleSendTestNotif = useCallback(async () => {
-    const ok = await sendTestReminderNotification(state);
-    setTestNotifFeedback(ok ? 'Gönderildi' : 'İzin gerekli');
+    const res = await sendTestReminderNotification(state);
+    if (res.ok) {
+      setTestNotifFeedback('Gönderildi');
+    } else if (res.permission !== 'granted') {
+      setTestNotifFeedback('İzin gerekli');
+      Alert.alert(
+        'Bildirim İzni Gerekli',
+        'Hatırlatıcı bildirimlerini gösterebilmek için cihaz ayarlarından MeTracker bildirim iznini açman gerekiyor.',
+        [
+          { text: 'Vazgeç', style: 'cancel' },
+          { text: 'Ayarları Aç', onPress: () => Linking.openSettings().catch(() => {}) },
+        ]
+      );
+    } else {
+      setTestNotifFeedback('Hata oluştu');
+    }
     setTimeout(() => setTestNotifFeedback(null), 2000);
   }, [state]);
 
@@ -419,7 +438,10 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                 return (
                   <Pressable
                     key={opt.id}
-                    onPress={() => setNotificationSound(opt.id)}
+                    onPress={() => {
+                      setNotificationSound(opt.id);
+                      playNotificationSoundPreview(opt.id);
+                    }}
                     style={[
                       styles.soundChip,
                       {

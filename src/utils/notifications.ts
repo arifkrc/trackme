@@ -1,3 +1,4 @@
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
@@ -10,6 +11,58 @@ import {
 import { formatCurrency, getTodayDate, toDateKey, toMonthKey } from '@/utils/dates';
 import { getHabitsForDate } from '@/utils/habitVisibility';
 import { isRecurringDueOnDate, isRecurringPaidForPeriod } from '@/utils/recurring';
+
+const SOUND_ASSETS: Partial<Record<NotificationSoundId, number>> = {
+  crystal: require('../../assets/sounds/crystal.wav'),
+  droplet: require('../../assets/sounds/droplet.wav'),
+  zen: require('../../assets/sounds/zen.wav'),
+  pulse: require('../../assets/sounds/pulse.wav'),
+};
+
+let activePreviewPlayer: AudioPlayer | null = null;
+let previewCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Plays an immediate in-app preview of the selected notification sound (works in both Expo Go & APK!).
+ */
+export function playNotificationSoundPreview(soundId: NotificationSoundId): void {
+  if (Platform.OS === 'web') return;
+  const asset = SOUND_ASSETS[soundId];
+  if (!asset) return;
+
+  try {
+    if (previewCleanupTimer) {
+      clearTimeout(previewCleanupTimer);
+      previewCleanupTimer = null;
+    }
+    if (activePreviewPlayer) {
+      try {
+        activePreviewPlayer.pause();
+        activePreviewPlayer.remove();
+      } catch {
+        // ignore cleanup error
+      }
+      activePreviewPlayer = null;
+    }
+
+    const player = createAudioPlayer(asset);
+    activePreviewPlayer = player;
+    player.play();
+
+    previewCleanupTimer = setTimeout(() => {
+      if (activePreviewPlayer === player) {
+        try {
+          player.remove();
+        } catch {
+          // ignore
+        }
+        activePreviewPlayer = null;
+      }
+    }, 2200);
+  } catch {
+    // ignore preview playback errors on unsupported devices
+  }
+}
 
 let handlerConfigured = false;
 
@@ -145,15 +198,29 @@ async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
   return { channelId: opt.channelId, soundFile: opt.file };
 }
 
-export async function ensureNotificationPermissions(): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
+export type PermissionResult = 'granted' | 'denied' | 'blocked';
+
+export async function ensureNotificationPermissions(
+  soundId?: NotificationSoundId
+): Promise<PermissionResult> {
+  if (Platform.OS === 'web') return 'denied';
   try {
+    // CRITICAL Android 13+ (API 33+) requirement:
+    // At least one NotificationChannel MUST be created BEFORE calling requestPermissionsAsync(),
+    // otherwise Android silently returns denied without showing the system permission dialog!
+    await ensureSoundChannel(soundId);
+
     const current = await Notifications.getPermissionsAsync();
-    if (current.granted) return true;
-    const asked = await Notifications.requestPermissionsAsync();
-    return asked.granted;
+    if (current.granted) return 'granted';
+    if (!current.canAskAgain) return 'blocked';
+
+    const asked = await Notifications.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: false, allowSound: true },
+    });
+    if (asked.granted) return 'granted';
+    return asked.canAskAgain ? 'denied' : 'blocked';
   } catch {
-    return false;
+    return 'denied';
   }
 }
 
@@ -172,10 +239,9 @@ export async function syncScheduledReminders(
     await Notifications.cancelAllScheduledNotificationsAsync();
     if (enabledReminders.length === 0) return true;
 
-    const granted = await ensureNotificationPermissions();
-    if (!granted) return false;
-
     const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+    const perm = await ensureNotificationPermissions(state.notificationSound);
+    if (perm !== 'granted') return false;
 
     for (const rem of enabledReminders) {
       const [hStr, mStr] = rem.time.split(':');
@@ -210,14 +276,17 @@ export async function syncScheduledReminders(
  */
 export async function sendTestReminderNotification(
   state: AppPersistedState
-): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
+): Promise<{ ok: boolean; permission: PermissionResult }> {
+  if (Platform.OS === 'web') return { ok: false, permission: 'denied' };
   configureForegroundNotificationHandler();
-  const granted = await ensureNotificationPermissions();
-  if (!granted) return false;
+
+  const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+  const permission = await ensureNotificationPermissions(state.notificationSound);
+  if (permission !== 'granted') {
+    return { ok: false, permission };
+  }
 
   try {
-    const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
     const { title, body } = buildReminderNotificationPayload(state, 'MeTracker');
 
     await Notifications.scheduleNotificationAsync({
@@ -232,8 +301,8 @@ export async function sendTestReminderNotification(
           ? { channelId }
           : null,
     });
-    return true;
+    return { ok: true, permission: 'granted' };
   } catch {
-    return false;
+    return { ok: false, permission: 'granted' };
   }
 }
