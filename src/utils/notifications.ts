@@ -330,9 +330,6 @@ export async function sendTestReminderNotification(
   try {
     const { title, body } = buildReminderNotificationPayload(state, 'MeTracker');
 
-    // Play the chosen custom sound preview on Test press (works in both Expo Go & APK)
-    playNotificationSoundPreview(state.notificationSound ?? 'crystal');
-
     await Notifications.scheduleNotificationAsync({
       content: {
         title,

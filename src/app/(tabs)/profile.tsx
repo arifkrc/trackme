@@ -31,7 +31,10 @@ import {
 } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
-import { sendTestReminderNotification } from '@/utils/notifications';
+import {
+  playNotificationSoundPreview,
+  sendTestReminderNotification,
+} from '@/utils/notifications';
 
 const REMINDER_PRESETS = [
   { label: 'Sabah', digits: '0830' },
@@ -435,7 +438,10 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                 return (
                   <Pressable
                     key={opt.id}
-                    onPress={() => setNotificationSound(opt.id)}
+                    onPress={() => {
+                      setNotificationSound(opt.id);
+                      playNotificationSoundPreview(opt.id);
+                    }}
                     style={[
                       styles.soundChip,
                       {
