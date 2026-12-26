@@ -399,6 +399,7 @@ export interface AppContextValue {
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
   setNotificationSound: (sound: NotificationSoundId) => void;
+  importBackupState: (incoming: Partial<AppPersistedState>) => Promise<void>;
   resetWithFreshUser: (userName: string) => Promise<void>;
   resetDemoData: () => Promise<void>;
   completeOnboarding: (userName?: string) => void;
@@ -1573,6 +1574,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const importBackupState = useCallback(async (incoming: Partial<AppPersistedState>) => {
+    triggerHaptic('success');
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (cancelIdleRef.current) cancelIdleRef.current();
+    setState((prev) => {
+      const merged: AppPersistedState = {
+        ...prev,
+        ...incoming,
+        habits: Array.isArray(incoming.habits) ? incoming.habits : prev.habits,
+        completions:
+          incoming.completions && typeof incoming.completions === 'object'
+            ? incoming.completions
+            : prev.completions,
+        routineStepState:
+          incoming.routineStepState && typeof incoming.routineStepState === 'object'
+            ? incoming.routineStepState
+            : prev.routineStepState,
+        goals: Array.isArray(incoming.goals) ? incoming.goals : prev.goals,
+        goalHistory: Array.isArray(incoming.goalHistory)
+          ? incoming.goalHistory
+          : prev.goalHistory,
+        incomes: Array.isArray(incoming.incomes) ? incoming.incomes : prev.incomes,
+        expenses: Array.isArray(incoming.expenses) ? incoming.expenses : prev.expenses,
+        recurringPayments: Array.isArray(incoming.recurringPayments)
+          ? incoming.recurringPayments
+          : prev.recurringPayments,
+        paymentGroups: Array.isArray(incoming.paymentGroups)
+          ? incoming.paymentGroups
+          : prev.paymentGroups,
+        savingsGoals: Array.isArray(incoming.savingsGoals)
+          ? incoming.savingsGoals
+          : prev.savingsGoals ?? [],
+        reminders: Array.isArray(incoming.reminders) ? incoming.reminders : prev.reminders,
+        hasCompletedOnboarding: true,
+        installedAt: incoming.installedAt ?? prev.installedAt ?? toDateKey(getTodayDate()),
+        userName: incoming.userName?.trim() || prev.userName || 'Kullanıcı',
+        currency: incoming.currency ?? prev.currency,
+        themeMode: incoming.themeMode ?? prev.themeMode,
+      };
+      const { completions, routineStepState, ...coreOnly } = merged;
+      lastSavedCoreRef.current = coreOnly;
+      lastSavedHistoryRef.current = { completions, routineStepState };
+      persistFullImmediate(merged);
+      return merged;
+    });
+  }, []);
+
   const resetWithFreshUser = useCallback(async (userName: string) => {
     triggerHaptic('success');
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -1660,6 +1708,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      importBackupState,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,
@@ -1703,6 +1752,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      importBackupState,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,
@@ -1743,6 +1793,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      importBackupState,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,
@@ -1780,6 +1831,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      importBackupState,
       resetWithFreshUser,
       resetDemoData,
       completeOnboarding,

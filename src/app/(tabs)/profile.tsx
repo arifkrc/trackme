@@ -31,6 +31,7 @@ import {
 } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
+import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
 import {
   playNotificationSoundPreview,
   sendTestReminderNotification,
@@ -90,6 +91,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     toggleReminder,
     deleteReminder,
     setNotificationSound,
+    importBackupState,
     resetWithFreshUser,
   } = store;
 
@@ -111,6 +113,44 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const activeCurrency = getCurrencyOption(state.currency);
   const activeSound = getNotificationSoundOption(state.notificationSound);
   const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+
+  const handleExportBackup = useCallback(async () => {
+    const res = await exportBackupJson(state);
+    if (res.ok) {
+      setBackupFeedback('Yedek hazır');
+      setTimeout(() => setBackupFeedback(null), 2200);
+    } else if (res.error) {
+      Alert.alert('Yedekleme Hatası', res.error);
+    }
+  }, [state]);
+
+  const handleImportBackup = useCallback(async () => {
+    const res = await pickAndParseBackupJson();
+    if (!res.ok) {
+      if (!res.canceled && res.error) {
+        Alert.alert('Geri Yükleme Hatası', res.error);
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Yedekten Geri Yükle',
+      `${res.summary}\n\nMevcut yerel verilerinin üzerine bu yedek yüklensin mi?`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Geri Yükle',
+          onPress: () => {
+            importBackupState(res.state).then(() => {
+              setBackupFeedback('Geri yüklendi');
+              setTimeout(() => setBackupFeedback(null), 2400);
+            });
+          },
+        },
+      ]
+    );
+  }, [importBackupState]);
 
   const handleSendTestNotif = useCallback(async () => {
     const res = await sendTestReminderNotification(state);
@@ -665,6 +705,69 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             </View>
             <Ionicons name="chevron-forward" size={16} color={palette.muted} />
           </Pressable>
+        </View>
+
+        {/* Offline JSON Backup & Restore Card */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <View style={styles.backupHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.ink }]}>
+                Veri Yedekleme (Çevrimdışı)
+              </Text>
+              <Text style={[styles.backupSub, { color: palette.muted }]}>
+                Tüm verilerini tek .json dosyasına kaydet veya yedekten geri yükle.
+              </Text>
+            </View>
+            {backupFeedback && (
+              <View style={[styles.backupToastPill, { backgroundColor: palette.emeraldBg }]}>
+                <Text style={[styles.backupToastText, { color: palette.emerald }]}>
+                  {backupFeedback}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          <View style={styles.backupBtnRow}>
+            <Pressable
+              onPress={handleExportBackup}
+              style={({ pressed }) => [
+                styles.backupBtn,
+                {
+                  backgroundColor: palette.blueSoft,
+                  borderColor: palette.borderSoft,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="share-outline" size={16} color={palette.blue} />
+              <Text style={[styles.backupBtnText, { color: palette.blue }]}>
+                Dışa Aktar
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleImportBackup}
+              style={({ pressed }) => [
+                styles.backupBtn,
+                {
+                  backgroundColor: palette.surfaceTint,
+                  borderColor: palette.border,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="folder-open-outline" size={16} color={palette.ink} />
+              <Text style={[styles.backupBtnText, { color: palette.ink }]}>
+                Geri Yükle
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* Destructive Actions: Demo Reset (red border) + Wipe All Data (solid red with username confirm) */}
@@ -1453,6 +1556,47 @@ const styles = StyleSheet.create({
   },
   dangerActionsWrap: {
     gap: 10,
+  },
+  backupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 10,
+  },
+  backupSub: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyRegular,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  backupToastPill: {
+    borderRadius: 9,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  backupToastText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
+  },
+  backupBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  backupBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: 11,
+  },
+  backupBtnText: {
+    fontSize: 13,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   confirmNameBox: {
     borderWidth: 1,
