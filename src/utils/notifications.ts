@@ -11,6 +11,7 @@ import {
   type AppPersistedState,
   getNotificationSoundOption,
   type NotificationSoundId,
+  type ReminderTarget,
 } from '@/types/app';
 import { formatCurrency, getTodayDate, toDateKey, toMonthKey } from '@/utils/dates';
 import { getHabitsForDate } from '@/utils/habitVisibility';
@@ -23,9 +24,17 @@ const SOUND_ASSETS: Partial<Record<NotificationSoundId, number>> = {
   pulse: require('../../assets/sounds/pulse.wav'),
 };
 
+const SILENT_UPDATE_CHANNEL_ID = 'metracker_silent_update';
+const HABIT_CATEGORY_ID = 'metracker_cat_habits';
+const PAYMENT_CATEGORY_ID = 'metracker_cat_payments';
+
+export const ACTION_PREFIX_HABIT = 'toggle_habit:';
+export const ACTION_PREFIX_PAYMENT = 'toggle_payment:';
+
 let activePreviewPlayer: AudioPlayer | null = null;
 let previewCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 let audioModeConfigured = false;
+let handlerConfigured = false;
 
 function ensurePoliteAudioMode(): void {
   if (Platform.OS === 'web' || audioModeConfigured) return;
@@ -78,7 +87,7 @@ function playSoundAsset(soundId: NotificationSoundId, volume: number): void {
   }
 }
 
-/** Plays the selected notification sound (used when tapping "Test Gönder"). */
+/** Plays the selected notification sound preview when tapping a sound chip in Profile. */
 export function playNotificationSoundPreview(soundId: NotificationSoundId): void {
   playSoundAsset(soundId, 0.78);
 }
@@ -87,8 +96,6 @@ export function playNotificationSoundPreview(soundId: NotificationSoundId): void
 export function playCompletionChime(): void {
   playSoundAsset('crystal', 0.42);
 }
-
-let handlerConfigured = false;
 
 export function configureForegroundNotificationHandler(): void {
   if (Platform.OS === 'web' || handlerConfigured) return;
@@ -103,110 +110,158 @@ export function configureForegroundNotificationHandler(): void {
   });
 }
 
-function truncateCell(text: string, maxLen: number): string {
+function truncateText(text: string, maxLen: number): string {
   const clean = text.trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, Math.max(1, maxLen - 1))}…`;
 }
 
-function padRight(text: string, width: number): string {
-  if (text.length >= width) return text;
-  return text + ' '.repeat(width - text.length);
+/** Renders crisp Unicode strikethrough inside native Android/iOS notification text. */
+function strikeText(text: string): string {
+  return Array.from(text)
+    .map((ch) => (ch === ' ' ? ' ' : `${ch}\u0336`))
+    .join('');
+}
+
+function buildProgressBar(done: number, total: number): string {
+  if (total <= 0) return '▱▱▱▱▱  %0';
+  const pct = Math.min(100, Math.round((done / total) * 100));
+  const filled = Math.round((done / total) * 5);
+  return `${'▰'.repeat(filled)}${'▱'.repeat(5 - filled)}  %${pct}`;
+}
+
+export interface InteractiveNotificationPayload {
+  title: string;
+  body: string;
+  categoryId: string;
+  actions: Notifications.NotificationAction[];
 }
 
 /**
- * Builds a compact-when-collapsed, cleanly expandable notification payload:
- * - Shows ONLY uncompleted habits & ONLY unpaid due recurring payments for today.
- * - When both exist: splits the expanded view down the middle (Left: Alışkanlıklar │ Right: Ödemeler).
- * - When NO unpaid payments are due today: omits the payment column and shows full-width habits only.
+ * Builds a rich, interactive notification for EITHER 'habits' (Rutinler) OR 'payments' (Ödemeler):
+ * - Visual progress bar (▰▰▱▱▱ %40)
+ * - Completed items stay visible with ✓ + strikethrough so users can review & undo right in the shade
+ * - Up to 3 interactive action buttons (`✓ Item` to complete, `↩ Item` to undo) with opensAppToForeground: false
  */
-export function buildReminderNotificationPayload(
+export function buildInteractiveNotificationPayload(
   state: AppPersistedState,
-  reminderLabel: string
-): { title: string; body: string } {
+  target: ReminderTarget,
+  reminderLabel?: string
+): InteractiveNotificationPayload {
   const today = getTodayDate();
   const todayKey = toDateKey(today);
   const monthKey = toMonthKey(today.getFullYear(), today.getMonth());
 
-  const { todoHabits } = getHabitsForDate(todayKey, state.habits, state.completions);
-  const unpaidPayments = state.recurringPayments.filter(
-    (r) =>
-      isRecurringDueOnDate(r, today) &&
-      !isRecurringPaidForPeriod(r, monthKey, todayKey)
+  if (target === 'payments') {
+    const dueToday = state.recurringPayments.filter((r) =>
+      isRecurringDueOnDate(r, today)
+    );
+    const unpaid = dueToday.filter(
+      (r) => !isRecurringPaidForPeriod(r, monthKey, todayKey)
+    );
+    const paid = dueToday.filter((r) =>
+      isRecurringPaidForPeriod(r, monthKey, todayKey)
+    );
+    const total = dueToday.length;
+
+    if (total === 0) {
+      return {
+        title: `✨ ${reminderLabel?.trim() || 'Ödemeler'} · Bugün planlı ödeme yok`,
+        body: 'Bugün için vadesi gelen düzenli ödemen bulunmuyor.',
+        categoryId: PAYMENT_CATEGORY_ID,
+        actions: [],
+      };
+    }
+
+    const title =
+      unpaid.length === 0
+        ? `✨ Bugünün tüm ödemeleri tamam (${paid.length}/${total})`
+        : paid.length === 0
+        ? `✨ Bugün seni bekleyen ${unpaid.length} ödemen var`
+        : `✨ Ödemelerin · ${paid.length}/${total} ödendi`;
+
+    const ordered = [...unpaid, ...paid];
+    const lines: string[] = [buildProgressBar(paid.length, total)];
+    for (const rec of ordered.slice(0, 6)) {
+      const isPaid = isRecurringPaidForPeriod(rec, monthKey, todayKey);
+      const amt = formatCurrency(rec.amount, state.currency);
+      const name = truncateText(rec.title, 22);
+      lines.push(isPaid ? `✓ ${strikeText(name)} · ${amt}` : `○ ${name} · ${amt}`);
+    }
+    if (ordered.length > 6) {
+      lines.push(`+${ordered.length - 6} ödeme daha`);
+    }
+
+    // Up to 3 interactive action buttons (prioritize unpaid, keep paid available for undo!)
+    const actionItems = ordered.slice(0, 3);
+    const actions: Notifications.NotificationAction[] = actionItems.map((rec) => {
+      const isPaid = isRecurringPaidForPeriod(rec, monthKey, todayKey);
+      return {
+        identifier: `${ACTION_PREFIX_PAYMENT}${rec.id}`,
+        buttonTitle: `${isPaid ? '↩' : '✓'} ${truncateText(rec.title, 12)}`,
+        options: { opensAppToForeground: false },
+      };
+    });
+
+    return {
+      title,
+      body: lines.join('\n'),
+      categoryId: PAYMENT_CATEGORY_ID,
+      actions,
+    };
+  }
+
+  // Default: target === 'habits' (Rutinler & Alışkanlıklar)
+  const { todoHabits, doneHabits } = getHabitsForDate(
+    todayKey,
+    state.habits,
+    state.completions
   );
+  const total = todoHabits.length + doneHabits.length;
 
-  const habitCount = todoHabits.length;
-  const payCount = unpaidPayments.length;
-
-  // Case 1: Both uncompleted habits & unpaid payments due today -> 2-column split (Left: Rutin │ Right: Ödeme)
-  if (habitCount > 0 && payCount > 0) {
-    const title = '✨ Kendine zaman ayırmayı unutmuyor musun? Ödemelerin de var';
-    const leftColWidth = 17;
-    const maxRows = Math.min(5, Math.max(habitCount, payCount));
-    const lines: string[] = [
-      `${padRight('Rutin', leftColWidth)} │ Ödeme`,
-    ];
-
-    for (let i = 0; i < maxRows; i += 1) {
-      const h = todoHabits[i];
-      const p = unpaidPayments[i];
-      const leftText = h ? `• ${truncateCell(h.title, leftColWidth - 2)}` : '';
-      const rightText = p
-        ? `• ${truncateCell(p.title, 12)} (${formatCurrency(p.amount, state.currency)})`
-        : '';
-      lines.push(`${padRight(leftText, leftColWidth)} │ ${rightText}`.trimEnd());
-    }
-
-    const extraH = habitCount > maxRows ? habitCount - maxRows : 0;
-    const extraP = payCount > maxRows ? payCount - maxRows : 0;
-    if (extraH > 0 || extraP > 0) {
-      const leftExtra = extraH > 0 ? `+${extraH} daha` : '';
-      const rightExtra = extraP > 0 ? `+${extraP} daha` : '';
-      lines.push(`${padRight(leftExtra, leftColWidth)} │ ${rightExtra}`.trimEnd());
-    }
-
-    return { title, body: lines.join('\n') };
+  if (total === 0) {
+    return {
+      title: '✨ Kendine zaman ayırmayı unutmuyor musun?',
+      body: 'Henüz bugün için tanımlı bir rutinin yok. + butonuyla ilk halkayı ekleyebilirsin.',
+      categoryId: HABIT_CATEGORY_ID,
+      actions: [],
+    };
   }
 
-  // Case 2: Only uncompleted habits (no unpaid payments today) -> full-width Rutin list only!
-  if (habitCount > 0) {
-    const title = '✨ Kendine zaman ayırmayı unutmuyor musun?';
-    const maxRows = 6;
-    const lines = [
-      'Rutin',
-      ...todoHabits
-        .slice(0, maxRows)
-        .map((h) => `• ${truncateCell(h.title, 34)}`),
-    ];
-    if (habitCount > maxRows) {
-      lines.push(`+${habitCount - maxRows} rutin daha`);
-    }
-    return { title, body: lines.join('\n') };
+  const title =
+    todoHabits.length === 0
+      ? `✨ Harikasın! Tüm rutinler tamamlandı (${doneHabits.length}/${total})`
+      : doneHabits.length === 0
+      ? '✨ Kendine zaman ayırmayı unutmuyor musun?'
+      : `✨ Rutinlerin · ${doneHabits.length}/${total} tamamlandı`;
+
+  const ordered = [...todoHabits, ...doneHabits];
+  const lines: string[] = [buildProgressBar(doneHabits.length, total)];
+  for (const h of ordered.slice(0, 6)) {
+    const isDone = doneHabits.some((d) => d.id === h.id);
+    const name = truncateText(h.title, 28);
+    lines.push(isDone ? `✓ ${strikeText(name)}` : `○ ${name}`);
+  }
+  if (ordered.length > 6) {
+    lines.push(`+${ordered.length - 6} rutin daha`);
   }
 
-  // Case 3: All habits done, only unpaid payments remaining today
-  if (payCount > 0) {
-    const title = '✨ Bugün bekleyen ödemelerin var';
-    const maxRows = 5;
-    const lines = [
-      'Ödeme',
-      ...unpaidPayments
-        .slice(0, maxRows)
-        .map(
-          (p) =>
-            `• ${truncateCell(p.title, 22)} (${formatCurrency(p.amount, state.currency)})`
-        ),
-    ];
-    if (payCount > maxRows) {
-      lines.push(`+${payCount - maxRows} ödeme daha`);
-    }
-    return { title, body: lines.join('\n') };
-  }
+  // Up to 3 interactive action buttons (uncompleted -> '✓ Name', completed -> '↩ Name' for undo!)
+  const actionItems = ordered.slice(0, 3);
+  const actions: Notifications.NotificationAction[] = actionItems.map((h) => {
+    const isDone = doneHabits.some((d) => d.id === h.id);
+    return {
+      identifier: `${ACTION_PREFIX_HABIT}${h.id}`,
+      buttonTitle: `${isDone ? '↩' : '✓'} ${truncateText(h.title, 12)}`,
+      options: { opensAppToForeground: false },
+    };
+  });
 
-  // Case 4: Everything completed today
   return {
-    title: `✨ ${reminderLabel.trim() || 'MeTracker'} · Bugün her şey tamam`,
-    body: 'Harika! Bugünün bekleyen rutini ve ödemesi kalmadı.',
+    title,
+    body: lines.join('\n'),
+    categoryId: HABIT_CATEGORY_ID,
+    actions,
   };
 }
 
@@ -226,7 +281,6 @@ async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
       });
       return { channelId: opt.channelId, soundFile: opt.file };
     } catch {
-      // Fallback for Expo Go where custom res/raw/*.wav files are not bundled in the host APK
       try {
         await Notifications.setNotificationChannelAsync('metracker_rem_default', {
           name: 'MeTracker Hatırlatıcı',
@@ -244,6 +298,33 @@ async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
   return { channelId: opt.channelId, soundFile: opt.file };
 }
 
+async function ensureSilentUpdateChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync(SILENT_UPDATE_CHANNEL_ID, {
+      name: 'MeTracker Canlı Bildirim Güncellemesi',
+      importance: AndroidImportance.LOW,
+      sound: null,
+      vibrationPattern: [0],
+      lightColor: '#0B63E5',
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function registerCategoryActions(
+  categoryId: string,
+  actions: Notifications.NotificationAction[]
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await Notifications.setNotificationCategoryAsync(categoryId, actions);
+  } catch {
+    // ignore on unsupported environments
+  }
+}
+
 export type PermissionResult = 'granted' | 'denied' | 'blocked';
 
 export async function ensureNotificationPermissions(
@@ -251,10 +332,9 @@ export async function ensureNotificationPermissions(
 ): Promise<PermissionResult> {
   if (Platform.OS === 'web') return 'denied';
   try {
-    // CRITICAL Android 13+ (API 33+) requirement:
-    // At least one NotificationChannel MUST be created BEFORE calling requestPermissionsAsync(),
-    // otherwise Android silently returns denied without showing the system permission dialog!
+    // Android 13+: create channel BEFORE requesting permission so the OS dialog appears cleanly
     await ensureSoundChannel(soundId);
+    await ensureSilentUpdateChannel();
 
     const current = await Notifications.getPermissionsAsync();
     if (current.granted) return 'granted';
@@ -271,8 +351,8 @@ export async function ensureNotificationPermissions(
 }
 
 /**
- * Syncs all enabled reminders to native OS daily scheduled notifications with the selected sound
- * and up-to-date uncompleted habit/payment summary.
+ * Syncs all enabled reminders (Rutinler & Ödemeler separately) to native OS daily scheduled notifications
+ * with interactive check/undo action buttons and the selected custom sound.
  */
 export async function syncScheduledReminders(
   state: AppPersistedState
@@ -286,21 +366,31 @@ export async function syncScheduledReminders(
     if (enabledReminders.length === 0) return true;
 
     const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+    await ensureSilentUpdateChannel();
     const perm = await ensureNotificationPermissions(state.notificationSound);
     if (perm !== 'granted') return false;
 
+    const habitsPayload = buildInteractiveNotificationPayload(state, 'habits');
+    const paymentsPayload = buildInteractiveNotificationPayload(state, 'payments');
+    await registerCategoryActions(HABIT_CATEGORY_ID, habitsPayload.actions);
+    await registerCategoryActions(PAYMENT_CATEGORY_ID, paymentsPayload.actions);
+
     for (const rem of enabledReminders) {
+      const target: ReminderTarget = rem.target === 'payments' ? 'payments' : 'habits';
+      const payload = buildInteractiveNotificationPayload(state, target, rem.label);
       const [hStr, mStr] = rem.time.split(':');
       const hour = Math.min(23, Math.max(0, Number(hStr) || 9));
       const minute = Math.min(59, Math.max(0, Number(mStr) || 0));
-      const { title, body } = buildReminderNotificationPayload(state, rem.label);
 
       await Notifications.scheduleNotificationAsync({
+        identifier: `rem_${rem.id}`,
         content: {
-          title,
-          body,
+          title: payload.title,
+          body: payload.body,
           sound: soundFile ?? 'default',
-          data: { reminderId: rem.id },
+          autoDismiss: false,
+          categoryIdentifier: payload.categoryId,
+          data: { reminderId: rem.id, target, label: rem.label },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
@@ -317,30 +407,77 @@ export async function syncScheduledReminders(
 }
 
 /**
- * Fires an immediate test notification with the user's selected sound and current 2-column content
- * so they can preview both the custom sound and the expandable panel right away.
+ * Silently updates an existing notification IN-PLACE (same identifier, autoDismiss: false, no sound/buzz)
+ * after the user taps a ✓ / ↩ action button right in the notification shade!
+ * The notification stays visible until the user swipes it away or clears it.
+ */
+export async function updateInteractiveNotificationInPlace(
+  notificationId: string,
+  target: ReminderTarget,
+  state: AppPersistedState,
+  label?: string
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await ensureSilentUpdateChannel();
+    const payload = buildInteractiveNotificationPayload(state, target, label);
+    await registerCategoryActions(payload.categoryId, payload.actions);
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: notificationId,
+      content: {
+        title: payload.title,
+        body: payload.body,
+        sound: undefined,
+        autoDismiss: false,
+        categoryIdentifier: payload.categoryId,
+        data: { target, label, liveUpdated: true },
+      },
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId: SILENT_UPDATE_CHANNEL_ID }
+          : null,
+    });
+  } catch {
+    // ignore silent update failure
+  }
+}
+
+/**
+ * Fires an immediate interactive test notification for either 'habits' (Rutin) or 'payments' (Ödeme)
+ * so the user can test ✓ check / ↩ undo right inside the notification shade!
  */
 export async function sendTestReminderNotification(
-  state: AppPersistedState
+  state: AppPersistedState,
+  target: ReminderTarget = 'habits'
 ): Promise<{ ok: boolean; permission: PermissionResult }> {
   if (Platform.OS === 'web') return { ok: false, permission: 'denied' };
   configureForegroundNotificationHandler();
 
   const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+  await ensureSilentUpdateChannel();
   const permission = await ensureNotificationPermissions(state.notificationSound);
   if (permission !== 'granted') {
     return { ok: false, permission };
   }
 
   try {
-    const { title, body } = buildReminderNotificationPayload(state, 'MeTracker');
+    const payload = buildInteractiveNotificationPayload(
+      state,
+      target,
+      target === 'payments' ? 'Ödemeler' : 'Rutinler'
+    );
+    await registerCategoryActions(payload.categoryId, payload.actions);
 
     await Notifications.scheduleNotificationAsync({
+      identifier: `live_${target}`,
       content: {
-        title,
-        body,
+        title: payload.title,
+        body: payload.body,
         sound: soundFile ?? 'default',
-        data: { test: true },
+        autoDismiss: false,
+        categoryIdentifier: payload.categoryId,
+        data: { test: true, target },
       },
       trigger:
         Platform.OS === 'android'

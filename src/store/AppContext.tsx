@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
 
 import { getPalette, type ThemeMode, type ThemePalette } from '@/theme/colors';
@@ -22,12 +23,16 @@ import type {
   HabitType,
   NotificationSoundId,
   RecurringFrequency,
+  ReminderTarget,
 } from '@/types/app';
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
 import {
+  ACTION_PREFIX_HABIT,
+  ACTION_PREFIX_PAYMENT,
   configureForegroundNotificationHandler,
   playCompletionChime,
   syncScheduledReminders,
+  updateInteractiveNotificationInPlace,
 } from '@/utils/notifications';
 import {
   getRecurringExpenseId,
@@ -266,8 +271,8 @@ export function createInitialSeedState(): AppPersistedState {
     hasCompletedOnboarding: false,
     installedAt: toDateKey(addDays(today, -364)),
     reminders: [
-      { id: 'rem_1', label: 'Sabah', time: '09:00', enabled: true },
-      { id: 'rem_2', label: 'Akşam', time: '21:00', enabled: true },
+      { id: 'rem_1', label: 'Sabah Rutini', time: '09:00', enabled: true, target: 'habits' },
+      { id: 'rem_2', label: 'Ödeme Takibi', time: '10:30', enabled: true, target: 'payments' },
     ],
     notificationSound: 'crystal',
     themeMode: 'dark',
@@ -395,7 +400,7 @@ export interface AppContextValue {
   deleteSavingsGoal: (goalId: string) => void;
   addPaymentGroup: (name: string) => void;
   deletePaymentGroup: (name: string) => void;
-  addReminder: (params: { label: string; time: string }) => void;
+  addReminder: (params: { label: string; time: string; target?: ReminderTarget }) => void;
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
   setNotificationSound: (sound: NotificationSoundId) => void;
@@ -518,6 +523,126 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     configureForegroundNotificationHandler();
+    if (Platform.OS === 'web') return;
+
+    // Handle interactive ✓ / ↩ action buttons tapped directly in the notification shade!
+    // Toggles the habit or recurring payment and updates the notification SILENTLY IN-PLACE
+    // so it stays visible with ✓ + strikethrough (and undo button) until the user swipes it away.
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const actionId = response.actionIdentifier;
+      if (
+        !actionId ||
+        actionId === Notifications.DEFAULT_ACTION_IDENTIFIER
+      ) {
+        return;
+      }
+
+      const notifId = response.notification.request.identifier;
+      const rawData = (response.notification.request.content.data ?? {}) as {
+        label?: string;
+      };
+      const today = getTodayDate();
+      const todayKey = toDateKey(today);
+      const monthKey = toMonthKey(today.getFullYear(), today.getMonth());
+
+      if (actionId.startsWith(ACTION_PREFIX_HABIT)) {
+        const habitId = actionId.slice(ACTION_PREFIX_HABIT.length);
+        setState((prev) => {
+          const dayList = prev.completions[todayKey] ?? [];
+          const exists = dayList.includes(habitId);
+          if (!exists) {
+            playCompletionChime();
+          }
+          const nextDayList = exists
+            ? dayList.filter((id) => id !== habitId)
+            : [...dayList, habitId];
+          const nextState: AppPersistedState = {
+            ...prev,
+            completions: {
+              ...prev.completions,
+              [todayKey]: nextDayList,
+            },
+          };
+          updateInteractiveNotificationInPlace(
+            notifId,
+            'habits',
+            nextState,
+            rawData.label
+          ).catch(() => {});
+          return nextState;
+        });
+      } else if (actionId.startsWith(ACTION_PREFIX_PAYMENT)) {
+        const recId = actionId.slice(ACTION_PREFIX_PAYMENT.length);
+        setState((prev) => {
+          const targetRec = prev.recurringPayments.find((r) => r.id === recId);
+          if (!targetRec) return prev;
+          const isWeekly = getRecurringFrequency(targetRec) === 'weekly';
+          const periodKey = isWeekly
+            ? todayKey
+            : monthKey;
+          const alreadyPaid = isWeekly
+            ? Boolean(targetRec.paidDates?.includes(periodKey))
+            : targetRec.paidMonths.includes(periodKey);
+          if (!alreadyPaid) {
+            playCompletionChime();
+          }
+          const linkedExpenseId = getRecurringExpenseId(targetRec.id, periodKey);
+
+          const nextRecurring = prev.recurringPayments.map((r) => {
+            if (r.id !== recId) return r;
+            if (isWeekly) {
+              const cur = r.paidDates ?? [];
+              return {
+                ...r,
+                paidDates: alreadyPaid
+                  ? cur.filter((d) => d !== periodKey)
+                  : [...cur, periodKey],
+              };
+            }
+            return {
+              ...r,
+              paidMonths: alreadyPaid
+                ? r.paidMonths.filter((m) => m !== periodKey)
+                : [...r.paidMonths, periodKey],
+            };
+          });
+
+          let nextExpenses = prev.expenses;
+          if (alreadyPaid) {
+            nextExpenses = prev.expenses.filter((e) => e.id !== linkedExpenseId);
+          } else if (targetRec.amount > 0) {
+            const exists = prev.expenses.some((e) => e.id === linkedExpenseId);
+            if (!exists) {
+              nextExpenses = [
+                {
+                  id: linkedExpenseId,
+                  title: targetRec.title,
+                  amount: targetRec.amount,
+                  category: targetRec.category,
+                  date: resolveRecurringExpenseDate(targetRec, monthKey, todayKey),
+                },
+                ...prev.expenses,
+              ];
+            }
+          }
+
+          const nextState: AppPersistedState = {
+            ...prev,
+            recurringPayments: nextRecurring,
+            expenses: nextExpenses,
+          };
+          updateInteractiveNotificationInPlace(
+            notifId,
+            'payments',
+            nextState,
+            rawData.label
+          ).catch(() => {});
+          return nextState;
+        });
+      }
+    });
+
+    return () => sub.remove();
   }, []);
 
   // Debounced native OS reminder scheduling: keeps notification content (only uncompleted habits & unpaid due payments)
@@ -1533,20 +1658,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const addReminder = useCallback((params: { label: string; time: string }) => {
-    const label = params.label.trim() || 'Hatırlatıcı';
-    const time = params.time.trim() || '13:00';
-    triggerHaptic('medium');
-    const newId = `rem_${Date.now()}`;
-    markJustAdded(newId);
-    setState((prev) => ({
-      ...prev,
-      reminders: [
-        ...prev.reminders,
-        { id: newId, label, time, enabled: true },
-      ].sort((a, b) => a.time.localeCompare(b.time)),
-    }));
-  }, [markJustAdded]);
+  const addReminder = useCallback(
+    (params: { label: string; time: string; target?: ReminderTarget }) => {
+      const target: ReminderTarget = params.target === 'payments' ? 'payments' : 'habits';
+      const label =
+        params.label.trim() || (target === 'payments' ? 'Ödeme Takibi' : 'Rutin Hatırlatıcı');
+      const time = params.time.trim() || '13:00';
+      triggerHaptic('medium');
+      const newId = `rem_${Date.now()}`;
+      markJustAdded(newId);
+      setState((prev) => ({
+        ...prev,
+        reminders: [
+          ...prev.reminders,
+          { id: newId, label, time, enabled: true, target },
+        ].sort((a, b) => a.time.localeCompare(b.time)),
+      }));
+    },
+    [markJustAdded]
+  );
 
   const toggleReminder = useCallback((reminderId: string) => {
     triggerHaptic('light');

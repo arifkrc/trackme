@@ -159,11 +159,15 @@ export function getNotificationSoundOption(
   );
 }
 
+export type ReminderTarget = 'habits' | 'payments';
+
 export interface ReminderItem {
   id: string;
   label: string;
   time: string; // HH:MM
   enabled: boolean;
+  /** Separate notification channel/content for routines vs due payments (defaults to 'habits') */
+  target?: ReminderTarget;
 }
 
 export type CurrencyCode = 'TRY' | 'USD' | 'EUR' | 'GBP' | 'EGP' | 'AED' | 'SAR' | 'CHF';

@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { SoftEnterView } from '@/components/SoftEnterView';
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { WrappedReportModal } from '@/components/WrappedReportModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
@@ -28,7 +29,13 @@ import {
   getCurrencyOption,
   getNotificationSoundOption,
   NOTIFICATION_SOUND_OPTIONS,
+  type ReminderTarget,
 } from '@/types/app';
+
+const REMINDER_TARGET_OPTIONS: { id: ReminderTarget; label: string }[] = [
+  { id: 'habits', label: 'Rutinler' },
+  { id: 'payments', label: 'Ödemeler' },
+];
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
@@ -96,6 +103,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   } = store;
 
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [remTarget, setRemTarget] = useState<ReminderTarget>('habits');
   const [remLabel, setRemLabel] = useState('');
   const [remTimeDigits, setRemTimeDigits] = useState('');
   const [timeFocused, setTimeFocused] = useState(false);
@@ -152,25 +160,28 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     );
   }, [importBackupState]);
 
-  const handleSendTestNotif = useCallback(async () => {
-    const res = await sendTestReminderNotification(state);
-    if (res.ok) {
-      setTestNotifFeedback('Gönderildi');
-    } else if (res.permission !== 'granted') {
-      setTestNotifFeedback('İzin gerekli');
-      Alert.alert(
-        'Bildirim İzni Gerekli',
-        'Hatırlatıcı bildirimlerini gösterebilmek için cihaz ayarlarından MeTracker bildirim iznini açman gerekiyor.',
-        [
-          { text: 'Vazgeç', style: 'cancel' },
-          { text: 'Ayarları Aç', onPress: () => Linking.openSettings().catch(() => {}) },
-        ]
-      );
-    } else {
-      setTestNotifFeedback('Hata oluştu');
-    }
-    setTimeout(() => setTestNotifFeedback(null), 2000);
-  }, [state]);
+  const handleSendTestNotif = useCallback(
+    async (target: ReminderTarget) => {
+      const res = await sendTestReminderNotification(state, target);
+      if (res.ok) {
+        setTestNotifFeedback(target === 'payments' ? 'Ödeme gönderildi' : 'Rutin gönderildi');
+      } else if (res.permission !== 'granted') {
+        setTestNotifFeedback('İzin gerekli');
+        Alert.alert(
+          'Bildirim İzni Gerekli',
+          'Hatırlatıcı bildirimlerini gösterebilmek için cihaz ayarlarından MeTracker bildirim iznini açman gerekiyor.',
+          [
+            { text: 'Vazgeç', style: 'cancel' },
+            { text: 'Ayarları Aç', onPress: () => Linking.openSettings().catch(() => {}) },
+          ]
+        );
+      } else {
+        setTestNotifFeedback('Hata oluştu');
+      }
+      setTimeout(() => setTestNotifFeedback(null), 2000);
+    },
+    [state]
+  );
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => getTodayDate(), []);
@@ -208,9 +219,16 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const handleSaveReminder = () => {
     if (!isReminderTimeComplete) return;
     const cleanTime = `${remTimeDigits.slice(0, 2)}:${remTimeDigits.slice(2, 4)}`;
-    addReminder({ label: remLabel.trim() || 'Hatırlatıcı', time: cleanTime });
+    addReminder({
+      label:
+        remLabel.trim() ||
+        (remTarget === 'payments' ? 'Ödeme Takibi' : 'Rutin Hatırlatıcı'),
+      time: cleanTime,
+      target: remTarget,
+    });
     setRemLabel('');
     setRemTimeDigits('');
+    setRemTarget('habits');
     setReminderModalOpen(false);
   };
 
@@ -412,15 +430,44 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                       {rem.time}
                     </Text>
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.remLabel,
-                      { color: rem.enabled ? palette.ink : palette.mutedLight },
-                    ]}
-                  >
-                    {rem.label}
-                  </Text>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.remLabel,
+                        { color: rem.enabled ? palette.ink : palette.mutedLight },
+                      ]}
+                    >
+                      {rem.label}
+                    </Text>
+                    <View style={styles.remTargetRow}>
+                      <View
+                        style={[
+                          styles.remTargetPill,
+                          {
+                            backgroundColor:
+                              rem.target === 'payments'
+                                ? palette.emeraldBg
+                                : palette.blueSoft,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.remTargetText,
+                            {
+                              color:
+                                rem.target === 'payments'
+                                  ? palette.emerald
+                                  : palette.blue,
+                            },
+                          ]}
+                        >
+                          {rem.target === 'payments' ? 'Ödeme' : 'Rutin'}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
                   <Switch
                     value={rem.enabled}
                     onValueChange={() => toggleReminder(rem.id)}
@@ -440,7 +487,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             )}
           </View>
 
-          {/* Notification Sound Selector + Instant Test Preview */}
+          {/* Notification Sound Selector + Separate Rutin & Ödeme Interactive Test Triggers */}
           <View style={[styles.soundSection, { borderTopColor: palette.borderSoft }]}>
             <View style={styles.soundHeaderRow}>
               <View style={styles.settingLeft}>
@@ -449,22 +496,11 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                   Bildirim Sesi · {activeSound.label}
                 </Text>
               </View>
-              <Pressable
-                onPress={handleSendTestNotif}
-                style={({ pressed }) => [
-                  styles.testNotifBtn,
-                  {
-                    backgroundColor: palette.blueSoft,
-                    borderColor: palette.borderSoft,
-                  },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons name="notifications-outline" size={13} color={palette.blue} />
-                <Text style={[styles.testNotifText, { color: palette.blue }]}>
-                  {testNotifFeedback ?? 'Test Gönder'}
+              {testNotifFeedback && (
+                <Text style={[styles.testNotifText, { color: palette.emerald }]}>
+                  {testNotifFeedback}
                 </Text>
-              </Pressable>
+              )}
             </View>
 
             <ScrollView
@@ -502,6 +538,45 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                 );
               })}
             </ScrollView>
+
+            <View style={styles.testNotifRow}>
+              <Pressable
+                onPress={() => handleSendTestNotif('habits')}
+                style={({ pressed }) => [
+                  styles.testNotifBtn,
+                  {
+                    flex: 1,
+                    justifyContent: 'center',
+                    backgroundColor: palette.blueSoft,
+                    borderColor: palette.borderSoft,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="sparkles-outline" size={13} color={palette.blue} />
+                <Text style={[styles.testNotifText, { color: palette.blue }]}>
+                  Test: Rutin Bildirimi
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => handleSendTestNotif('payments')}
+                style={({ pressed }) => [
+                  styles.testNotifBtn,
+                  {
+                    flex: 1,
+                    justifyContent: 'center',
+                    backgroundColor: palette.emeraldBg,
+                    borderColor: palette.emeraldBorder,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="wallet-outline" size={13} color={palette.emerald} />
+                <Text style={[styles.testNotifText, { color: palette.emerald }]}>
+                  Test: Ödeme Bildirimi
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
 
@@ -827,6 +902,15 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             <Ionicons name="close" size={18} color={palette.muted} />
           </Pressable>
         </View>
+
+        <SoftSegmentedControl
+          options={REMINDER_TARGET_OPTIONS}
+          value={remTarget}
+          onChange={setRemTarget}
+          fontSize={12.5}
+          verticalPadding={8}
+          style={{ marginBottom: 12 }}
+        />
 
         <View style={styles.presetRow}>
           {REMINDER_PRESETS.map((p) => {
@@ -1474,6 +1558,24 @@ const styles = StyleSheet.create({
   },
   remDelBtn: {
     padding: 4,
+  },
+  remTargetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  remTargetPill: {
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  remTargetText: {
+    fontSize: 10,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  testNotifRow: {
+    flexDirection: 'row',
+    gap: 8,
   },
   soundSection: {
     borderTopWidth: 1,
