@@ -45,12 +45,12 @@ import {
 } from '@/utils/pagerLock';
 import {
   getRecurringInstallmentBadge,
-  getRecurringMonthlyEstimate,
   getRecurringScheduleLabel,
   isRecurringDueOnDate,
   isRecurringExpenseEntry,
   isRecurringIncome,
   isRecurringPaidForPeriod,
+  parseRecurringIncomeId,
 } from '@/utils/recurring';
 
 type CalendarMode = 'finance' | 'habits';
@@ -200,13 +200,20 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   const selectedKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
   const isSelectedFuture = selectedKey > todayKey;
 
-  const monthlyRecurringTotal = useMemo(
-    () =>
-      state.recurringPayments
-        .filter((r) => !isRecurringIncome(r))
-        .reduce((s, r) => s + getRecurringMonthlyEstimate(r), 0),
-    [state.recurringPayments]
-  );
+  const monthlyRecurringTotal = useMemo(() => {
+    let sum = 0;
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const dateObj = new Date(year, month, d);
+      for (let i = 0; i < state.recurringPayments.length; i += 1) {
+        const r = state.recurringPayments[i];
+        if (isRecurringIncome(r)) continue;
+        if (isRecurringDueOnDate(r, dateObj)) {
+          sum += r.amount;
+        }
+      }
+    }
+    return sum;
+  }, [state.recurringPayments, year, month, daysInMonth]);
 
   // Count days in current displayed month with >= 50% chain completion
   const completedChainDaysInMonth = useMemo(() => {
@@ -296,7 +303,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   const dayRecurring = useMemo(
     () =>
       dayRecurringAll.filter(
-        (r) => !hiddenRecSet.has(r.id) && !hiddenCatSet.has(r.category)
+        (r) => !hiddenRecSet.has(r.id) && (isRecurringIncome(r) || !hiddenCatSet.has(r.category))
       ),
     [dayRecurringAll, hiddenRecSet, hiddenCatSet]
   );
@@ -312,7 +319,11 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     [dayExpensesAll, calVis.hideDailyExpenses, hiddenCatSet]
   );
   const dayIncomesAll = useMemo(
-    () => state.incomes.filter((i) => i.date === selectedKey),
+    () =>
+      state.incomes.filter(
+        // Recurring incomes already appear in PLANLI ÖDEMELER with received state; avoid duplicating them
+        (i) => i.date === selectedKey && !parseRecurringIncomeId(i.id)
+      ),
     [state.incomes, selectedKey]
   );
   const dayIncomes = useMemo(
@@ -377,7 +388,9 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       const pills: DayEventPill[] = [];
       for (let i = 0; i < state.recurringPayments.length; i += 1) {
         const r = state.recurringPayments[i];
-        if (hiddenRecSet.has(r.id) || hiddenCatSet.has(r.category)) continue;
+        if (hiddenRecSet.has(r.id) || (!isRecurringIncome(r) && hiddenCatSet.has(r.category))) {
+          continue;
+        }
         if (!isRecurringDueOnDate(r, dateObj)) continue;
         pills.push({
           id: `${r.id}_${day}`,

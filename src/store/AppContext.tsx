@@ -2069,10 +2069,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (cancelIdleRef.current) cancelIdleRef.current();
     setState((prev) => {
+      const safeNum = (v: unknown, fallback = 0) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : fallback;
+      };
+      const safeSignedNum = (v: unknown) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+      };
+
+      const cleanHabits = Array.isArray(incoming.habits)
+        ? incoming.habits.filter(
+            (h): h is AppPersistedState['habits'][number] =>
+              Boolean(h && typeof h === 'object' && typeof h.id === 'string' && typeof h.title === 'string')
+          )
+        : prev.habits;
+
+      const cleanExpenses = Array.isArray(incoming.expenses)
+        ? incoming.expenses
+            .filter(
+              (e): e is AppPersistedState['expenses'][number] =>
+                Boolean(e && typeof e === 'object' && typeof e.id === 'string' && typeof e.date === 'string')
+            )
+            .map((e) => ({ ...e, amount: safeNum(e.amount) }))
+        : prev.expenses;
+
+      const cleanIncomes = Array.isArray(incoming.incomes)
+        ? incoming.incomes
+            .filter(
+              (i): i is AppPersistedState['incomes'][number] =>
+                Boolean(i && typeof i === 'object' && typeof i.id === 'string' && typeof i.date === 'string')
+            )
+            .map((i) => ({ ...i, amount: safeNum(i.amount) }))
+        : prev.incomes;
+
+      const cleanRecurring = Array.isArray(incoming.recurringPayments)
+        ? incoming.recurringPayments
+            .filter(
+              (r): r is AppPersistedState['recurringPayments'][number] =>
+                Boolean(r && typeof r === 'object' && typeof r.id === 'string' && typeof r.title === 'string')
+            )
+            .map((r) => ({
+              ...r,
+              amount: safeNum(r.amount),
+              dayOfMonth: Math.min(31, Math.max(1, Math.round(Number(r.dayOfMonth) || 1))),
+              paidMonths: Array.isArray(r.paidMonths) ? r.paidMonths : [],
+              paidDates: Array.isArray(r.paidDates) ? r.paidDates : [],
+            }))
+        : prev.recurringPayments;
+
+      const cleanSavingsGoals = Array.isArray(incoming.savingsGoals)
+        ? incoming.savingsGoals
+            .filter(
+              (g): g is NonNullable<AppPersistedState['savingsGoals']>[number] =>
+                Boolean(g && typeof g === 'object' && typeof g.id === 'string' && typeof g.title === 'string')
+            )
+            .map((g) => ({
+              ...g,
+              target: Math.max(1, safeNum(g.target, 1)),
+              saved: safeNum(g.saved),
+            }))
+        : prev.savingsGoals ?? [];
+
+      const cleanSavingsTxs = Array.isArray(incoming.savingsTransactions)
+        ? incoming.savingsTransactions
+            .filter(
+              (tx): tx is NonNullable<AppPersistedState['savingsTransactions']>[number] =>
+                Boolean(tx && typeof tx === 'object' && typeof tx.id === 'string' && typeof tx.date === 'string')
+            )
+            .map((tx) => ({ ...tx, amount: safeSignedNum(tx.amount) }))
+        : prev.savingsTransactions ?? [];
+
       const merged: AppPersistedState = {
         ...prev,
         ...incoming,
-        habits: Array.isArray(incoming.habits) ? incoming.habits : prev.habits,
+        habits: cleanHabits,
         completions:
           incoming.completions && typeof incoming.completions === 'object'
             ? incoming.completions
@@ -2081,51 +2152,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           incoming.routineStepState && typeof incoming.routineStepState === 'object'
             ? incoming.routineStepState
             : prev.routineStepState,
-        goals: Array.isArray(incoming.goals) ? incoming.goals : prev.goals,
+        goals: Array.isArray(incoming.goals)
+          ? incoming.goals.filter((g) => Boolean(g && typeof g === 'object' && typeof g.id === 'string'))
+          : prev.goals,
         goalHistory: Array.isArray(incoming.goalHistory)
-          ? incoming.goalHistory
+          ? incoming.goalHistory.filter((g) => Boolean(g && typeof g === 'object' && typeof g.id === 'string'))
           : prev.goalHistory,
-        incomes: Array.isArray(incoming.incomes) ? incoming.incomes : prev.incomes,
-        expenses: Array.isArray(incoming.expenses) ? incoming.expenses : prev.expenses,
-        recurringPayments: Array.isArray(incoming.recurringPayments)
-          ? incoming.recurringPayments
-          : prev.recurringPayments,
+        incomes: cleanIncomes,
+        expenses: cleanExpenses,
+        recurringPayments: cleanRecurring,
         paymentGroups: Array.isArray(incoming.paymentGroups)
-          ? incoming.paymentGroups
+          ? incoming.paymentGroups.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
           : prev.paymentGroups,
         expenseCategories:
           Array.isArray(incoming.expenseCategories) && incoming.expenseCategories.length > 0
-            ? incoming.expenseCategories
+            ? incoming.expenseCategories.filter(
+                (c) => Boolean(c && typeof c === 'object' && typeof c.id === 'string' && typeof c.label === 'string')
+              )
             : prev.expenseCategories,
         monthlyBudget:
-          typeof incoming.monthlyBudget === 'number'
-            ? incoming.monthlyBudget
+          typeof incoming.monthlyBudget === 'number' && Number.isFinite(incoming.monthlyBudget)
+            ? safeNum(incoming.monthlyBudget) || undefined
             : prev.monthlyBudget,
         categoryBudgets:
           incoming.categoryBudgets && typeof incoming.categoryBudgets === 'object'
             ? incoming.categoryBudgets
             : prev.categoryBudgets,
-        savingsGoals: Array.isArray(incoming.savingsGoals)
-          ? incoming.savingsGoals
-          : prev.savingsGoals ?? [],
-        savingsTransactions: Array.isArray(incoming.savingsTransactions)
-          ? incoming.savingsTransactions
-          : prev.savingsTransactions ?? [],
+        savingsGoals: cleanSavingsGoals,
+        savingsTransactions: cleanSavingsTxs,
         freezeDates: Array.isArray(incoming.freezeDates)
-          ? incoming.freezeDates
+          ? incoming.freezeDates.filter((d): d is string => typeof d === 'string')
           : prev.freezeDates ?? [],
         calendarVisibility:
           incoming.calendarVisibility && typeof incoming.calendarVisibility === 'object'
             ? incoming.calendarVisibility
             : prev.calendarVisibility,
-        reminders: Array.isArray(incoming.reminders) ? incoming.reminders : prev.reminders,
+        reminders: Array.isArray(incoming.reminders)
+          ? incoming.reminders.filter((r) => Boolean(r && typeof r === 'object' && typeof r.id === 'string' && typeof r.time === 'string'))
+          : prev.reminders,
         notificationSound: incoming.notificationSound ?? prev.notificationSound,
         paymentNotificationSound:
           incoming.paymentNotificationSound ?? prev.paymentNotificationSound,
         lastBackupAt: incoming.lastBackupAt ?? prev.lastBackupAt,
         hasCompletedOnboarding: true,
         installedAt: incoming.installedAt ?? prev.installedAt ?? toDateKey(getTodayDate()),
-        userName: incoming.userName?.trim() || prev.userName || 'Kullanıcı',
+        userName: (incoming.userName?.trim() || prev.userName || 'Kullanıcı').slice(0, 28),
         currency: incoming.currency ?? prev.currency,
         themeMode: incoming.themeMode ?? prev.themeMode,
       };
@@ -2142,7 +2213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (cancelIdleRef.current) cancelIdleRef.current();
     setState((prev) => {
-      const fresh = createEmptyState(userName, prev.themeMode, prev.currency);
+      const fresh = createEmptyState(userName.trim().slice(0, 28) || 'Kullanıcı', prev.themeMode, prev.currency);
       const { completions, routineStepState, ...coreOnly } = fresh;
       lastSavedCoreRef.current = coreOnly;
       lastSavedHistoryRef.current = { completions, routineStepState };
@@ -2196,7 +2267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (cancelIdleRef.current) cancelIdleRef.current();
     setState((prev) => {
-      const cleaned = userName?.trim() || prev.userName;
+      const cleaned = (userName?.trim() || prev.userName).slice(0, 28);
       // Keep demo data intact on first launch; user can clear demo data anytime from Profil -> Ayarlar
       const next: AppPersistedState = {
         ...prev,

@@ -268,6 +268,7 @@ function OnboardingGuideContent({
                 <TextInput
                   value={nameInput}
                   onChangeText={setNameInput}
+                  maxLength={28}
                   placeholder="Adın veya takma adın (Örn: Arif)"
                   placeholderTextColor={palette.mutedLight}
                   autoFocus

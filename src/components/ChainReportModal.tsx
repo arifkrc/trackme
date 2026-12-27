@@ -11,6 +11,7 @@ import { FONTS } from '@/theme/typography';
 import type { GoalPeriod } from '@/types/app';
 import { getCompletionRatio } from '@/utils/chainStats';
 import { addDays, formatDayMonthTR, parseDateKey, toDateKey } from '@/utils/dates';
+import { getHabitFrequency, isHabitDueOnDate } from '@/utils/habitVisibility';
 import { computeWrappedReport } from '@/utils/wrappedStats';
 
 const PERIOD_OPTIONS = [
@@ -92,15 +93,49 @@ const ChainReportContent = React.memo(function ChainReportContent({
         counts.set(id, (counts.get(id) ?? 0) + 1);
       }
     }
-    const denom = Math.max(1, report.totalDaysEvaluated);
+    const periodDateKeys: string[] = [];
+    for (
+      let cursor = new Date(startDate.getTime());
+      cursor <= today;
+      cursor = addDays(cursor, 1)
+    ) {
+      const k = toDateKey(cursor);
+      if (state.installedAt && k < state.installedAt) continue;
+      periodDateKeys.push(k);
+    }
+
     return state.habits
       .map((h) => {
         const count = counts.get(h.id) ?? 0;
+        const freq = getHabitFrequency(h);
+        let dueDenom = 0;
+        if (freq === 'weekly') {
+          const weeks = new Set<string>();
+          for (const k of periodDateKeys) {
+            if (h.createdAt && k < h.createdAt) continue;
+            const d = parseDateKey(k);
+            const mon = addDays(d, -((d.getDay() + 6) % 7));
+            weeks.add(toDateKey(mon));
+          }
+          dueDenom = weeks.size;
+        } else if (freq === 'monthly') {
+          const months = new Set<string>();
+          for (const k of periodDateKeys) {
+            if (h.createdAt && k < h.createdAt) continue;
+            months.add(k.slice(0, 7));
+          }
+          dueDenom = months.size;
+        } else {
+          for (const k of periodDateKeys) {
+            if (isHabitDueOnDate(h, k)) dueDenom += 1;
+          }
+        }
+        const denom = Math.max(1, dueDenom);
         const pct = Math.min(100, Math.round((count / denom) * 100));
         return { habit: h, count, pct };
       })
       .sort((a, b) => b.count - a.count);
-  }, [period, today, todayKey, state.completions, state.habits, report.totalDaysEvaluated]);
+  }, [period, today, todayKey, state.completions, state.habits, state.installedAt]);
 
   const habitsExpandable = habitLeaderboard.length > 4;
   const displayedHabits =

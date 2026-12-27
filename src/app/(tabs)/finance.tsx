@@ -692,15 +692,21 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
 
   // Month view search & category filter (deferred search keeps keyboard 120fps)
   const deferredExpenseSearch = useDeferredValue(expenseSearch);
+  // Auto-fallback to 'all' if the previously selected custom category was deleted in Profile
+  const effectiveCategoryFilter: ExpenseCategoryId | 'all' =
+    selectedCategoryFilter !== 'all' &&
+    expenseCategories.some((c) => c.id === selectedCategoryFilter)
+      ? selectedCategoryFilter
+      : 'all';
   const isMonthFilterActive =
     period === 'month' &&
-    (deferredExpenseSearch.trim().length > 0 || selectedCategoryFilter !== 'all');
+    (deferredExpenseSearch.trim().length > 0 || effectiveCategoryFilter !== 'all');
 
   const filteredScopedExpenses = useMemo(() => {
     if (period !== 'month') return scopedExpenses;
     const q = normalizeTR(deferredExpenseSearch);
     return scopedExpenses.filter((ex) => {
-      if (selectedCategoryFilter !== 'all' && ex.category !== selectedCategoryFilter) {
+      if (effectiveCategoryFilter !== 'all' && ex.category !== effectiveCategoryFilter) {
         return false;
       }
       if (q) {
@@ -709,7 +715,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       }
       return true;
     });
-  }, [period, scopedExpenses, deferredExpenseSearch, selectedCategoryFilter, expenseCategories]);
+  }, [period, scopedExpenses, deferredExpenseSearch, effectiveCategoryFilter, expenseCategories]);
 
   const isMonthExpandable =
     period === 'month' && !isMonthFilterActive && filteredScopedExpenses.length > 5;
@@ -1399,9 +1405,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                     styles.filterChip,
                     {
                       backgroundColor:
-                        selectedCategoryFilter === 'all' ? palette.blue : palette.surfaceSoft,
+                        effectiveCategoryFilter === 'all' ? palette.blue : palette.surfaceSoft,
                       borderColor:
-                        selectedCategoryFilter === 'all' ? palette.blue : palette.borderSoft,
+                        effectiveCategoryFilter === 'all' ? palette.blue : palette.borderSoft,
                     },
                   ]}
                 >
@@ -1410,7 +1416,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       styles.filterChipText,
                       {
                         color:
-                          selectedCategoryFilter === 'all' ? '#FFFFFF' : palette.inkSecondary,
+                          effectiveCategoryFilter === 'all' ? '#FFFFFF' : palette.inkSecondary,
                       },
                     ]}
                   >
@@ -1418,7 +1424,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                   </Text>
                 </Pressable>
                 {expenseCategories.map((cat) => {
-                  const active = selectedCategoryFilter === cat.id;
+                  const active = effectiveCategoryFilter === cat.id;
                   return (
                     <Pressable
                       key={cat.id}

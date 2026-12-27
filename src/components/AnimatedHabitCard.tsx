@@ -168,7 +168,7 @@ function AnimatedHabitCardInner({
   const doneStepsCount =
     isRoutine && habit.steps
       ? stepState
-        ? stepState.filter(Boolean).length
+        ? habit.steps.filter((_, idx) => Boolean(stepState[idx])).length
         : displayDone
         ? habit.steps.length
         : 0
