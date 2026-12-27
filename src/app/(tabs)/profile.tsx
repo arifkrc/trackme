@@ -815,28 +815,28 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
 
           <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: palette.muted }]}>Bu Ay Net Kalan</Text>
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>Bu Ay Net Kalan</Text>
             <Text style={[styles.infoValue, { color: palette.blue }]}>
               {formatCurrency(totalIncome - totalExpense, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
-            <Text style={[styles.infoLabel, { color: palette.muted }]}>
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>
               Sabit Aylık Giderler ({state.recurringPayments.filter((r) => !isRecurringIncome(r)).length})
             </Text>
-            <Text style={[styles.infoValue, { color: palette.ink }]}>
+            <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
               {formatCurrency(recurringExpenseMonthly, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
-            <Text style={[styles.infoLabel, { color: palette.muted }]}>Toplam Birikim</Text>
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>Toplam Birikim</Text>
             <Text style={[styles.infoValue, { color: palette.emerald }]}>
               {formatCurrency(savingsSummary.totalSaved, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
-            <Text style={[styles.infoLabel, { color: palette.muted }]}>Aktif Birikim Hedefi</Text>
-            <Text style={[styles.infoValue, { color: palette.ink }]}>
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>Aktif Birikim Hedefi</Text>
+            <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
               {savingsSummary.active} aktif
               {savingsSummary.completed > 0 ? ` · ${savingsSummary.completed} tamam` : ''}
             </Text>
@@ -1936,7 +1936,7 @@ const styles = StyleSheet.create({
     width: '100%',
     textAlign: 'right',
     fontSize: 11.5,
-    fontFamily: FONTS.bodySemiBold,
+    fontFamily: FONTS.bodyRegular,
   },
   statsRow: {
     flexDirection: 'row',
@@ -1961,7 +1961,7 @@ const styles = StyleSheet.create({
     width: '100%',
     textAlign: 'left',
     fontSize: 11.5,
-    fontFamily: FONTS.bodyMedium,
+    fontFamily: FONTS.bodyRegular,
     marginTop: 3,
   },
   wrappedCard: {
@@ -2002,15 +2002,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   cardTitle: {
-    fontSize: 16,
-    fontFamily: FONTS.displayBold,
+    fontSize: 17,
+    fontFamily: FONTS.pageTitle,
     includeFontPadding: false,
-    letterSpacing: 0,
-    marginBottom: 8,
+    letterSpacing: -0.2,
+    marginBottom: 10,
   },
   linkAction: {
     fontSize: 13,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodySemiBold,
   },
   emptyRemText: {
     fontSize: 12,
@@ -2034,13 +2034,13 @@ const styles = StyleSheet.create({
   },
   remTimeText: {
     fontSize: 13,
-    fontFamily: FONTS.displayBold,
+    fontFamily: FONTS.bodySemiBold,
     fontVariant: ['tabular-nums'],
   },
   remLabel: {
     flex: 1,
     fontSize: 13.5,
-    fontFamily: FONTS.bodySemiBold,
+    fontFamily: FONTS.bodyMedium,
   },
   remDelBtn: {
     padding: 4,
@@ -2056,7 +2056,7 @@ const styles = StyleSheet.create({
   },
   remTargetText: {
     fontSize: 10,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
     includeFontPadding: false,
   },
   testNotifRow: {
@@ -2066,7 +2066,7 @@ const styles = StyleSheet.create({
   soundSection: {
     borderTopWidth: 1,
     marginTop: 12,
-    paddingTop: 11,
+    paddingTop: 12,
     gap: 9,
   },
   soundHeaderRow: {
@@ -2076,8 +2076,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   soundLabel: {
-    fontSize: 12.5,
-    fontFamily: FONTS.bodySemiBold,
+    fontSize: 14,
+    fontFamily: FONTS.bodyBold,
   },
   testNotifBtn: {
     flexDirection: 'row',
@@ -2086,11 +2086,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 6,
   },
   testNotifText: {
     fontSize: 11.5,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
     includeFontPadding: false,
   },
   soundChipsRow: {
@@ -2105,7 +2105,7 @@ const styles = StyleSheet.create({
   },
   soundChipLabel: {
     fontSize: 12,
-    fontFamily: FONTS.bodySemiBold,
+    fontFamily: FONTS.bodyMedium,
     includeFontPadding: false,
   },
   infoRow: {
@@ -2113,7 +2113,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    paddingVertical: 11,
+    paddingVertical: 12,
   },
   settingLeft: {
     flex: 1,
@@ -2124,14 +2124,14 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     flexShrink: 1,
-    fontSize: 13.5,
-    fontFamily: FONTS.bodyMedium,
+    fontSize: 14,
+    fontFamily: FONTS.bodyBold,
     includeFontPadding: false,
   },
   infoValue: {
     flexShrink: 0,
-    fontSize: 13,
-    fontFamily: FONTS.displayBold,
+    fontSize: 13.5,
+    fontFamily: FONTS.bodyMedium,
     includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
@@ -2183,7 +2183,7 @@ const styles = StyleSheet.create({
   },
   backupBtnText: {
     fontSize: 13,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodySemiBold,
     includeFontPadding: false,
   },
   confirmNameBox: {
@@ -2344,10 +2344,11 @@ const styles = StyleSheet.create({
   },
   groupsCount: {
     fontSize: 11.5,
-    fontFamily: FONTS.bodySemiBold,
+    fontFamily: FONTS.bodyRegular,
   },
   groupsHint: {
     fontSize: 11.5,
+    fontFamily: FONTS.bodyRegular,
     lineHeight: 16,
     marginTop: -4,
   },
@@ -2367,7 +2368,7 @@ const styles = StyleSheet.create({
   },
   groupChipText: {
     fontSize: 12,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
   },
   catChipTap: {
     flexDirection: 'row',
@@ -2390,8 +2391,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4.5,
   },
   catExpandText: {
-    fontSize: 11,
-    fontFamily: FONTS.bodyBold,
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyMedium,
     includeFontPadding: false,
   },
   catCollapsedWrap: {
@@ -2508,7 +2509,7 @@ const styles = StyleSheet.create({
   },
   currencyPillText: {
     fontSize: 12,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
   },
   currencyList: {
     gap: 8,
@@ -2590,7 +2591,7 @@ const styles = StyleSheet.create({
   },
   soundTargetBtnText: {
     fontSize: 11,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
   },
   backupStatusRow: {
     flexDirection: 'row',
@@ -2605,6 +2606,6 @@ const styles = StyleSheet.create({
   },
   backupStatusText: {
     fontSize: 11.5,
-    fontFamily: FONTS.bodySemiBold,
+    fontFamily: FONTS.bodyRegular,
   },
 });

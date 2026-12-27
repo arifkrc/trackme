@@ -933,7 +933,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   titleCompact: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontFamily: FONTS.bodyBold,
   },
   headerRightActions: {
@@ -952,7 +952,7 @@ const styles = StyleSheet.create({
   },
   expandChipText: {
     fontSize: 11,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
   },
   filterRow: {
     flexDirection: 'row',
@@ -967,7 +967,7 @@ const styles = StyleSheet.create({
   },
   filterPillText: {
     fontSize: 11,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
   },
   goalRowCompact: {
     flexDirection: 'row',
@@ -980,11 +980,11 @@ const styles = StyleSheet.create({
   },
   goalTitleCompact: {
     fontSize: 13,
-    fontFamily: FONTS.bodyBold,
+    fontFamily: FONTS.bodyMedium,
   },
   goalAmountsCompact: {
     fontSize: 11.5,
-    fontFamily: FONTS.displayBold,
+    fontFamily: FONTS.bodyMedium,
     fontVariant: ['tabular-nums'],
     marginTop: 1,
   },
