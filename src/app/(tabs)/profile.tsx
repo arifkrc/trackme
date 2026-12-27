@@ -19,6 +19,7 @@ import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SavingsGoalsCard } from '@/components/SavingsGoalsCard';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
+import { WalletSummaryModal } from '@/components/WalletSummaryModal';
 import { WrappedReportModal } from '@/components/WrappedReportModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
@@ -42,7 +43,7 @@ import {
 } from '@/utils/pagerLock';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
 import { computeChainStats } from '@/utils/chainStats';
-import { diffDays, formatCurrency, parseDateKey } from '@/utils/dates';
+import { diffDays, formatCurrency, parseDateKey, toMonthKey } from '@/utils/dates';
 import { getRecurringMonthlyEstimate, isRecurringIncome } from '@/utils/recurring';
 import {
   playNotificationSoundPreview,
@@ -136,6 +137,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [wipeModalOpen, setWipeModalOpen] = useState(false);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [walletSummaryOpen, setWalletSummaryOpen] = useState(false);
   const [scoreGuideOpen, setScoreGuideOpen] = useState(false);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
@@ -302,14 +304,28 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     [state.completions, state.habits, state.installedAt, state.freezeDates]
   );
 
-  const totalIncome = useMemo(
-    () => state.incomes.reduce((s, i) => s + i.amount, 0),
-    [state.incomes]
+  const currentMonthKey = useMemo(
+    () => toMonthKey(today.getFullYear(), today.getMonth()),
+    [today]
   );
-  const totalExpense = useMemo(
-    () => state.expenses.reduce((s, e) => s + e.amount, 0),
-    [state.expenses]
-  );
+
+  const thisMonthNetBalance = useMemo(() => {
+    let inc = 0;
+    for (const i of state.incomes) {
+      if (i.date.startsWith(currentMonthKey)) inc += i.amount;
+    }
+    let exp = 0;
+    for (const e of state.expenses) {
+      if (e.date.startsWith(currentMonthKey)) exp += e.amount;
+    }
+    let savDeducted = 0;
+    for (const tx of state.savingsTransactions ?? []) {
+      if (tx.date.startsWith(currentMonthKey) && tx.deductFromBalance) {
+        savDeducted += tx.amount;
+      }
+    }
+    return inc - exp - savDeducted;
+  }, [state.incomes, state.expenses, state.savingsTransactions, currentMonthKey]);
 
   const initials = state.userName
     .trim()
@@ -822,8 +838,13 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
 
           <View style={styles.infoRow}>
             <Text style={[styles.infoLabel, { color: palette.ink }]}>Bu Ay Net Kalan</Text>
-            <Text style={[styles.infoValue, { color: palette.blue }]}>
-              {formatCurrency(totalIncome - totalExpense, state.currency)}
+            <Text
+              style={[
+                styles.infoValue,
+                { color: thisMonthNetBalance < 0 ? palette.rose : palette.blue },
+              ]}
+            >
+              {formatCurrency(thisMonthNetBalance, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
@@ -847,6 +868,32 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               {savingsSummary.completed > 0 ? ` · ${savingsSummary.completed} tamam` : ''}
             </Text>
           </View>
+
+          {/* Detailed Wallet Summary & Pie Chart Entry */}
+          <Pressable
+            onPress={() => setWalletSummaryOpen(true)}
+            style={({ pressed }) => [
+              styles.walletSummaryBtn,
+              {
+                backgroundColor: palette.blueSoft,
+                borderColor: palette.border,
+              },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={[styles.walletSummaryIcon, { backgroundColor: palette.blue }]}>
+              <Ionicons name="pie-chart-outline" size={16} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Cüzdan Özeti & Grafik
+              </Text>
+              <Text style={[styles.walletSummarySub, { color: palette.muted }]}>
+                Pasta grafik, kategori dağılımı ve tüm hareketler
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
 
           {/* All Savings Goals (Active + Completed) tracked right inside Profile -> Cüzdan */}
           <View
@@ -1685,6 +1732,11 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       <WrappedReportModal
         visible={wrappedOpen}
         onClose={() => setWrappedOpen(false)}
+      />
+
+      <WalletSummaryModal
+        visible={walletSummaryOpen}
+        onClose={() => setWalletSummaryOpen(false)}
       />
 
       {/* Chain Score Calculation Guide Modal */}
@@ -2613,5 +2665,28 @@ const styles = StyleSheet.create({
   backupStatusText: {
     fontSize: 11.5,
     fontFamily: FONTS.bodyRegular,
+  },
+  walletSummaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    marginTop: 6,
+    marginBottom: 4,
+  },
+  walletSummaryIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  walletSummarySub: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
+    marginTop: 2,
   },
 });

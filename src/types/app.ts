@@ -53,6 +53,17 @@ export interface SavingsGoalItem {
   createdAt: string; // YYYY-MM-DD
 }
 
+export interface SavingsTransaction {
+  id: string;
+  goalId: string;
+  goalTitle: string;
+  /** Positive = deposit into jar, Negative = withdrawal from jar */
+  amount: number;
+  date: string; // YYYY-MM-DD
+  /** When true, deducted from (or returned to) monthly spendable balance */
+  deductFromBalance: boolean;
+}
+
 export interface IncomeEntry {
   id: string;
   title: string;
@@ -247,6 +258,8 @@ export interface AppPersistedState {
   categoryBudgets?: Partial<Record<ExpenseCategoryId, number>>;
   /** Dedicated savings / piggy-bank goals shown on Finance screen */
   savingsGoals?: SavingsGoalItem[];
+  /** Chronological log of kumbara deposits/withdrawals with monthly balance deduction flag */
+  savingsTransactions?: SavingsTransaction[];
   userName: string;
   hasCompletedOnboarding: boolean;
   /** First launch / fresh start date (YYYY-MM-DD); chain starts from here without pre-install broken links. */

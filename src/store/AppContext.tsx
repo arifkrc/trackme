@@ -414,7 +414,11 @@ export interface AppContextValue {
   setMonthlyBudget: (amount: number | undefined) => void;
   setCategoryBudget: (category: ExpenseCategoryId, amount: number | undefined) => void;
   addSavingsGoal: (params: { title: string; target: number; saved?: number }) => void;
-  depositSavingsGoal: (goalId: string, delta: number) => void;
+  depositSavingsGoal: (
+    goalId: string,
+    delta: number,
+    options?: { deductFromBalance?: boolean }
+  ) => void;
   updateSavingsGoal: (params: { id: string; title: string; target: number; saved: number }) => void;
   deleteSavingsGoal: (goalId: string) => void;
   addPaymentGroup: (name: string) => void;
@@ -759,6 +763,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.monthlyBudget !== s.monthlyBudget ||
       prevCore.categoryBudgets !== s.categoryBudgets ||
       prevCore.savingsGoals !== s.savingsGoals ||
+      prevCore.savingsTransactions !== s.savingsTransactions ||
       prevCore.userName !== s.userName ||
       prevCore.hasCompletedOnboarding !== s.hasCompletedOnboarding ||
       prevCore.installedAt !== s.installedAt ||
@@ -1789,23 +1794,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [markJustAdded]
   );
 
-  const depositSavingsGoal = useCallback((goalId: string, delta: number) => {
-    if (!delta) return;
-    triggerHaptic(delta > 0 ? 'medium' : 'light');
-    if (delta > 0) {
-      playCompletionChime();
-    }
-    setState((prev) => ({
-      ...prev,
-      savingsGoals: (prev.savingsGoals ?? []).map((g) => {
-        if (g.id !== goalId) return g;
-        return {
-          ...g,
-          saved: Math.max(0, Math.round(g.saved + delta)),
+  const depositSavingsGoal = useCallback(
+    (goalId: string, delta: number, options?: { deductFromBalance?: boolean }) => {
+      if (!delta) return;
+      const deductFromBalance = options?.deductFromBalance ?? true;
+      triggerHaptic(delta > 0 ? 'medium' : 'light');
+      if (delta > 0) {
+        playCompletionChime();
+      }
+      const todayDateKey = toDateKey(getTodayDate());
+      setState((prev) => {
+        const targetGoal = (prev.savingsGoals ?? []).find((g) => g.id === goalId);
+        if (!targetGoal) return prev;
+        const nextSaved = Math.max(0, Math.round(targetGoal.saved + delta));
+        const appliedDelta = nextSaved - targetGoal.saved;
+        if (appliedDelta === 0) return prev;
+
+        const nextTx = {
+          id: `stx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          goalId,
+          goalTitle: targetGoal.title,
+          amount: appliedDelta,
+          date: todayDateKey,
+          deductFromBalance,
         };
-      }),
-    }));
-  }, []);
+
+        return {
+          ...prev,
+          savingsGoals: (prev.savingsGoals ?? []).map((g) =>
+            g.id === goalId ? { ...g, saved: nextSaved } : g
+          ),
+          savingsTransactions: [nextTx, ...(prev.savingsTransactions ?? [])],
+        };
+      });
+    },
+    []
+  );
 
   const updateSavingsGoal = useCallback(
     (params: { id: string; title: string; target: number; saved: number }) => {
@@ -2015,6 +2039,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         savingsGoals: Array.isArray(incoming.savingsGoals)
           ? incoming.savingsGoals
           : prev.savingsGoals ?? [],
+        savingsTransactions: Array.isArray(incoming.savingsTransactions)
+          ? incoming.savingsTransactions
+          : prev.savingsTransactions ?? [],
         freezeDates: Array.isArray(incoming.freezeDates)
           ? incoming.freezeDates
           : prev.freezeDates ?? [],

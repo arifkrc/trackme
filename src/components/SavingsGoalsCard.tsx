@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -24,7 +24,11 @@ interface SavingsGoalsCardProps {
   /** Render flat without outer card container (for embedding inside Profile's Cüzdan card). */
   embedded?: boolean;
   onAdd: (params: { title: string; target: number; saved?: number }) => void;
-  onDeposit: (goalId: string, delta: number) => void;
+  onDeposit: (
+    goalId: string,
+    delta: number,
+    options?: { deductFromBalance?: boolean }
+  ) => void;
   onUpdate: (params: { id: string; title: string; target: number; saved: number }) => void;
   onDelete: (goalId: string) => void;
 }
@@ -56,6 +60,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   const [depositGoalId, setDepositGoalId] = useState<string | null>(null);
   const [depositRaw, setDepositRaw] = useState('');
   const [depositMode, setDepositMode] = useState<'add' | 'withdraw'>('add');
+  const [deductFromBalance, setDeductFromBalance] = useState(true);
   const [coinDropCounts, setCoinDropCounts] = useState<Record<string, number>>({});
   const [lastDepositRatios, setLastDepositRatios] = useState<Record<string, number>>({});
   const [expanded, setExpanded] = useState(false);
@@ -128,6 +133,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
     setDepositGoalId(goal.id);
     setDepositRaw('');
     setDepositMode('add');
+    setDeductFromBalance(true);
   }, []);
 
   const closeDepositModal = useCallback(() => {
@@ -158,8 +164,9 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
       setDepositGoalId(null);
 
       // Update balance smoothly via startTransition so modal close never drops a frame
+      const shouldDeduct = deductFromBalance;
       startTransition(() => {
-        onDeposit(targetGoalId, delta);
+        onDeposit(targetGoalId, delta, { deductFromBalance: shouldDeduct });
       });
 
       // Trigger the 120Hz ratio-aware coin/banknote-drop + jar squish animation on the card
@@ -173,8 +180,9 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
           }));
         }, 145);
       }
+      return;
     },
-    [depositGoal, depositRaw, depositMode, onDeposit]
+    [depositGoal, depositRaw, depositMode, deductFromBalance, onDeposit]
   );
 
   const { visibleGoals, activeCount, completedCount, totalSaved, totalTarget } = useMemo(() => {
@@ -705,6 +713,39 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
           ]}
         />
 
+        <View
+          style={[
+            styles.deductRow,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.borderSoft,
+            },
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.deductTitle, { color: palette.ink }]}>
+              {depositMode === 'add'
+                ? 'Bu ayın bakiyesinden düş'
+                : 'Bu ayın bakiyesine geri ekle'}
+            </Text>
+            <Text style={[styles.deductSub, { color: palette.muted }]}>
+              {depositMode === 'add'
+                ? deductFromBalance
+                  ? 'Harcanabilir kalan bakiyenden kumbaraya ayrılır.'
+                  : 'Harici veya eski birikim olarak ayrı kaydedilir.'
+                : deductFromBalance
+                ? 'Çekilen tutar bu ayın harcanabilir bakiyesine eklenir.'
+                : 'Sadece kumbaradan düşer, aylık bakiyeyi değiştirmez.'}
+            </Text>
+          </View>
+          <Switch
+            value={deductFromBalance}
+            onValueChange={setDeductFromBalance}
+            trackColor={{ false: palette.border, true: palette.blue }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
         <Pressable
           onPress={() => handleConfirmDeposit()}
           style={({ pressed }) => [
@@ -1024,5 +1065,25 @@ const styles = StyleSheet.create({
   peekPillText: {
     fontSize: 11,
     fontFamily: FONTS.bodyBold,
+  },
+  deductRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 15,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  deductTitle: {
+    fontSize: 13,
+    fontFamily: FONTS.bodyBold,
+  },
+  deductSub: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
+    marginTop: 2,
+    lineHeight: 15,
   },
 });

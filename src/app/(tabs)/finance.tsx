@@ -89,9 +89,11 @@ const FINANCE_PERIOD_OPTIONS = [
 
 interface IncomeBarCardProps {
   currencySymbol: string;
-  totalIncome: number;
-  totalSavings: number;
-  balance: number;
+  monthLabel: string;
+  monthlyIncome: number;
+  monthlyExpense: number;
+  monthlySavings: number;
+  monthlyBalance: number;
   palette: ThemePalette;
   cardShadow: ReturnType<typeof getCardShadow>;
   fmtMoney: (val: number) => string;
@@ -100,14 +102,16 @@ interface IncomeBarCardProps {
 }
 
 /**
- * Isolated memoized income & savings quick-add bar:
+ * Isolated memoized MONTHLY income & savings quick-add bar:
  * Keystrokes and hide/show balance toggles NEVER re-render charts, expenses, or recurring lists!
  */
 const IncomeBarCard = React.memo(function IncomeBarCard({
   currencySymbol,
-  totalIncome,
-  totalSavings,
-  balance,
+  monthLabel,
+  monthlyIncome,
+  monthlyExpense,
+  monthlySavings,
+  monthlyBalance,
   palette,
   cardShadow,
   fmtMoney,
@@ -182,9 +186,14 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
         </Pressable>
       </View>
 
-      {(totalIncome > 0 || totalSavings > 0) && (
+      {(monthlyIncome > 0 || monthlyExpense > 0 || monthlySavings > 0) && (
         <View style={styles.incomeSummaryLine}>
           <View style={[styles.incomeSummaryLeft, { flexWrap: 'wrap' }]}>
+            <View style={[styles.monthChipBadge, { backgroundColor: palette.blueSoft }]}>
+              <Text style={[styles.monthChipText, { color: palette.blue }]}>
+                {monthLabel}
+              </Text>
+            </View>
             <Pressable
               onPress={onOpenIncomeHistory}
               hitSlop={6}
@@ -193,18 +202,18 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
               <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
                 Gelir:{' '}
                 <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
-                  {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
+                  {hideIncomeValues ? '•••••' : fmtMoney(monthlyIncome)}
                 </Text>
               </Text>
               <Ionicons name="chevron-down" size={12} color={palette.emerald} />
             </Pressable>
-            {totalSavings > 0 && (
+            {monthlySavings > 0 && (
               <>
                 <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
                 <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
                   Birikim:{' '}
                   <Text style={[styles.incomeSummaryVal, { color: palette.blue }]}>
-                    {hideIncomeValues ? '•••••' : fmtMoney(totalSavings)}
+                    {hideIncomeValues ? '•••••' : fmtMoney(monthlySavings)}
                   </Text>
                 </Text>
               </>
@@ -215,10 +224,10 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
               <Text
                 style={[
                   styles.incomeSummaryVal,
-                  { color: balance < 0 ? palette.rose : palette.ink },
+                  { color: monthlyBalance < 0 ? palette.rose : palette.ink },
                 ]}
               >
-                {hideIncomeValues ? '•••••' : fmtMoney(balance)}
+                {hideIncomeValues ? '•••••' : fmtMoney(monthlyBalance)}
               </Text>
             </Text>
           </View>
@@ -299,6 +308,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   >('all');
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [incomeHistoryOpen, setIncomeHistoryOpen] = useState(false);
+  const [incomeHistoryScope, setIncomeHistoryScope] = useState<'month' | 'all'>('month');
   const [editingIncomeId, setEditingIncomeId] = useState<string | null>(null);
   const [editIncomeTitle, setEditIncomeTitle] = useState('');
   const [editIncomeAmount, setEditIncomeAmount] = useState('');
@@ -328,23 +338,56 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   const selectedDate = useMemo(() => addDays(today, dayOffset), [today, dayOffset]);
   const selectedKey = toDateKey(selectedDate);
 
-  const totalIncome = useMemo(
-    () => state.incomes.reduce((acc, item) => acc + item.amount, 0),
-    [state.incomes]
-  );
-  const totalExpenseAll = useMemo(
-    () => state.expenses.reduce((acc, item) => acc + item.amount, 0),
-    [state.expenses]
-  );
-  const totalSavings = useMemo(
-    () => (state.savingsGoals ?? []).reduce((acc, g) => acc + g.saved, 0),
-    [state.savingsGoals]
-  );
-  const balance = totalIncome - totalExpenseAll;
-
   // Build Parent -> Children tree for Sabit Ödemeler
   const currentMonthKey = toMonthKey(today.getFullYear(), today.getMonth());
   const selectedMonthKey = toMonthKey(selectedDate.getFullYear(), selectedDate.getMonth());
+  const selectedMonthLabel = MONTHS_TR[selectedDate.getMonth()];
+
+  // Monthly financial summary for selectedMonthKey (never mixes old months' cumulative totals!)
+  const { monthlyIncome, monthlyExpense, monthlySavings, monthlyBalance } = useMemo(() => {
+    let incSum = 0;
+    for (let i = 0; i < state.incomes.length; i += 1) {
+      if (state.incomes[i].date.startsWith(selectedMonthKey)) {
+        incSum += state.incomes[i].amount;
+      }
+    }
+    let expSum = 0;
+    for (let i = 0; i < state.expenses.length; i += 1) {
+      if (state.expenses[i].date.startsWith(selectedMonthKey)) {
+        expSum += state.expenses[i].amount;
+      }
+    }
+    let savNet = 0;
+    let savDeducted = 0;
+    const txs = state.savingsTransactions ?? [];
+    for (let i = 0; i < txs.length; i += 1) {
+      const tx = txs[i];
+      if (tx.date.startsWith(selectedMonthKey)) {
+        savNet += tx.amount;
+        if (tx.deductFromBalance) {
+          savDeducted += tx.amount;
+        }
+      }
+    }
+    return {
+      monthlyIncome: incSum,
+      monthlyExpense: expSum,
+      monthlySavings: Math.max(0, savNet),
+      monthlyBalance: incSum - expSum - savDeducted,
+    };
+  }, [state.incomes, state.expenses, state.savingsTransactions, selectedMonthKey]);
+
+  const displayedIncomes = useMemo(
+    () =>
+      incomeHistoryScope === 'month'
+        ? state.incomes.filter((i) => i.date.startsWith(selectedMonthKey))
+        : state.incomes,
+    [state.incomes, incomeHistoryScope, selectedMonthKey]
+  );
+  const displayedIncomesTotal = useMemo(
+    () => displayedIncomes.reduce((s, i) => s + i.amount, 0),
+    [displayedIncomes]
+  );
 
   // Routine-like checkable recurring payments due on the selected day (weekly + monthly)
   const dueRecurringForDay = useMemo(
@@ -743,18 +786,21 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           </View>
         </View>
 
-        {/* TOP 1-ROW INCOME & SAVINGS BAR + COMPACT GELİR · BİRİKİM · KALAN STRIP */}
+        {/* TOP 1-ROW MONTHLY INCOME & SAVINGS BAR */}
         <IncomeBarCard
           currencySymbol={currencySymbol}
-          totalIncome={totalIncome}
-          totalSavings={totalSavings}
-          balance={balance}
+          monthLabel={selectedMonthLabel}
+          monthlyIncome={monthlyIncome}
+          monthlyExpense={monthlyExpense}
+          monthlySavings={monthlySavings}
+          monthlyBalance={monthlyBalance}
           palette={palette}
           cardShadow={cardShadow}
           fmtMoney={fmtMoney}
           onAddIncome={addIncome}
           onOpenIncomeHistory={() => {
             setEditingIncomeId(null);
+            setIncomeHistoryScope('month');
             setIncomeHistoryOpen(true);
           }}
         />
@@ -1905,7 +1951,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         >
           <View style={styles.budgetModalHeader}>
             <Text style={[styles.cardTitle, { color: palette.ink }]}>
-              Gelir Geçmişi ({state.incomes.length})
+              Gelir Geçmişi ({displayedIncomes.length})
             </Text>
             <Pressable
               onPress={() => {
@@ -1917,20 +1963,70 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               <Ionicons name="close" size={18} color={palette.muted} />
             </Pressable>
           </View>
-          <Text style={[styles.budgetModalSub, { color: palette.muted }]}>
-            Toplam {fmtMoney(totalIncome)} · Düzenlemek için kaleme dokun veya sil.
-          </Text>
+          <View style={styles.incomeScopeRow}>
+            <Pressable
+              onPress={() => setIncomeHistoryScope('month')}
+              style={[
+                styles.incomeScopePill,
+                {
+                  backgroundColor:
+                    incomeHistoryScope === 'month' ? palette.blue : palette.surfaceSoft,
+                  borderColor:
+                    incomeHistoryScope === 'month' ? palette.blue : palette.borderSoft,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.incomeScopeText,
+                  {
+                    color:
+                      incomeHistoryScope === 'month' ? '#FFFFFF' : palette.inkSecondary,
+                  },
+                ]}
+              >
+                {selectedMonthLabel}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setIncomeHistoryScope('all')}
+              style={[
+                styles.incomeScopePill,
+                {
+                  backgroundColor:
+                    incomeHistoryScope === 'all' ? palette.blue : palette.surfaceSoft,
+                  borderColor:
+                    incomeHistoryScope === 'all' ? palette.blue : palette.borderSoft,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.incomeScopeText,
+                  {
+                    color:
+                      incomeHistoryScope === 'all' ? '#FFFFFF' : palette.inkSecondary,
+                  },
+                ]}
+              >
+                Tümü ({state.incomes.length})
+              </Text>
+            </Pressable>
+            <Text style={[styles.incomeScopeTotal, { color: palette.emerald }]}>
+              {fmtMoney(displayedIncomesTotal)}
+            </Text>
+          </View>
 
-          {state.incomes.length === 0 ? (
+          {displayedIncomes.length === 0 ? (
             <View style={styles.emptyBox}>
               <Ionicons name="cash-outline" size={24} color={palette.mutedLight} />
               <Text style={[styles.emptyText, { color: palette.muted }]}>
-                Henüz gelir kaydı bulunmuyor.
+                Bu dönem için gelir kaydı bulunmuyor.
               </Text>
             </View>
           ) : (
             <View style={{ gap: 8 }}>
-              {state.incomes.map((inc) => {
+              {displayedIncomes.map((inc) => {
                 const isEditing = editingIncomeId === inc.id;
                 const incDate = parseDateKey(inc.date);
                 return (
@@ -2446,6 +2542,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
+  },
+  monthChipBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 7,
+  },
+  monthChipText: {
+    fontSize: 10.5,
+    fontFamily: FONTS.bodyBold,
+  },
+  incomeScopeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 12,
+  },
+  incomeScopePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  incomeScopeText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+  },
+  incomeScopeTotal: {
+    marginLeft: 'auto',
+    fontSize: 13.5,
+    fontFamily: FONTS.displayBold,
+    fontVariant: ['tabular-nums'],
   },
   momDeltaPill: {
     alignSelf: 'flex-start',
