@@ -1614,6 +1614,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       triggerHaptic('success');
 
       setState((prev) => {
+        const prevItem = prev.recurringPayments.find((r) => r.id === params.id);
         const ownsChildren = prev.recurringPayments.some((r) => r.parentId === params.id);
         let nextList = [...prev.recurringPayments];
         let resolvedParentId: string | undefined;
@@ -1644,26 +1645,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        let updatedList = nextList.map((r) =>
+          r.id === params.id
+            ? {
+                ...r,
+                title: cleanTitle,
+                amount: params.amount,
+                kind: cleanKind,
+                frequency: cleanFreq,
+                dayOfMonth: cleanDay,
+                dayOfWeek: cleanWeekday,
+                nthOfMonth: cleanNth,
+                totalInstallments: cleanInstallments,
+                startDate: cleanInstallments ? r.startDate ?? todayKey : undefined,
+                category: params.category,
+                parentId: ownsChildren ? undefined : resolvedParentId,
+              }
+            : r
+        );
+
+        // If moving a child out of a ₺0 parent folder left that folder empty, clean it up cleanly
+        if (prevItem?.parentId && prevItem.parentId !== resolvedParentId) {
+          const oldParent = updatedList.find((r) => r.id === prevItem.parentId);
+          const stillHasChildren = updatedList.some((r) => r.parentId === prevItem.parentId);
+          if (oldParent && oldParent.amount <= 0 && !stillHasChildren) {
+            updatedList = updatedList.filter((r) => r.id !== oldParent.id);
+          }
+        }
+
         return {
           ...prev,
-          recurringPayments: nextList.map((r) =>
-            r.id === params.id
-              ? {
-                  ...r,
-                  title: cleanTitle,
-                  amount: params.amount,
-                  kind: cleanKind,
-                  frequency: cleanFreq,
-                  dayOfMonth: cleanDay,
-                  dayOfWeek: cleanWeekday,
-                  nthOfMonth: cleanNth,
-                  totalInstallments: cleanInstallments,
-                  startDate: cleanInstallments ? r.startDate ?? todayKey : undefined,
-                  category: params.category,
-                  parentId: ownsChildren ? undefined : resolvedParentId,
-                }
-              : r
-          ),
+          recurringPayments: updatedList,
         };
       });
     },
@@ -2010,9 +2022,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? prev.expenseCategories
           : [...EXPENSE_CATEGORIES];
       if (current.length <= 1) return prev;
+      let nextCatBudgets = prev.categoryBudgets;
+      if (nextCatBudgets && id in nextCatBudgets) {
+        nextCatBudgets = { ...nextCatBudgets };
+        delete nextCatBudgets[id];
+      }
       return {
         ...prev,
         expenseCategories: current.filter((c) => c.id !== id),
+        categoryBudgets: nextCatBudgets,
         calendarVisibility: prev.calendarVisibility?.hiddenCategoryIds?.includes(id)
           ? {
               ...prev.calendarVisibility,

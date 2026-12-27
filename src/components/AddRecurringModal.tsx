@@ -196,12 +196,16 @@ function AddRecurringModalContent({
     onClose();
   };
 
+  const parsedAmount = parseMoneyInput(amountRaw);
+  const canSubmit = title.trim().length > 0 && (editingOwnsChildren || parsedAmount > 0);
+
   const handleSave = () => {
     const trimmed = title.trim();
-    const amount = parseMoneyInput(amountRaw);
+    const amount = parsedAmount;
     const dayOfMonth = Math.min(31, Math.max(1, Number(dayRaw.replace(/[^0-9]/g, '')) || 1));
     const totalInstallments = parsedInstallments > 0 ? parsedInstallments : undefined;
     if (!trimmed) return;
+    if (!editingOwnsChildren && amount <= 0) return;
 
     const payload = {
       title: trimmed,
@@ -655,10 +659,11 @@ function AddRecurringModalContent({
         )}
         <Pressable
           onPress={handleSave}
+          disabled={!canSubmit}
           style={({ pressed }) => [
             styles.submitBtn,
-            { backgroundColor: accentColor, flex: 1 },
-            pressed && styles.pressed,
+            { backgroundColor: accentColor, flex: 1, opacity: canSubmit ? 1 : 0.45 },
+            pressed && canSubmit && styles.pressed,
           ]}
         >
           <Text style={styles.submitText}>

@@ -55,7 +55,7 @@ function AddGoalModalInner({
 
   const handleSave = () => {
     const trimmed = title.trim();
-    const numTarget = Number(target.replace(/[^0-9]/g, '')) || 1;
+    const numTarget = Math.min(999_999_999, Math.max(1, Number(target.replace(/[^0-9]/g, '')) || 1));
     if (!trimmed) return;
 
     // Keep modal & keyboard open for effortless multi-goal entry

@@ -2092,14 +2092,14 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 const cat = getCategoryById(parent.category, expenseCategories);
                 const hasChildren = children.length > 0;
                 const isExpanded = Boolean(expandedParentIds[parent.id]);
-                const parentDateKey = getWeeklyOccurrenceDateKey(parent, today);
+                const parentDateKey = getWeeklyOccurrenceDateKey(parent, selectedDate);
                 const parentPaid = isRecurringPaidForPeriod(
                   parent,
-                  currentMonthKey,
+                  selectedMonthKey,
                   parentDateKey
                 );
                 const parentInstBadge = !hasChildren
-                  ? getRecurringInstallmentBadge(parent, today)
+                  ? getRecurringInstallmentBadge(parent, selectedDate)
                   : null;
                 const parentIsIncome = isRecurringIncome(parent);
 
@@ -2126,7 +2126,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       onPress={() =>
                         hasChildren
                           ? toggleExpandParent(parent.id)
-                          : handleToggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
+                          : handleToggleRecurringPaid(parent.id, selectedMonthKey, parentDateKey)
                       }
                       style={styles.fixedParentRow}
                     >
@@ -2255,7 +2255,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         {parent.amount > 0 && (
                           <Pressable
                             onPress={() =>
-                              handleToggleRecurringPaid(parent.id, currentMonthKey, parentDateKey)
+                              handleToggleRecurringPaid(parent.id, selectedMonthKey, parentDateKey)
                             }
                             style={styles.childRow}
                           >
@@ -2299,17 +2299,17 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         )}
 
                         {children.map((child) => {
-                          const childDateKey = getWeeklyOccurrenceDateKey(child, today);
+                          const childDateKey = getWeeklyOccurrenceDateKey(child, selectedDate);
                           const childPaid = isRecurringPaidForPeriod(
                             child,
-                            currentMonthKey,
+                            selectedMonthKey,
                             childDateKey
                           );
                           return (
                             <Pressable
                               key={child.id}
                               onPress={() =>
-                                handleToggleRecurringPaid(child.id, currentMonthKey, childDateKey)
+                                handleToggleRecurringPaid(child.id, selectedMonthKey, childDateKey)
                               }
                               style={styles.childRow}
                             >

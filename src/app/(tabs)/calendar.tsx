@@ -1033,7 +1033,9 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
               </Text>
               {dayVisibleHabits.length === 0 ? (
                 <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
-                  Henüz zincir veya alışkanlık eklenmedi.
+                  {hiddenHabitDayCount > 0
+                    ? 'Bu güne ait tüm alışkanlıklar takvim filtresinden gizlendi.'
+                    : 'Henüz zincir veya alışkanlık eklenmedi.'}
                 </Text>
               ) : (
                 dayVisibleHabits.map((h) => {
