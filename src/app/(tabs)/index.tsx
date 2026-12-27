@@ -10,12 +10,15 @@ import React, {
 } from 'react';
 import {
   Animated,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import * as Haptics from 'expo-haptics';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -75,6 +78,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   store: AppContextValue;
 }) {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
   const {
     state,
     palette,
@@ -289,6 +293,56 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     [stepChainPeriod]
   );
 
+  const stepChainMode = useCallback((dir: -1 | 1) => {
+    const order: ChainViewMode[] = ['weekly', 'monthly', 'yearly'];
+    setChainMode((prev) => {
+      const idx = order.indexOf(prev);
+      const nextIdx = Math.max(0, Math.min(order.length - 1, idx + dir));
+      if (nextIdx === idx) return prev;
+      const next = order[nextIdx];
+      if (Platform.OS !== 'web') {
+        Haptics.selectionAsync().catch(() => {});
+      }
+      pendingModePullRef.current = { dir, mode: next };
+      return next;
+    });
+  }, []);
+
+  // Scoped swipe inside the chain visualization card:
+  // - Interior swipe cycles Haftalık <-> Aylık <-> Yıllık without moving the outer PagerView
+  // - Screen-edge swipe (within 32px of right/left edge) passes directly to PagerView to switch tabs!
+  const chainViewportGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-18, 18])
+        .onTouchesDown((e, manager) => {
+          'worklet';
+          const touch = e.allTouches[0];
+          if (touch) {
+            const x = touch.absoluteX;
+            if (x <= 32 || x >= screenWidth - 32) {
+              manager.fail();
+              return;
+            }
+          }
+          runOnJS(lockTabPagerDuringVerticalScroll)();
+        })
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationX < -28 || e.velocityX < -320) {
+            runOnJS(stepChainMode)(1);
+          } else if (e.translationX > 28 || e.velocityX > 320) {
+            runOnJS(stepChainMode)(-1);
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          runOnJS(unlockTabPagerAfterVerticalScroll)();
+        }),
+    [screenWidth, stepChainMode]
+  );
+
   // Native RNGH swipe ONLY on the Day nav bar (< Önceki | Bugün | Sonraki >); rest of screen swipes tabs via PagerView
   const dayNavGesture = useMemo(
     () =>
@@ -423,6 +477,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
             style={styles.modeTabsWrap}
           />
 
+          <GestureDetector gesture={chainViewportGesture}>
           <View style={styles.chainViewport}>
             <Animated.View
               renderToHardwareTextureAndroid
@@ -480,6 +535,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
               )}
             </Animated.View>
           </View>
+          </GestureDetector>
         </View>
 
         {/* FULL-WIDTH PREV / NEXT CHAIN PERIOD NAVIGATION BAR (One-Handed UX + native scoped swipe) */}

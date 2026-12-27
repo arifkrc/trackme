@@ -52,6 +52,7 @@ import {
   formatCurrency,
   formatDayMonthTR,
   getTodayDate,
+  getWeekOfYear,
   MONTHS_TR,
   parseDateKey,
   toDateKey,
@@ -481,7 +482,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       .sort((a, b) => b.total - a.total);
   }, [scopedExpenses, scopedTotal]);
 
-  const weekOfMonth = Math.ceil(selectedDate.getDate() / 7);
+  const weekOfYear = getWeekOfYear(selectedDate);
   const weeksInSelectedMonth = Math.ceil(
     new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0).getDate() / 7
   );
@@ -489,12 +490,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   const periodSubtitle =
     period === 'day'
       ? dayOffset === 0
-        ? `Bugün · ${formatDayMonthTR(selectedDate)} · ${weekOfMonth}. Hafta`
+        ? `Bugün · ${formatDayMonthTR(selectedDate)} · ${weekOfYear}. Hafta`
         : dayOffset === -1
-        ? `Dün · ${formatDayMonthTR(selectedDate)} · ${weekOfMonth}. Hafta`
-        : `${formatDayMonthTR(selectedDate)} · ${weekOfMonth}. Hafta`
+        ? `Dün · ${formatDayMonthTR(selectedDate)} · ${weekOfYear}. Hafta`
+        : `${formatDayMonthTR(selectedDate)} · ${weekOfYear}. Hafta`
       : period === 'week'
-      ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta (${formatDayMonthTR(weekDays[0].date)} – ${formatDayMonthTR(weekDays[6].date)})`
+      ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfYear}. Hafta (${formatDayMonthTR(weekDays[0].date)} – ${formatDayMonthTR(weekDays[6].date)})`
       : `${MONTHS_TR[selectedDate.getMonth()]} ${selectedDate.getFullYear()} · ${weeksInSelectedMonth} Hafta`;
 
   const maxWeekBar = Math.max(1, ...weekDays.map((d) => d.total));
@@ -870,9 +871,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             <View style={{ flex: 1 }}>
               <Text style={[styles.metricCaption, { color: palette.muted }]}>
                 {period === 'day'
-                  ? `Günlük Harcama · ${MONTHS_TR[selectedDate.getMonth()]} ${weekOfMonth}. Hafta`
+                  ? `Günlük Harcama · ${MONTHS_TR[selectedDate.getMonth()]} ${weekOfYear}. Hafta`
                   : period === 'week'
-                  ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta Toplamı`
+                  ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfYear}. Hafta Toplamı`
                   : `${MONTHS_TR[selectedDate.getMonth()]} Aylık Toplam`}
               </Text>
               <Text style={[styles.metricHero, { color: palette.ink }]}>
@@ -1005,7 +1006,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               {period === 'day'
                 ? formatDayMonthTR(selectedDate)
                 : period === 'week'
-                ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta`
+                ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfYear}. Hafta`
                 : `${MONTHS_TR[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`}
             </Text>
           </Pressable>
