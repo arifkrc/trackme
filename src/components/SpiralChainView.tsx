@@ -32,7 +32,9 @@ interface SpiralChainViewProps {
   completions: Record<string, string[]>;
   habits: HabitItem[];
   selectedDateKey: string;
+  todayKey?: string;
   installedAt?: string;
+  freezeDates?: string[];
   score: number;
   centerLabel: string;
   onSelectDateKey: (dateKey: string) => void;
@@ -70,6 +72,7 @@ interface ChainNode {
   isFuture: boolean;
   isToday: boolean;
   isDone: boolean;
+  isFrozen?: boolean;
   isMissed: boolean;
   isGhostEdge?: boolean;
   breakOffsetX: number;
@@ -317,6 +320,9 @@ const ChainStaticLayer = React.memo(function ChainStaticLayer({
           if (item.isDone) {
             strokeColor = palette.emerald;
             fillColor = palette.emeraldSoft;
+          } else if (item.isFrozen) {
+            strokeColor = '#06B6D4';
+            fillColor = isDark ? 'rgba(6, 182, 212, 0.22)' : 'rgba(6, 182, 212, 0.14)';
           } else if (isPartial) {
             strokeColor = palette.blue;
             fillColor = palette.blueSoft;
@@ -480,7 +486,9 @@ function SpiralChainViewInner({
   completions,
   habits,
   selectedDateKey,
+  todayKey: todayKeyProp,
   installedAt,
+  freezeDates,
   score,
   centerLabel,
   onSelectDateKey,
@@ -499,10 +507,11 @@ function SpiralChainViewInner({
   }, [anchorDate]);
 
   const { nodes, linkW, linkH, strokeW, pinW, pinH } = useMemo(() => {
-    const today = getTodayDate();
-    const todayKey = toDateKey(today);
+    const todayKey = todayKeyProp ?? toDateKey(getTodayDate());
+    const freezeSet = new Set(freezeDates ?? []);
+    const freezeSig = freezeDates && freezeDates.length > 0 ? freezeDates.join(',') : '';
     const cacheMap = getCachedNodesMap(completions, habits);
-    const installSuffix = installedAt ?? '';
+    const installSuffix = `${installedAt ?? ''}|${freezeSig}`;
     const cacheKey =
       mode === 'weekly'
         ? `w_${weekMondayKey}_${todayKey}_${installSuffix}`
@@ -548,6 +557,7 @@ function SpiralChainViewInner({
         const isFuture = key > todayKey;
         const ratio = isFuture ? 0 : getCompletionRatio(key, completions, habits, 'all');
         const isPreInstall = Boolean(installedAt && key < installedAt && ratio === 0);
+        const isFrozen = !isFuture && freezeSet.has(key);
         const pt = WEEKLY_GEO[i];
 
         items.push({
@@ -561,7 +571,8 @@ function SpiralChainViewInner({
           isFuture: isFuture || isPreInstall,
           isToday: key === todayKey,
           isDone: !isFuture && ratio >= 0.75,
-          isMissed: !isFuture && !isPreInstall && key !== todayKey && ratio === 0,
+          isFrozen,
+          isMissed: !isFuture && !isPreInstall && !isFrozen && key !== todayKey && ratio === 0,
           breakOffsetX: pt.breakOffsetX,
           breakOffsetY: pt.breakOffsetY,
         });
@@ -633,6 +644,7 @@ function SpiralChainViewInner({
         const isFuture = key > todayKey;
         const ratio = isFuture ? 0 : getCompletionRatio(key, completions, habits, 'all');
         const isPreInstall = Boolean(installedAt && key < installedAt && ratio === 0);
+        const isFrozen = !isFuture && freezeSet.has(key);
         const pt = geo.points[i];
 
         items.push({
@@ -643,7 +655,8 @@ function SpiralChainViewInner({
           isFuture: isFuture || isPreInstall,
           isToday: key === todayKey,
           isDone: !isFuture && ratio >= 0.75,
-          isMissed: !isFuture && !isPreInstall && key !== todayKey && ratio === 0,
+          isFrozen,
+          isMissed: !isFuture && !isPreInstall && !isFrozen && key !== todayKey && ratio === 0,
         });
       }
 
@@ -782,7 +795,7 @@ function SpiralChainViewInner({
       pinW: geo.pinW,
       pinH: geo.pinH,
     };
-  }, [mode, weekMondayKey, anchorYear, anchorMonth, completions, habits, installedAt]);
+  }, [mode, weekMondayKey, anchorYear, anchorMonth, completions, habits, installedAt, todayKeyProp, freezeDates]);
 
   const snappedTemplate = useMemo(
     () => buildSnappedLinkPaths(linkW, linkH),

@@ -324,7 +324,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 type AppActionsValue = Omit<
   AppContextValue,
-  'state' | 'palette' | 'isHydrated' | 'lastAddedId' | 'setThemeMode' | 'toggleThemeMode'
+  'state' | 'palette' | 'isHydrated' | 'todayKey' | 'lastAddedId' | 'setThemeMode' | 'toggleThemeMode'
 >;
 
 const AppActionsContext = createContext<AppActionsValue | null>(null);
@@ -333,12 +333,15 @@ export interface AppContextValue {
   state: AppPersistedState;
   palette: ThemePalette;
   isHydrated: boolean;
+  /** Reactive YYYY-MM-DD key that refreshes automatically after midnight when app resumes */
+  todayKey: string;
   lastAddedId: string | null;
   setThemeMode: (mode: ThemeMode) => void;
   toggleThemeMode: () => void;
   setCurrency: (currency: CurrencyCode) => void;
   toggleHabitCompletion: (dateKey: string, habitId: string) => void;
   toggleRoutineStep: (dateKey: string, habitId: string, stepIndex: number) => void;
+  toggleFreezeDate: (dateKey: string) => { ok: boolean; reason?: string };
   addHabit: (params: {
     title: string;
     type: HabitType;
@@ -363,6 +366,7 @@ export interface AppContextValue {
   resetGoalsByPeriod: (period: GoalPeriod) => void;
   deleteGoal: (goalId: string) => void;
   addIncome: (params: { amount: number; title: string; date?: string }) => void;
+  updateIncome: (params: { id: string; title: string; amount: number }) => void;
   deleteIncome: (incomeId: string) => void;
   addExpense: (params: {
     amount: number;
@@ -423,6 +427,7 @@ export interface AppContextValue {
   deleteReminder: (reminderId: string) => void;
   setNotificationSound: (sound: NotificationSoundId, target?: ReminderTarget) => void;
   setUserName: (userName: string) => void;
+  markBackupExported: () => void;
   importBackupState: (incoming: Partial<AppPersistedState>) => Promise<void>;
   resetWithFreshUser: (userName: string) => Promise<void>;
   resetDemoData: () => Promise<void>;
@@ -433,6 +438,7 @@ export interface AppStoreSnapshot {
   state: AppPersistedState;
   palette: ThemePalette;
   isHydrated: boolean;
+  todayKey: string;
   lastAddedId: string | null;
 }
 
@@ -451,6 +457,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     createEmptyState('', 'dark', 'TRY')
   );
   const [isHydrated, setIsHydrated] = useState(false);
+  const [todayKey, setTodayKey] = useState<string>(() => toDateKey(getTodayDate()));
   const [lastAddedId, setLastAddedId] = useState<string | null>(null);
   const lastAddedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeModal, setActiveModalRaw] = useState<ActiveModalType>('none');
@@ -758,6 +765,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.reminders !== s.reminders ||
       prevCore.notificationSound !== s.notificationSound ||
       prevCore.paymentNotificationSound !== s.paymentNotificationSound ||
+      prevCore.freezeDates !== s.freezeDates ||
+      prevCore.lastBackupAt !== s.lastBackupAt ||
       prevCore.themeMode !== s.themeMode ||
       prevCore.currency !== s.currency;
 
@@ -875,16 +884,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [state, isHydrated, flushDirtyStorage]);
 
-  // Flush any pending dirty state immediately when app moves to background/inactive
+  // Flush dirty state on background & auto-refresh todayKey when returning after midnight!
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         flushDirtyStorage();
+      } else if (nextState === 'active') {
+        const freshKey = toDateKey(getTodayDate());
+        setTodayKey((prev) => (prev === freshKey ? prev : freshKey));
       }
     });
     return () => sub.remove();
   }, [flushDirtyStorage]);
+
+  const toggleFreezeDate = useCallback(
+    (dateKey: string): { ok: boolean; reason?: string } => {
+      const current = stateRef.current.freezeDates ?? [];
+      const exists = current.includes(dateKey);
+      if (exists) {
+        triggerHaptic('light');
+        setState((prev) => ({
+          ...prev,
+          freezeDates: (prev.freezeDates ?? []).filter((d) => d !== dateKey),
+        }));
+        return { ok: true };
+      }
+
+      const monthPrefix = dateKey.slice(0, 7);
+      const usedThisMonth = current.filter((d) => d.startsWith(monthPrefix)).length;
+      if (usedThisMonth >= 2) {
+        triggerHaptic('medium');
+        return {
+          ok: false,
+          reason: 'Bu ay için 2 mola hakkının tamamını kullandın.',
+        };
+      }
+
+      triggerHaptic('success');
+      setState((prev) => {
+        const prevList = prev.freezeDates ?? [];
+        if (prevList.includes(dateKey)) return prev;
+        return {
+          ...prev,
+          freezeDates: [...prevList, dateKey],
+        };
+      });
+      return { ok: true };
+    },
+    []
+  );
 
   const toggleHabitCompletion = useCallback((dateKey: string, habitId: string) => {
     const wasDoneNow = (stateRef.current.completions[dateKey] ?? []).includes(habitId);
@@ -1227,6 +1276,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ],
     }));
   }, []);
+
+  const updateIncome = useCallback(
+    (params: { id: string; title: string; amount: number }) => {
+      const cleanTitle = params.title.trim();
+      if (!cleanTitle || !params.amount || params.amount <= 0) return;
+      triggerHaptic('light');
+      setState((prev) => ({
+        ...prev,
+        incomes: prev.incomes.map((inc) =>
+          inc.id === params.id
+            ? { ...inc, title: cleanTitle, amount: params.amount }
+            : inc
+        ),
+      }));
+    },
+    []
+  );
 
   const deleteIncome = useCallback((incomeId: string) => {
     triggerHaptic('light');
@@ -1934,10 +2000,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         paymentGroups: Array.isArray(incoming.paymentGroups)
           ? incoming.paymentGroups
           : prev.paymentGroups,
+        expenseCategories:
+          Array.isArray(incoming.expenseCategories) && incoming.expenseCategories.length > 0
+            ? incoming.expenseCategories
+            : prev.expenseCategories,
+        monthlyBudget:
+          typeof incoming.monthlyBudget === 'number'
+            ? incoming.monthlyBudget
+            : prev.monthlyBudget,
+        categoryBudgets:
+          incoming.categoryBudgets && typeof incoming.categoryBudgets === 'object'
+            ? incoming.categoryBudgets
+            : prev.categoryBudgets,
         savingsGoals: Array.isArray(incoming.savingsGoals)
           ? incoming.savingsGoals
           : prev.savingsGoals ?? [],
+        freezeDates: Array.isArray(incoming.freezeDates)
+          ? incoming.freezeDates
+          : prev.freezeDates ?? [],
         reminders: Array.isArray(incoming.reminders) ? incoming.reminders : prev.reminders,
+        notificationSound: incoming.notificationSound ?? prev.notificationSound,
+        paymentNotificationSound:
+          incoming.paymentNotificationSound ?? prev.paymentNotificationSound,
+        lastBackupAt: incoming.lastBackupAt ?? prev.lastBackupAt,
         hasCompletedOnboarding: true,
         installedAt: incoming.installedAt ?? prev.installedAt ?? toDateKey(getTodayDate()),
         userName: incoming.userName?.trim() || prev.userName || 'Kullanıcı',
@@ -1978,6 +2063,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState(seed);
   }, []);
 
+  const markBackupExported = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      lastBackupAt: toDateKey(getTodayDate()),
+    }));
+  }, []);
+
   const setUserName = useCallback((userName: string) => {
     const cleaned = userName.trim().slice(0, 28);
     if (!cleaned) return;
@@ -2014,12 +2106,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       state,
       palette,
       isHydrated,
+      todayKey,
       lastAddedId,
       setThemeMode,
       toggleThemeMode,
       setCurrency,
       toggleHabitCompletion,
       toggleRoutineStep,
+      toggleFreezeDate,
       addHabit,
       updateHabit,
       deleteHabit,
@@ -2029,6 +2123,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetGoalsByPeriod,
       deleteGoal,
       addIncome,
+      updateIncome,
       deleteIncome,
       addExpense,
       updateExpense,
@@ -2053,6 +2148,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       setNotificationSound,
       setUserName,
+      markBackupExported,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2062,12 +2158,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       state,
       palette,
       isHydrated,
+      todayKey,
       lastAddedId,
       setThemeMode,
       toggleThemeMode,
       setCurrency,
       toggleHabitCompletion,
       toggleRoutineStep,
+      toggleFreezeDate,
       addHabit,
       updateHabit,
       deleteHabit,
@@ -2077,6 +2175,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetGoalsByPeriod,
       deleteGoal,
       addIncome,
+      updateIncome,
       deleteIncome,
       addExpense,
       updateExpense,
@@ -2101,6 +2200,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       setNotificationSound,
       setUserName,
+      markBackupExported,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2113,6 +2213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCurrency,
       toggleHabitCompletion,
       toggleRoutineStep,
+      toggleFreezeDate,
       addHabit,
       updateHabit,
       deleteHabit,
@@ -2122,6 +2223,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetGoalsByPeriod,
       deleteGoal,
       addIncome,
+      updateIncome,
       deleteIncome,
       addExpense,
       updateExpense,
@@ -2146,6 +2248,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       setNotificationSound,
       setUserName,
+      markBackupExported,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2155,6 +2258,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCurrency,
       toggleHabitCompletion,
       toggleRoutineStep,
+      toggleFreezeDate,
       addHabit,
       updateHabit,
       deleteHabit,
@@ -2164,6 +2268,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetGoalsByPeriod,
       deleteGoal,
       addIncome,
+      updateIncome,
       deleteIncome,
       addExpense,
       updateExpense,
@@ -2188,6 +2293,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       setNotificationSound,
       setUserName,
+      markBackupExported,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2200,6 +2306,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     state,
     palette,
     isHydrated,
+    todayKey,
     lastAddedId,
   });
   const listenersRef = useRef<Set<() => void>>(new Set());
@@ -2218,9 +2325,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Sync snapshot & notify selector subscribers after commit
   useEffect(() => {
-    snapshotRef.current = { state, palette, isHydrated, lastAddedId };
+    snapshotRef.current = { state, palette, isHydrated, todayKey, lastAddedId };
     listenersRef.current.forEach((l) => l());
-  }, [state, palette, isHydrated, lastAddedId]);
+  }, [state, palette, isHydrated, todayKey, lastAddedId]);
 
   return (
     <StoreBridgeContext.Provider value={storeBridge}>

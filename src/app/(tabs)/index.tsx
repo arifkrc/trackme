@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import {
-  Animated,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -22,7 +22,13 @@ import * as Haptics from 'expo-haptics';
 import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { runOnJS } from 'react-native-reanimated';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -44,7 +50,6 @@ import {
   DAYS_SHORT_TR,
   diffDays,
   formatDayMonthTR,
-  getTodayDate,
   getWeekOfYear,
   MONTHS_TR,
   parseDateKey,
@@ -55,7 +60,7 @@ import {
   unlockTabPagerAfterVerticalScroll,
 } from '@/utils/pagerLock';
 import { getHabitsForDate } from '@/utils/habitVisibility';
-import { APPLE_EASE } from '@/utils/softMotion';
+const CHAIN_APPLE_EASE = ReanimatedEasing.bezier(0.22, 1, 0.36, 1);
 
 const MODE_ORDER: Record<ChainViewMode, number> = { weekly: 0, monthly: 1, yearly: 2 };
 const GOAL_ORDER: Record<GoalPeriod, number> = { weekly: 0, monthly: 1, yearly: 2 };
@@ -82,9 +87,11 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const {
     state,
     palette,
+    todayKey: storeTodayKey,
     lastAddedId,
     toggleHabitCompletion,
     toggleRoutineStep,
+    toggleFreezeDate,
     incrementGoal,
     resetGoal,
     resetGoalsByPeriod,
@@ -108,66 +115,47 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     };
   }, []);
 
-  // Directional native-driver animations for Day Swipe and Chain Pull/Tug
-  const [daySlideX] = useState(() => new Animated.Value(0));
-  const [dayOpacity] = useState(() => new Animated.Value(1));
-  const [chainPullX] = useState(() => new Animated.Value(0));
-  const [chainPullScale] = useState(() => new Animated.Value(1));
-  const [chainPullOpacity] = useState(() => new Animated.Value(1));
+  // 100% UI-thread Reanimated v4 transitions for Day Swipe and Chain Pull/Tug
+  const daySlideX = useSharedValue(0);
+  const dayOpacity = useSharedValue(1);
+  const chainPullX = useSharedValue(0);
+  const chainPullScale = useSharedValue(1);
+  const chainPullOpacity = useSharedValue(1);
+
+  const daySlideStyle = useAnimatedStyle(() => ({
+    opacity: dayOpacity.value,
+    transform: [{ translateX: daySlideX.value }],
+  }));
+
+  const chainPullStyle = useAnimatedStyle(() => ({
+    width: '100%',
+    opacity: chainPullOpacity.value,
+    transform: [
+      { translateX: chainPullX.value },
+      { scale: chainPullScale.value },
+    ],
+  }));
 
   const triggerDaySlide = useCallback(
     (dir: -1 | 1) => {
-      daySlideX.stopAnimation();
-      dayOpacity.stopAnimation();
-      daySlideX.setValue(dir * 42);
-      dayOpacity.setValue(0.22);
-      Animated.parallel([
-        Animated.timing(daySlideX, {
-          toValue: 0,
-          duration: 270,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(dayOpacity, {
-          toValue: 1,
-          duration: 220,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      daySlideX.set(dir * 42);
+      dayOpacity.set(0.22);
+      daySlideX.set(withTiming(0, { duration: 260, easing: CHAIN_APPLE_EASE }));
+      dayOpacity.set(withTiming(1, { duration: 210 }));
     },
     [daySlideX, dayOpacity]
   );
 
   const triggerChainPull = useCallback(
     (dir: -1 | 1, modeForPull: ChainViewMode) => {
-      chainPullX.stopAnimation();
-      chainPullScale.stopAnimation();
-      chainPullOpacity.stopAnimation();
-
       const isSpiral = modeForPull !== 'weekly';
-      chainPullX.setValue(dir * (isSpiral ? 32 : 54));
-      chainPullScale.setValue(isSpiral ? 0.975 : 0.988);
-      chainPullOpacity.setValue(0.35);
+      chainPullX.set(dir * (isSpiral ? 32 : 54));
+      chainPullScale.set(isSpiral ? 0.975 : 0.988);
+      chainPullOpacity.set(0.35);
 
-      Animated.parallel([
-        Animated.timing(chainPullX, {
-          toValue: 0,
-          duration: 240,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(chainPullScale, {
-          toValue: 1,
-          duration: 240,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(chainPullOpacity, {
-          toValue: 1,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      chainPullX.set(withTiming(0, { duration: 240, easing: CHAIN_APPLE_EASE }));
+      chainPullScale.set(withTiming(1, { duration: 240, easing: CHAIN_APPLE_EASE }));
+      chainPullOpacity.set(withTiming(1, { duration: 200 }));
     },
     [chainPullX, chainPullScale, chainPullOpacity]
   );
@@ -191,7 +179,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
       return 0;
     });
   }, [triggerDaySlide, triggerChainPull, chainMode]);
-  const today = useMemo(() => getTodayDate(), []);
+  const today = useMemo(() => parseDateKey(storeTodayKey), [storeTodayKey]);
   const selectedDate = useMemo(
     () => addDays(today, selectedDayOffset),
     [today, selectedDayOffset]
@@ -200,6 +188,22 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const prevDate = useMemo(() => addDays(selectedDate, -1), [selectedDate]);
   const nextDate = useMemo(() => addDays(selectedDate, 1), [selectedDate]);
   const isFutureDay = selectedDayOffset > 0;
+
+  const isSelectedFrozen = Boolean(state.freezeDates?.includes(selectedKey));
+  const selectedMonthPrefix = selectedKey.slice(0, 7);
+  const usedFreezesInMonth = useMemo(
+    () =>
+      (state.freezeDates ?? []).filter((d) => d.startsWith(selectedMonthPrefix)).length,
+    [state.freezeDates, selectedMonthPrefix]
+  );
+  const remainingFreezesInMonth = Math.max(0, 2 - usedFreezesInMonth);
+
+  const handleToggleFreeze = useCallback(() => {
+    const res = toggleFreezeDate(selectedKey);
+    if (!res.ok && res.reason) {
+      Alert.alert('Mola Hakkı', res.reason);
+    }
+  }, [toggleFreezeDate, selectedKey]);
 
   const deferredCompletions = useDeferredValue(state.completions);
   const deferredHabits = useDeferredValue(state.habits);
@@ -220,9 +224,10 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
         deferredCompletions,
         deferredHabits,
         'all',
-        state.installedAt
+        state.installedAt,
+        state.freezeDates
       ),
-    [deferredCompletions, deferredHabits, state.installedAt]
+    [deferredCompletions, deferredHabits, state.installedAt, state.freezeDates]
   );
 
   const { todoHabits, doneHabits } = useMemo(
@@ -233,7 +238,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const visibleTotalCount = todoHabits.length + doneHabits.length;
 
-  const weekOfMonth = Math.ceil(selectedDate.getDate() / 7);
+  const weekOfYear = getWeekOfYear(selectedDate);
   const dayTitle =
     selectedDayOffset === 0
       ? 'Bugün'
@@ -245,7 +250,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
 
   const chainNavCenterLabel =
     chainMode === 'weekly'
-      ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfMonth}. Hafta`
+      ? `${MONTHS_TR[selectedDate.getMonth()]} · ${weekOfYear}. Hafta`
       : chainMode === 'monthly'
       ? `${MONTHS_TR[selectedDate.getMonth()]} ${selectedDate.getFullYear()}`
       : `${selectedDate.getFullYear()}`;
@@ -479,16 +484,9 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
 
           <GestureDetector gesture={chainViewportGesture}>
           <View style={styles.chainViewport}>
-            <Animated.View
+            <Reanimated.View
               renderToHardwareTextureAndroid
-              style={{
-                width: '100%',
-                opacity: chainPullOpacity,
-                transform: [
-                  { translateX: chainPullX },
-                  { scale: chainPullScale },
-                ],
-              }}
+              style={chainPullStyle}
             >
               <View style={chainMode !== 'weekly' && styles.hiddenChain}>
                 <SpiralChainView
@@ -497,9 +495,11 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                   completions={deferredCompletions}
                   habits={deferredHabits}
                   selectedDateKey={selectedKey}
+                  todayKey={storeTodayKey}
                   installedAt={state.installedAt}
+                  freezeDates={state.freezeDates}
                   score={stats.score}
-                  centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${weekOfMonth}.H`}
+                  centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${weekOfYear}.H`}
                   onSelectDateKey={handleSelectSpiralDate}
                 />
               </View>
@@ -511,7 +511,9 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                     completions={deferredCompletions}
                     habits={deferredHabits}
                     selectedDateKey={selectedKey}
+                    todayKey={storeTodayKey}
                     installedAt={state.installedAt}
+                    freezeDates={state.freezeDates}
                     score={stats.score}
                     centerLabel={`${MONTHS_TR[selectedDate.getMonth()].toUpperCase()} ${selectedDate.getFullYear()}`}
                     onSelectDateKey={handleSelectSpiralDate}
@@ -526,14 +528,16 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                     completions={deferredCompletions}
                     habits={deferredHabits}
                     selectedDateKey={selectedKey}
+                    todayKey={storeTodayKey}
                     installedAt={state.installedAt}
+                    freezeDates={state.freezeDates}
                     score={stats.score}
                     centerLabel={`${selectedDate.getFullYear()} ZİNCİRİM`}
                     onSelectDateKey={handleSelectSpiralDate}
                   />
                 </View>
               )}
-            </Animated.View>
+            </Reanimated.View>
           </View>
           </GestureDetector>
         </View>
@@ -664,23 +668,53 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
             </View>
           </GestureDetector>
 
-          {selectedDayOffset !== 0 && (
-            <Pressable
-              onPress={jumpToToday}
-              style={[styles.todayChip, { backgroundColor: palette.blueSoft }]}
-            >
-              <Text style={[styles.todayChipText, { color: palette.blue }]}>Bugüne Dön</Text>
-            </Pressable>
-          )}
+          <View style={styles.dayActionChipsRow}>
+            {selectedDayOffset !== 0 && (
+              <Pressable
+                onPress={jumpToToday}
+                style={[styles.todayChip, { backgroundColor: palette.blueSoft }]}
+              >
+                <Text style={[styles.todayChipText, { color: palette.blue }]}>Bugüne Dön</Text>
+              </Pressable>
+            )}
+            {!isFutureDay && (isSelectedFrozen || (visibleTotalCount > 0 && todoHabits.length > 0)) && (
+              <Pressable
+                onPress={handleToggleFreeze}
+                style={({ pressed }) => [
+                  styles.freezeChip,
+                  {
+                    backgroundColor: isSelectedFrozen
+                      ? 'rgba(6, 182, 212, 0.16)'
+                      : palette.surfaceSoft,
+                    borderColor: isSelectedFrozen
+                      ? '#06B6D4'
+                      : palette.borderSoft,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  name="snow-outline"
+                  size={12}
+                  color={isSelectedFrozen ? '#0891B2' : palette.muted}
+                />
+                <Text
+                  style={[
+                    styles.freezeChipText,
+                    { color: isSelectedFrozen ? '#0891B2' : palette.inkSecondary },
+                  ]}
+                >
+                  {isSelectedFrozen
+                    ? 'Mola Günü Aktif'
+                    : `Mola (${remainingFreezesInMonth}/2)`}
+                </Text>
+              </Pressable>
+            )}
+          </View>
 
           {/* Directional sliding container for Yapılacaklar & Yapılanlar */}
           <View style={styles.slideViewport}>
-            <Animated.View
-              style={{
-                opacity: dayOpacity,
-                transform: [{ translateX: daySlideX }],
-              }}
-            >
+            <Reanimated.View style={daySlideStyle}>
               {/* Yapılacaklar */}
               <View style={styles.sectionHeaderRow}>
                 <Text style={[styles.sectionLabel, { color: palette.muted }]}>
@@ -732,7 +766,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
                   {doneHabits.map((h) => renderHabitRow(h, true))}
                 </View>
               )}
-            </Animated.View>
+            </Reanimated.View>
           </View>
         </View>
 
@@ -774,28 +808,20 @@ const GoalsCard = React.memo(function GoalsCard({
   onAddGoal,
 }: GoalsCardProps) {
   const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('weekly');
-  const [goalSlideX] = useState(() => new Animated.Value(0));
-  const [goalOpacity] = useState(() => new Animated.Value(1));
+  const goalSlideX = useSharedValue(0);
+  const goalOpacity = useSharedValue(1);
+
+  const goalSlideStyle = useAnimatedStyle(() => ({
+    opacity: goalOpacity.value,
+    transform: [{ translateX: goalSlideX.value }],
+  }));
 
   const triggerGoalSlide = useCallback(
     (dir: -1 | 1) => {
-      goalSlideX.stopAnimation();
-      goalOpacity.stopAnimation();
-      goalSlideX.setValue(dir * 36);
-      goalOpacity.setValue(0.18);
-      Animated.parallel([
-        Animated.timing(goalSlideX, {
-          toValue: 0,
-          duration: 260,
-          easing: APPLE_EASE,
-          useNativeDriver: true,
-        }),
-        Animated.timing(goalOpacity, {
-          toValue: 1,
-          duration: 210,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      goalSlideX.set(dir * 36);
+      goalOpacity.set(0.18);
+      goalSlideX.set(withTiming(0, { duration: 250, easing: CHAIN_APPLE_EASE }));
+      goalOpacity.set(withTiming(1, { duration: 200 }));
     },
     [goalSlideX, goalOpacity]
   );
@@ -849,12 +875,7 @@ const GoalsCard = React.memo(function GoalsCard({
       />
 
       <View style={styles.slideViewport}>
-        <Animated.View
-          style={{
-            opacity: goalOpacity,
-            transform: [{ translateX: goalSlideX }],
-          }}
-        >
+        <Reanimated.View style={goalSlideStyle}>
           {filteredGoals.length === 0 ? (
             <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
               Bu dönem için henüz hedef eklenmedi.
@@ -940,7 +961,7 @@ const GoalsCard = React.memo(function GoalsCard({
               })}
             </View>
           )}
-        </Animated.View>
+        </Reanimated.View>
       </View>
     </View>
   );
@@ -1346,5 +1367,27 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: 99,
+  },
+  dayActionChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  freezeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  freezeChipText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyBold,
   },
 });

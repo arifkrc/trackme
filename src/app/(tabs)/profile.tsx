@@ -42,7 +42,7 @@ import {
 } from '@/utils/pagerLock';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
 import { computeChainStats } from '@/utils/chainStats';
-import { formatCurrency, getTodayDate } from '@/utils/dates';
+import { diffDays, formatCurrency, parseDateKey } from '@/utils/dates';
 import { getRecurringMonthlyEstimate, isRecurringIncome } from '@/utils/recurring';
 import {
   playNotificationSoundPreview,
@@ -99,6 +99,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const {
     state,
     palette,
+    todayKey: storeTodayKey,
     lastAddedId,
     toggleThemeMode,
     setCurrency,
@@ -116,6 +117,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     deleteReminder,
     setNotificationSound,
     setUserName,
+    markBackupExported,
     importBackupState,
     resetWithFreshUser,
   } = store;
@@ -212,12 +214,13 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const handleExportBackup = useCallback(async () => {
     const res = await exportBackupJson(state);
     if (res.ok) {
+      markBackupExported();
       setBackupFeedback('Yedek hazır');
       setTimeout(() => setBackupFeedback(null), 2200);
     } else if (res.error) {
       Alert.alert('Yedekleme Hatası', res.error);
     }
-  }, [state]);
+  }, [state, markBackupExported]);
 
   const handleImportBackup = useCallback(async () => {
     const res = await pickAndParseBackupJson();
@@ -270,10 +273,27 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   );
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
-  const today = useMemo(() => getTodayDate(), []);
+  const today = useMemo(() => parseDateKey(storeTodayKey), [storeTodayKey]);
+  const backupAgeInfo = useMemo(() => {
+    if (!state.lastBackupAt) {
+      return { label: 'Henüz yedek alınmadı', stale: false };
+    }
+    const days = Math.max(0, diffDays(today, parseDateKey(state.lastBackupAt)));
+    if (days === 0) return { label: 'Son yedek: Bugün', stale: false };
+    if (days === 1) return { label: 'Son yedek: Dün', stale: false };
+    return { label: `Son yedek: ${days} gün önce`, stale: days >= 30 };
+  }, [state.lastBackupAt, today]);
+
   const stats = useMemo(
-    () => computeChainStats(state.completions, state.habits, 'all', state.installedAt),
-    [state.completions, state.habits, state.installedAt]
+    () =>
+      computeChainStats(
+        state.completions,
+        state.habits,
+        'all',
+        state.installedAt,
+        state.freezeDates
+      ),
+    [state.completions, state.habits, state.installedAt, state.freezeDates]
   );
 
   const totalIncome = useMemo(
@@ -1239,6 +1259,31 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               <Text style={[styles.backupSub, { color: palette.muted }]}>
                 Tüm verilerini tek .json dosyasına kaydet veya yedekten geri yükle.
               </Text>
+              <View style={styles.backupStatusRow}>
+                <View
+                  style={[
+                    styles.backupStatusDot,
+                    {
+                      backgroundColor: backupAgeInfo.stale
+                        ? palette.amberText
+                        : state.lastBackupAt
+                        ? palette.emerald
+                        : palette.mutedLight,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.backupStatusText,
+                    {
+                      color: backupAgeInfo.stale ? palette.amberText : palette.muted,
+                    },
+                  ]}
+                >
+                  {backupAgeInfo.label}
+                  {backupAgeInfo.stale ? ' · Yeni yedek önerilir' : ''}
+                </Text>
+              </View>
             </View>
             {backupFeedback && (
               <View style={[styles.backupToastPill, { backgroundColor: palette.emeraldBg }]}>
@@ -2546,5 +2591,20 @@ const styles = StyleSheet.create({
   soundTargetBtnText: {
     fontSize: 11,
     fontFamily: FONTS.bodyBold,
+  },
+  backupStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 5,
+  },
+  backupStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  backupStatusText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
   },
 });

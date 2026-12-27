@@ -22,9 +22,8 @@ import {
 import { getCompletionRatio } from '@/utils/chainStats';
 import {
   formatCurrency,
-  getTodayDate,
   MONTHS_TR,
-  toDateKey,
+  parseDateKey,
   toMonthKey,
   WEEKDAYS_CAL_TR,
 } from '@/utils/dates';
@@ -164,10 +163,17 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   store: AppContextValue;
 }) {
   const insets = useSafeAreaInsets();
-  const { state, palette, lastAddedId, toggleRecurringPaid, toggleHabitCompletion } = store;
+  const {
+    state,
+    palette,
+    todayKey,
+    lastAddedId,
+    toggleRecurringPaid,
+    toggleHabitCompletion,
+  } = store;
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
-  const today = useMemo(() => getTodayDate(), []);
+  const today = useMemo(() => parseDateKey(todayKey), [todayKey]);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('finance');
   const [{ year, month }, setYearMonth] = useState(() => ({
     year: today.getFullYear(),
@@ -175,7 +181,6 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   }));
   const [selectedDay, setSelectedDay] = useState(today.getDate());
 
-  const todayKey = useMemo(() => toDateKey(today), [today]);
   const isDark = palette.mode === 'dark';
   const monthKey = toMonthKey(year, month);
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -186,10 +191,9 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
 
   const monthlyRecurringTotal = useMemo(
     () =>
-      state.recurringPayments.reduce(
-        (s, r) => s + getRecurringMonthlyEstimate(r),
-        0
-      ),
+      state.recurringPayments
+        .filter((r) => !isRecurringIncome(r))
+        .reduce((s, r) => s + getRecurringMonthlyEstimate(r), 0),
     [state.recurringPayments]
   );
 
@@ -463,7 +467,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
               color={palette.blue}
             />
             <Text style={[styles.countChipText, { color: palette.blue }]}>
-              {calendarMode === 'finance' ? 'Harcama' : 'Zincir'}
+              {calendarMode === 'finance' ? 'Cüzdan' : 'Zincir'}
             </Text>
           </View>
         </View>

@@ -52,11 +52,11 @@ const SCREEN_SLIDES: ScreenIntroSlide[] = [
   },
   {
     id: 'finance',
-    badge: '2 / 4 · HARCAMA',
-    title: 'Harcamalar & Sabit Ödemeler',
+    badge: '2 / 4 · CÜZDAN',
+    title: 'Cüzdan, Kumbara & Düzenli İşlemler',
     summary:
-      'Gün, hafta ve ay bazında harcamalarını grafiklerle izle; üstten tek satırda gelir ekle ve sabit aboneliklerini platform grupları altında düzenle.',
-    highlight: 'Gelir · Kalan gizleme & 5+1 ay özeti',
+      'Harcamalarını, düzenli gider/gelirlerini, taksitlerini ve bütçe limitlerini tek ekrandan izle; birikim kumbarana para attıkça hedeflerine yaklaş.',
+    highlight: 'Birikim Kumbarası · Taksit & Düzenli Gelir',
     icon: 'wallet',
     gradient: ['#0369A1', '#0284C7', '#38BDF8'],
   },
@@ -65,8 +65,8 @@ const SCREEN_SLIDES: ScreenIntroSlide[] = [
     badge: '3 / 4 · TAKVİM',
     title: 'Çift Modlu Geniş Takvim',
     summary:
-      'Planlı ödemelerini ve tamamlanan zincir halkalarını geniş takvimde gör; sağ alttaki butonla Harcama ve Zincir takvimleri arasında anında geçiş yap.',
-    highlight: 'Ödeme takibi ↔ Zincir geçmişi',
+      'Planlı ödemelerini ve tamamlanan zincir halkalarını sabit 6 satırlı geniş takvimde gör; sağ alttaki butonla Cüzdan ve Zincir takvimleri arasında anında geçiş yap.',
+    highlight: 'Cüzdan takibi ↔ Zincir geçmişi',
     icon: 'calendar',
     gradient: ['#047857', '#10B981', '#38BDF8'],
   },

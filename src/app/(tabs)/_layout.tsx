@@ -285,7 +285,7 @@ function GlobalModalsOverlay() {
                   <View style={[styles.menuIconBox, { backgroundColor: palette.blueSoft }]}>
                     <Ionicons name="calendar-outline" size={16} color={palette.blue} />
                   </View>
-                  <Text style={[styles.menuLabel, { color: palette.ink }]}>Düzenli Ödeme</Text>
+                  <Text style={[styles.menuLabel, { color: palette.ink }]}>Düzenli İşlem</Text>
                 </Pressable>
               </>
             )}

@@ -1,4 +1,4 @@
-import React, { startTransition, useCallback, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
@@ -61,6 +61,12 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   const [expanded, setExpanded] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'done'>('all');
   const coinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (coinTimerRef.current) clearTimeout(coinTimerRef.current);
+    };
+  }, []);
 
   const fadeColors = useMemo<readonly [string, string, string]>(
     () =>

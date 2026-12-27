@@ -51,7 +51,6 @@ import {
   diffDays,
   formatCurrency,
   formatDayMonthTR,
-  getTodayDate,
   getWeekOfYear,
   MONTHS_TR,
   parseDateKey,
@@ -97,6 +96,7 @@ interface IncomeBarCardProps {
   cardShadow: ReturnType<typeof getCardShadow>;
   fmtMoney: (val: number) => string;
   onAddIncome: (params: { amount: number; title: string }) => void;
+  onOpenIncomeHistory: () => void;
 }
 
 /**
@@ -112,6 +112,7 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
   cardShadow,
   fmtMoney,
   onAddIncome,
+  onOpenIncomeHistory,
 }: IncomeBarCardProps) {
   const [incomeAmount, setIncomeAmount] = useState('');
   const [incomeTitle, setIncomeTitle] = useState('');
@@ -184,12 +185,19 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
       {(totalIncome > 0 || totalSavings > 0) && (
         <View style={styles.incomeSummaryLine}>
           <View style={[styles.incomeSummaryLeft, { flexWrap: 'wrap' }]}>
-            <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
-              Gelir:{' '}
-              <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
-                {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
+            <Pressable
+              onPress={onOpenIncomeHistory}
+              hitSlop={6}
+              style={({ pressed }) => [styles.incomeHistoryTap, pressed && styles.pressed]}
+            >
+              <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+                Gelir:{' '}
+                <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
+                  {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
+                </Text>
               </Text>
-            </Text>
+              <Ionicons name="chevron-down" size={12} color={palette.emerald} />
+            </Pressable>
             {totalSavings > 0 && (
               <>
                 <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
@@ -247,8 +255,11 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   const {
     state,
     palette,
+    todayKey: storeTodayKey,
     lastAddedId,
     addIncome,
+    updateIncome,
+    deleteIncome,
     deleteExpense,
     deleteRecurringPayment,
     toggleRecurringPaid,
@@ -287,6 +298,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     ExpenseCategoryId | 'all'
   >('all');
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+  const [incomeHistoryOpen, setIncomeHistoryOpen] = useState(false);
+  const [editingIncomeId, setEditingIncomeId] = useState<string | null>(null);
+  const [editIncomeTitle, setEditIncomeTitle] = useState('');
+  const [editIncomeAmount, setEditIncomeAmount] = useState('');
   const [monthlyBudgetInput, setMonthlyBudgetInput] = useState('');
   const [catBudgetInputs, setCatBudgetInputs] = useState<
     Partial<Record<ExpenseCategoryId, string>>
@@ -309,7 +324,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   );
 
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
-  const today = useMemo(() => getTodayDate(), []);
+  const today = useMemo(() => parseDateKey(storeTodayKey), [storeTodayKey]);
   const selectedDate = useMemo(() => addDays(today, dayOffset), [today, dayOffset]);
   const selectedKey = toDateKey(selectedDate);
 
@@ -460,6 +475,18 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     () => scopedExpenses.reduce((s, e) => s + e.amount, 0),
     [scopedExpenses]
   );
+
+  // Month-over-Month (MoM) spending delta badge for Month view
+  const prevMonthDelta = useMemo(() => {
+    if (period !== 'month') return null;
+    const prevDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth() - 1, 1);
+    const prevKey = toMonthKey(prevDate.getFullYear(), prevDate.getMonth());
+    const prevItems = expensesByMonth.get(prevKey) ?? [];
+    const prevTotal = prevItems.reduce((s, e) => s + e.amount, 0);
+    if (prevTotal <= 0) return null;
+    const pct = Math.round(((scopedTotal - prevTotal) / prevTotal) * 100);
+    return { pct, prevTotal };
+  }, [period, selectedDate, expensesByMonth, scopedTotal]);
 
   const weekTotal = useMemo(
     () => weekDays.reduce((s, w) => s + w.total, 0),
@@ -726,6 +753,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           cardShadow={cardShadow}
           fmtMoney={fmtMoney}
           onAddIncome={addIncome}
+          onOpenIncomeHistory={() => {
+            setEditingIncomeId(null);
+            setIncomeHistoryOpen(true);
+          }}
         />
 
         {/* MONTHLY & CATEGORY BUDGET PROGRESS / SOFT WARNING (>=80% amber, >=100% rose) */}
@@ -886,6 +917,42 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                   ? `Günlük ortalama ${fmtMoney(weekDailyAvg)}`
                   : `${scopedExpenses.length} işlem kaydedildi`}
               </Text>
+              {prevMonthDelta !== null && (
+                <View
+                  style={[
+                    styles.momDeltaPill,
+                    {
+                      backgroundColor:
+                        prevMonthDelta.pct <= 0 ? palette.emeraldBg : palette.amberBg,
+                      borderColor:
+                        prevMonthDelta.pct <= 0
+                          ? palette.emeraldBorder
+                          : palette.amberBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={prevMonthDelta.pct <= 0 ? 'trending-down' : 'trending-up'}
+                    size={12}
+                    color={prevMonthDelta.pct <= 0 ? palette.emerald : palette.amberText}
+                  />
+                  <Text
+                    style={[
+                      styles.momDeltaText,
+                      {
+                        color:
+                          prevMonthDelta.pct <= 0 ? palette.emerald : palette.amberText,
+                      },
+                    ]}
+                  >
+                    {prevMonthDelta.pct === 0
+                      ? 'Geçen ayla aynı seviyede'
+                      : prevMonthDelta.pct < 0
+                      ? `Geçen aya göre %${Math.abs(prevMonthDelta.pct)} daha az`
+                      : `Geçen aya göre +%${prevMonthDelta.pct} daha fazla`}
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
 
@@ -1828,6 +1895,170 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         />
       </ScrollView>
 
+        {/* Income History & Inline Edit/Delete Modal */}
+        <SoftSheetModal
+          visible={incomeHistoryOpen}
+          onClose={() => {
+            setEditingIncomeId(null);
+            setIncomeHistoryOpen(false);
+          }}
+        >
+          <View style={styles.budgetModalHeader}>
+            <Text style={[styles.cardTitle, { color: palette.ink }]}>
+              Gelir Geçmişi ({state.incomes.length})
+            </Text>
+            <Pressable
+              onPress={() => {
+                setEditingIncomeId(null);
+                setIncomeHistoryOpen(false);
+              }}
+              style={[styles.budgetCloseBtn, { backgroundColor: palette.surfaceSoft }]}
+            >
+              <Ionicons name="close" size={18} color={palette.muted} />
+            </Pressable>
+          </View>
+          <Text style={[styles.budgetModalSub, { color: palette.muted }]}>
+            Toplam {fmtMoney(totalIncome)} · Düzenlemek için kaleme dokun veya sil.
+          </Text>
+
+          {state.incomes.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons name="cash-outline" size={24} color={palette.mutedLight} />
+              <Text style={[styles.emptyText, { color: palette.muted }]}>
+                Henüz gelir kaydı bulunmuyor.
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 8 }}>
+              {state.incomes.map((inc) => {
+                const isEditing = editingIncomeId === inc.id;
+                const incDate = parseDateKey(inc.date);
+                return (
+                  <View
+                    key={inc.id}
+                    style={[
+                      styles.incomeHistRow,
+                      {
+                        backgroundColor: palette.surfaceTint,
+                        borderColor: isEditing ? palette.blue : palette.borderSoft,
+                      },
+                    ]}
+                  >
+                    {isEditing ? (
+                      <View style={{ flex: 1, gap: 7 }}>
+                        <View style={{ flexDirection: 'row', gap: 7 }}>
+                          <TextInput
+                            value={editIncomeTitle}
+                            onChangeText={setEditIncomeTitle}
+                            placeholder="Kaynak"
+                            placeholderTextColor={palette.mutedLight}
+                            style={[
+                              styles.catBudgetInput,
+                              {
+                                flex: 1,
+                                width: undefined,
+                                textAlign: 'left',
+                                backgroundColor: palette.surface,
+                                borderColor: palette.border,
+                                color: palette.ink,
+                              },
+                            ]}
+                          />
+                          <TextInput
+                            value={editIncomeAmount}
+                            onChangeText={(t) => setEditIncomeAmount(t.replace(/[^0-9]/g, ''))}
+                            keyboardType="number-pad"
+                            placeholder="Tutar"
+                            placeholderTextColor={palette.mutedLight}
+                            style={[
+                              styles.catBudgetInput,
+                              {
+                                width: 88,
+                                backgroundColor: palette.surface,
+                                borderColor: palette.border,
+                                color: palette.emerald,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 7 }}>
+                          <Pressable
+                            onPress={() => setEditingIncomeId(null)}
+                            style={[
+                              styles.incomeHistMiniBtn,
+                              { backgroundColor: palette.surfaceSoft },
+                            ]}
+                          >
+                            <Text style={[styles.incomeHistMiniText, { color: palette.muted }]}>
+                              Vazgeç
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              const parsed = Number(editIncomeAmount.replace(/[^0-9]/g, ''));
+                              if (editIncomeTitle.trim() && parsed > 0) {
+                                updateIncome({
+                                  id: inc.id,
+                                  title: editIncomeTitle.trim(),
+                                  amount: parsed,
+                                });
+                                setEditingIncomeId(null);
+                              }
+                            }}
+                            style={[
+                              styles.incomeHistMiniBtn,
+                              { backgroundColor: palette.emerald },
+                            ]}
+                          >
+                            <Text style={[styles.incomeHistMiniText, { color: '#FFFFFF' }]}>
+                              Kaydet
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : (
+                      <>
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.fixedTitle, { color: palette.ink }]}
+                          >
+                            {inc.title}
+                          </Text>
+                          <Text style={[styles.fixedMeta, { color: palette.muted }]}>
+                            {formatDayMonthTR(incDate)} {incDate.getFullYear()}
+                          </Text>
+                        </View>
+                        <Text style={[styles.fixedAmount, { color: palette.emerald }]}>
+                          +{fmtMoney(inc.amount)}
+                        </Text>
+                        <Pressable
+                          onPress={() => {
+                            setEditingIncomeId(inc.id);
+                            setEditIncomeTitle(inc.title);
+                            setEditIncomeAmount(String(inc.amount));
+                          }}
+                          hitSlop={8}
+                          style={styles.deleteBtn}
+                        >
+                          <Ionicons name="create-outline" size={15} color={palette.muted} />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => deleteIncome(inc.id)}
+                          hitSlop={8}
+                          style={styles.deleteBtn}
+                        >
+                          <Ionicons name="close" size={15} color={palette.mutedLight} />
+                        </Pressable>
+                      </>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </SoftSheetModal>
+
       {/* Monthly & Category Budget Limits Modal */}
       <SoftSheetModal
         visible={budgetModalOpen}
@@ -2211,94 +2442,43 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.85,
   },
-  balanceCard: {
-    borderRadius: 26,
-    padding: 18,
-    gap: 12,
-  },
-  balanceTopRow: {
+  incomeHistoryTap: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    gap: 3,
   },
-  balanceLabel: {
-    fontSize: 12,
-    color: '#DBEAFE',
-    fontFamily: FONTS.bodySemiBold,
-  },
-  balanceAmount: {
-    fontSize: 28,
-    fontFamily: FONTS.pageTitleHeavy,
-    color: '#FFFFFF',
-    marginTop: 2,
-    letterSpacing: -0.6,
-    fontVariant: ['tabular-nums'],
-  },
-  monthTag: {
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+  momDeltaPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 99,
+    borderWidth: 1,
   },
-  monthTagText: {
+  momDeltaText: {
     fontSize: 11,
     fontFamily: FONTS.bodyBold,
-    color: '#FFFFFF',
   },
-  balanceGrid: {
+  incomeHistRow: {
     flexDirection: 'row',
-    gap: 10,
-  },
-  balanceSubBox: {
-    flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
     borderRadius: 14,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 9,
   },
-  balanceSubLabel: {
-    fontSize: 11,
-    color: '#DBEAFE',
-    fontFamily: FONTS.bodyMedium,
+  incomeHistMiniBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9,
   },
-  balanceSubValue: {
-    fontSize: 14,
-    fontFamily: FONTS.pageTitleHeavy,
-    color: '#FFFFFF',
-    marginTop: 2,
-    fontVariant: ['tabular-nums'],
-  },
-  ratioTrack: {
-    height: 5,
-    borderRadius: 99,
-    backgroundColor: 'rgba(255,255,255,0.22)',
-    overflow: 'hidden',
-  },
-  ratioFill: {
-    height: '100%',
-    borderRadius: 99,
-    backgroundColor: '#FFFFFF',
-  },
-  overviewIncomes: {
-    gap: 5,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.15)',
-  },
-  overviewIncomeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  overviewIncomeTitle: {
-    fontSize: 12,
-    color: '#E0F2FE',
-    fontFamily: FONTS.bodyMedium,
-  },
-  overviewIncomeVal: {
-    fontSize: 12,
-    color: '#FFFFFF',
+  incomeHistMiniText: {
+    fontSize: 11.5,
     fontFamily: FONTS.bodyBold,
-    fontVariant: ['tabular-nums'],
   },
   card: {
     borderRadius: 26,

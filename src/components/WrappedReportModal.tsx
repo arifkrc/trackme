@@ -324,6 +324,34 @@ function WrappedReportContent({ onClose }: { onClose: () => void }) {
             </View>
           </View>
 
+          {report.totalKumbaraCount > 0 && (
+            <View
+              style={[
+                styles.kumbaraRow,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.borderSoft,
+                },
+              ]}
+            >
+              <View style={styles.topCatLeft}>
+                <Ionicons name="sparkles-outline" size={14} color={palette.emerald} />
+                <Text style={[styles.topCatName, { color: palette.ink }]}>
+                  Birikim Kumbarası
+                  {report.completedKumbaraCount > 0
+                    ? ` · ${report.completedKumbaraCount} tamam`
+                    : ''}
+                </Text>
+              </View>
+              <Text style={[styles.topCatVal, { color: palette.emerald }]}>
+                {formatCurrency(report.totalKumbaraSaved, state.currency)}{' '}
+                <Text style={{ color: palette.muted, fontFamily: FONTS.bodyMedium }}>
+                  / {formatCurrency(report.totalKumbaraTarget, state.currency)}
+                </Text>
+              </Text>
+            </View>
+          )}
+
           {report.topCategories.length > 0 && (
             <View style={{ gap: 7, marginTop: 10 }}>
               {report.topCategories.map((c) => (
@@ -623,5 +651,16 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
+  },
+  kumbaraRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 13,
+    borderWidth: 1,
   },
 });

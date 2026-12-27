@@ -254,6 +254,10 @@ export interface AppPersistedState {
   reminders: ReminderItem[];
   notificationSound?: NotificationSoundId;
   paymentNotificationSound?: NotificationSoundId;
+  /** Dates (YYYY-MM-DD) protected by Streak Freeze / Mola Hakkı (max 2 per calendar month) */
+  freezeDates?: string[];
+  /** Last offline JSON backup date (YYYY-MM-DD) */
+  lastBackupAt?: string;
   themeMode: ThemeMode;
   currency: CurrencyCode;
 }

@@ -81,14 +81,16 @@ export function computeChainStats(
   completions: Record<string, string[]>,
   habits: HabitItem[],
   chainFilter: string = 'all',
-  installedAt?: string
+  installedAt?: string,
+  freezeDates?: string[]
 ): ChainStats {
   if (habits.length === 0) {
     return { streak: 0, bestStreak: 0, score: 0, consistencyPct: 0 };
   }
 
   const today = getTodayDate();
-  const cacheKey = `${toDateKey(today)}|${chainFilter}|${installedAt ?? ''}`;
+  const freezeSig = freezeDates && freezeDates.length > 0 ? freezeDates.join(',') : '';
+  const cacheKey = `${toDateKey(today)}|${chainFilter}|${installedAt ?? ''}|${freezeSig}`;
   let byHabits = statsCache.get(completions);
   if (!byHabits) {
     byHabits = new WeakMap();
@@ -102,7 +104,14 @@ export function computeChainStats(
   const cached = byKey.get(cacheKey);
   if (cached) return cached;
 
-  const result = computeChainStatsUncached(completions, habits, chainFilter, today, installedAt);
+  const result = computeChainStatsUncached(
+    completions,
+    habits,
+    chainFilter,
+    today,
+    installedAt,
+    freezeDates
+  );
   byKey.set(cacheKey, result);
   return result;
 }
@@ -112,20 +121,27 @@ function computeChainStatsUncached(
   habits: HabitItem[],
   chainFilter: string,
   today: Date,
-  installedAt?: string
+  installedAt?: string,
+  freezeDates?: string[]
 ): ChainStats {
+  const freezeSet = new Set(freezeDates ?? []);
 
   let streak = 0;
   let offset = 0;
-  const todayRatio = getCompletionRatio(toDateKey(today), completions, habits, chainFilter);
-  if (todayRatio < 0.5) {
+  const todayKey = toDateKey(today);
+  const todayRatio = getCompletionRatio(todayKey, completions, habits, chainFilter);
+  if (todayRatio < 0.5 && !freezeSet.has(todayKey)) {
     offset = -1;
   }
 
   while (offset >= -365) {
     const key = toDateKey(addDays(today, offset));
-    if (getCompletionRatio(key, completions, habits, chainFilter) >= 0.5) {
+    const ratio = getCompletionRatio(key, completions, habits, chainFilter);
+    if (ratio >= 0.5) {
       streak += 1;
+      offset -= 1;
+    } else if (freezeSet.has(key)) {
+      // Frozen / Mola day preserves the chain without inflating streak count
       offset -= 1;
     } else {
       break;
@@ -139,9 +155,10 @@ function computeChainStatsUncached(
   for (let i = -90; i <= 0; i += 1) {
     const key = toDateKey(addDays(today, i));
     const r = getCompletionRatio(key, completions, habits, chainFilter);
+    const isFrozen = freezeSet.has(key);
     if (i >= -29) {
       const isBeforeInstall = Boolean(installedAt && key < installedAt && r === 0);
-      if (!isBeforeInstall) {
+      if (!isBeforeInstall && !(isFrozen && r < 0.5)) {
         sum30 += r;
         activeDays30 += 1;
       }
@@ -149,7 +166,7 @@ function computeChainStatsUncached(
     if (r >= 0.5) {
       running += 1;
       if (running > bestStreak) bestStreak = running;
-    } else {
+    } else if (!isFrozen) {
       running = 0;
     }
   }

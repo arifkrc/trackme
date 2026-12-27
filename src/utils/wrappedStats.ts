@@ -49,6 +49,10 @@ export interface WrappedReport {
   totalExpense: number;
   netSavings: number;
   savingsRatePct: number;
+  totalKumbaraSaved: number;
+  totalKumbaraTarget: number;
+  completedKumbaraCount: number;
+  totalKumbaraCount: number;
   topCategories: WrappedCategoryStat[];
   archivedGoals: GoalArchiveEntry[];
 }
@@ -180,6 +184,12 @@ export function computeWrappedReport(
     .slice(0, 3);
 
   const archivedGoals = (state.goalHistory ?? []).filter((g) => g.period === period);
+  const savingsList = state.savingsGoals ?? [];
+  const totalKumbaraSaved = savingsList.reduce((s, g) => s + g.saved, 0);
+  const totalKumbaraTarget = savingsList.reduce((s, g) => s + g.target, 0);
+  const completedKumbaraCount = savingsList.filter(
+    (g) => g.target > 0 && g.saved >= g.target
+  ).length;
 
   return {
     period,
@@ -197,6 +207,10 @@ export function computeWrappedReport(
     totalExpense,
     netSavings,
     savingsRatePct,
+    totalKumbaraSaved,
+    totalKumbaraTarget,
+    completedKumbaraCount,
+    totalKumbaraCount: savingsList.length,
     topCategories,
     archivedGoals,
   };
