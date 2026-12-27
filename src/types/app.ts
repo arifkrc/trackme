@@ -253,6 +253,7 @@ export interface AppPersistedState {
   installedAt?: string;
   reminders: ReminderItem[];
   notificationSound?: NotificationSoundId;
+  paymentNotificationSound?: NotificationSoundId;
   themeMode: ThemeMode;
   currency: CurrencyCode;
 }

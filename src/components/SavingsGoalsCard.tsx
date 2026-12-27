@@ -2,6 +2,7 @@ import React, { startTransition, useCallback, useMemo, useRef, useState } from '
 import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 
 import { AppText as Text } from '@/components/AppText';
 import { SavingsJarIcon } from '@/components/SavingsJarIcon';
@@ -57,7 +58,17 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   const [depositMode, setDepositMode] = useState<'add' | 'withdraw'>('add');
   const [coinDropCounts, setCoinDropCounts] = useState<Record<string, number>>({});
   const [lastDepositRatios, setLastDepositRatios] = useState<Record<string, number>>({});
+  const [expanded, setExpanded] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'done'>('all');
   const coinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fadeColors = useMemo<readonly [string, string, string]>(
+    () =>
+      palette.mode === 'dark'
+        ? ['rgba(24, 28, 36, 0.06)', 'rgba(24, 28, 36, 0.84)', '#181C24']
+        : ['rgba(255, 255, 255, 0.06)', 'rgba(255, 255, 255, 0.86)', '#FFFFFF'],
+    [palette.mode]
+  );
 
   const depositGoal = useMemo(
     () => (depositGoalId ? goals.find((g) => g.id === depositGoalId) ?? null : null),
@@ -160,21 +171,142 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
     [depositGoal, depositRaw, depositMode, onDeposit]
   );
 
-  const { visibleGoals, completedCount, totalSaved, totalTarget } = useMemo(() => {
+  const { visibleGoals, activeCount, completedCount, totalSaved, totalTarget } = useMemo(() => {
     const active: SavingsGoalItem[] = [];
     const completed: SavingsGoalItem[] = [];
     for (const g of goals) {
       if (g.target > 0 && g.saved >= g.target) completed.push(g);
       else active.push(g);
     }
-    const list = showCompleted ? [...active, ...completed] : active;
+    let list: SavingsGoalItem[];
+    if (!showCompleted) {
+      list = active;
+    } else if (statusFilter === 'active') {
+      list = active;
+    } else if (statusFilter === 'done') {
+      list = completed;
+    } else {
+      list = [...active, ...completed];
+    }
     return {
       visibleGoals: list,
+      activeCount: active.length,
       completedCount: completed.length,
       totalSaved: goals.reduce((s, g) => s + g.saved, 0),
       totalTarget: goals.reduce((s, g) => s + g.target, 0),
     };
-  }, [goals, showCompleted]);
+  }, [goals, showCompleted, statusFilter]);
+
+  const isExpandable = visibleGoals.length > 2;
+  const isCollapsed = isExpandable && !expanded;
+  const displayedGoals = isCollapsed ? visibleGoals.slice(0, 2) : visibleGoals;
+  const peekGoal = isCollapsed ? visibleGoals[2] : null;
+  const jarSize = embedded ? 36 : 42;
+
+  const renderGoalRow = (goal: SavingsGoalItem, isPeek = false) => {
+    const rawRatio = goal.target > 0 ? goal.saved / goal.target : 0;
+    const pct = Math.round(rawRatio * 100);
+    const isComplete = pct >= 100;
+    const isOverflowing = goal.saved > goal.target && goal.target > 0;
+    const remaining = Math.max(0, goal.target - goal.saved);
+    const extraSaved = Math.max(0, goal.saved - goal.target);
+
+    return (
+      <SoftEnterView
+        key={isPeek ? `peek_${goal.id}` : goal.id}
+        animate={!isPeek && goal.id === lastAddedId}
+        style={[
+          embedded ? styles.goalRowCompact : styles.goalRow,
+          {
+            backgroundColor: isComplete ? palette.emeraldBg : palette.surfaceTint,
+            borderColor: isComplete ? palette.emeraldBorder : palette.borderSoft,
+          },
+        ]}
+      >
+        <View style={styles.jarWrap}>
+          <SavingsJarIcon
+            progress={rawRatio}
+            size={jarSize}
+            fillColor={isComplete ? palette.emerald : palette.blue}
+            fillColorLight={isComplete ? '#34D399' : palette.blueSky}
+            strokeColor={isComplete ? palette.emerald : palette.blue}
+            emptyBgColor={palette.surface}
+            coinDropKey={isPeek ? 0 : coinDropCounts[goal.id] ?? 0}
+            lastDepositRatio={lastDepositRatios[goal.id] ?? 0.05}
+            currencySymbol={currencySymbol}
+          />
+          <View
+            style={[
+              styles.pctPill,
+              {
+                backgroundColor: isComplete ? palette.emerald : palette.blue,
+              },
+            ]}
+          >
+            <Text style={styles.pctPillText}>%{pct}</Text>
+          </View>
+        </View>
+
+        <Pressable
+          disabled={isPeek}
+          onPress={() => openEditModal(goal)}
+          style={{ flex: 1 }}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              embedded ? styles.goalTitleCompact : styles.goalTitle,
+              { color: palette.ink },
+            ]}
+          >
+            {goal.title}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[
+              embedded ? styles.goalAmountsCompact : styles.goalAmounts,
+              { color: isComplete ? palette.emerald : palette.blue },
+            ]}
+          >
+            {fmtMoney(goal.saved)}{' '}
+            <Text style={{ color: palette.muted, fontFamily: FONTS.bodyMedium }}>
+              / {fmtMoney(goal.target)}
+            </Text>
+          </Text>
+          {!embedded && (
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.goalRem,
+                { color: isOverflowing ? palette.emerald : palette.mutedLight },
+              ]}
+            >
+              {isOverflowing
+                ? `Kumbara taşıyor (+${fmtMoney(extraSaved)})`
+                : isComplete
+                ? 'Hedefe ulaşıldı!'
+                : `${fmtMoney(remaining)} kaldı`}
+            </Text>
+          )}
+        </Pressable>
+
+        <Pressable
+          disabled={isPeek}
+          onPress={() => openDepositModal(goal)}
+          style={({ pressed }) => [
+            embedded ? styles.depositBtnCompact : styles.depositBtn,
+            {
+              backgroundColor: isComplete ? palette.emerald : palette.blue,
+            },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons name="add" size={embedded ? 14 : 15} color="#FFFFFF" />
+          {!embedded && <Text style={styles.depositBtnText}>At</Text>}
+        </Pressable>
+      </SoftEnterView>
+    );
+  };
 
   return (
     <>
@@ -191,21 +323,79 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
       >
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: palette.ink }]}>
-              {showCompleted ? 'Birikim Hedefleri' : 'Birikim Kumbarası'}
+            <Text style={[embedded ? styles.titleCompact : styles.title, { color: palette.ink }]}>
+              {showCompleted ? `Birikim Hedefleri (${goals.length})` : 'Birikim Kumbarası'}
             </Text>
             <Text style={[styles.sub, { color: palette.muted }]}>
               {goals.length > 0
-                ? `Toplam ${fmtMoney(totalSaved)} / ${fmtMoney(totalTarget)}${
+                ? `${fmtMoney(totalSaved)} / ${fmtMoney(totalTarget)}${
                     completedCount > 0 ? ` · ${completedCount} tamam` : ''
                   }`
                 : 'Hedef belirle, biriktirdikçe kumbaran dolsun'}
             </Text>
           </View>
-          <Pressable onPress={openCreateModal} hitSlop={8}>
-            <Text style={[styles.addLink, { color: palette.blue }]}>+ Hedef</Text>
-          </Pressable>
+          <View style={styles.headerRightActions}>
+            {isExpandable && (
+              <Pressable
+                onPress={() => setExpanded((v) => !v)}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.expandChip,
+                  { backgroundColor: palette.surfaceSoft, borderColor: palette.borderSoft },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={[styles.expandChipText, { color: palette.inkSecondary }]}>
+                  {expanded ? 'Daralt' : `Tümü (${visibleGoals.length})`}
+                </Text>
+                <Ionicons
+                  name={expanded ? 'chevron-up' : 'chevron-down'}
+                  size={12}
+                  color={palette.inkSecondary}
+                />
+              </Pressable>
+            )}
+            <Pressable onPress={openCreateModal} hitSlop={8}>
+              <Text style={[styles.addLink, { color: palette.blue }]}>+ Hedef</Text>
+            </Pressable>
+          </View>
         </View>
+
+        {showCompleted && expanded && goals.length > 2 && (
+          <View style={styles.filterRow}>
+            {(
+              [
+                { id: 'all', label: `Tümü (${goals.length})` },
+                { id: 'active', label: `Aktif (${activeCount})` },
+                { id: 'done', label: `Tamam (${completedCount})` },
+              ] as const
+            ).map((opt) => {
+              const active = statusFilter === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setStatusFilter(opt.id)}
+                  style={[
+                    styles.filterPill,
+                    {
+                      backgroundColor: active ? palette.blue : palette.surfaceSoft,
+                      borderColor: active ? palette.blue : palette.borderSoft,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.filterPillText,
+                      { color: active ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
 
         {visibleGoals.length === 0 ? (
           <Pressable
@@ -221,7 +411,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
           >
             <SavingsJarIcon
               progress={completedCount > 0 ? 1.15 : 0.35}
-              size={44}
+              size={38}
               fillColor={completedCount > 0 ? palette.emerald : palette.blue}
               fillColorLight={completedCount > 0 ? '#34D399' : palette.blueSky}
               strokeColor={completedCount > 0 ? palette.emerald : palette.blue}
@@ -240,108 +430,39 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
                   : 'Tatil, telefon veya acil fon — her eklemede kumbara dolsun.'}
               </Text>
             </View>
-            <Ionicons name="add-circle" size={22} color={palette.blue} />
+            <Ionicons name="add-circle" size={20} color={palette.blue} />
           </Pressable>
         ) : (
           <View style={styles.list}>
-            {visibleGoals.map((goal) => {
-              const rawRatio = goal.target > 0 ? goal.saved / goal.target : 0;
-              const pct = Math.round(rawRatio * 100);
-              const isComplete = pct >= 100;
-              const isOverflowing = goal.saved > goal.target && goal.target > 0;
-              const remaining = Math.max(0, goal.target - goal.saved);
-              const extraSaved = Math.max(0, goal.saved - goal.target);
+            {displayedGoals.map((goal) => renderGoalRow(goal, false))}
 
-              return (
-                <SoftEnterView
-                  key={goal.id}
-                  animate={goal.id === lastAddedId}
+            {peekGoal && (
+              <Pressable
+                onPress={() => setExpanded(true)}
+                style={styles.peekWrap}
+              >
+                <View pointerEvents="none">{renderGoalRow(peekGoal, true)}</View>
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={fadeColors}
+                  locations={[0, 0.55, 1]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 0, y: 1 }}
+                  style={styles.peekFade}
+                />
+                <View
                   style={[
-                    styles.goalRow,
-                    {
-                      backgroundColor: isComplete
-                        ? palette.emeraldBg
-                        : palette.surfaceTint,
-                      borderColor: isComplete
-                        ? palette.emeraldBorder
-                        : palette.borderSoft,
-                    },
+                    styles.peekPill,
+                    { backgroundColor: palette.blueSoft, borderColor: palette.border },
                   ]}
                 >
-                  <View style={styles.jarWrap}>
-                    <SavingsJarIcon
-                      progress={rawRatio}
-                      size={48}
-                      fillColor={isComplete ? palette.emerald : palette.blue}
-                      fillColorLight={isComplete ? '#34D399' : palette.blueSky}
-                      strokeColor={isComplete ? palette.emerald : palette.blue}
-                      emptyBgColor={palette.surface}
-                      coinDropKey={coinDropCounts[goal.id] ?? 0}
-                      lastDepositRatio={lastDepositRatios[goal.id] ?? 0.05}
-                      currencySymbol={currencySymbol}
-                    />
-                    <View
-                      style={[
-                        styles.pctPill,
-                        {
-                          backgroundColor: isComplete
-                            ? palette.emerald
-                            : palette.blue,
-                        },
-                      ]}
-                    >
-                      <Text style={styles.pctPillText}>%{pct}</Text>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    onPress={() => openEditModal(goal)}
-                    style={{ flex: 1 }}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.goalTitle, { color: palette.ink }]}
-                    >
-                      {goal.title}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.goalAmounts,
-                        { color: isComplete ? palette.emerald : palette.blue },
-                      ]}
-                    >
-                      {fmtMoney(goal.saved)}{' '}
-                      <Text style={{ color: palette.muted, fontFamily: FONTS.bodyMedium }}>
-                        / {fmtMoney(goal.target)}
-                      </Text>
-                    </Text>
-                    <Text style={[styles.goalRem, { color: isOverflowing ? palette.emerald : palette.mutedLight }]}>
-                      {isOverflowing
-                        ? `Kumbara taşıyor (+${fmtMoney(extraSaved)})`
-                        : isComplete
-                        ? 'Hedefe ulaşıldı!'
-                        : `${fmtMoney(remaining)} kaldı`}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => openDepositModal(goal)}
-                    style={({ pressed }) => [
-                      styles.depositBtn,
-                      {
-                        backgroundColor: isComplete
-                          ? palette.emerald
-                          : palette.blue,
-                      },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons name="add" size={15} color="#FFFFFF" />
-                    <Text style={styles.depositBtnText}>At</Text>
-                  </Pressable>
-                </SoftEnterView>
-              );
-            })}
+                  <Text style={[styles.peekPillText, { color: palette.blue }]}>
+                    +{visibleGoals.length - 2} hedef daha göster
+                  </Text>
+                  <Ionicons name="chevron-down" size={12} color={palette.blue} />
+                </View>
+              </Pressable>
+            )}
 
             {!showCompleted && completedCount > 0 && (
               <Text style={[styles.completedHint, { color: palette.muted }]}>
@@ -804,5 +925,98 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodyMedium,
     textAlign: 'center',
     marginTop: 2,
+  },
+  titleCompact: {
+    fontSize: 13.5,
+    fontFamily: FONTS.bodyBold,
+  },
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  expandChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  expandChipText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 8,
+  },
+  filterPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  filterPillText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
+  },
+  goalRowCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  goalTitleCompact: {
+    fontSize: 13,
+    fontFamily: FONTS.bodyBold,
+  },
+  goalAmountsCompact: {
+    fontSize: 11.5,
+    fontFamily: FONTS.displayBold,
+    fontVariant: ['tabular-nums'],
+    marginTop: 1,
+  },
+  depositBtnCompact: {
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  peekWrap: {
+    position: 'relative',
+    maxHeight: 54,
+    overflow: 'hidden',
+    borderRadius: 14,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  peekFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+  },
+  peekPill: {
+    position: 'absolute',
+    bottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  peekPillText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
   },
 });

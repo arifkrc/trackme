@@ -115,6 +115,7 @@ export function createEmptyState(
     installedAt: toDateKey(getTodayDate()),
     reminders: [],
     notificationSound: 'crystal',
+    paymentNotificationSound: 'droplet',
     themeMode,
     currency,
   };
@@ -281,6 +282,7 @@ export function createInitialSeedState(): AppPersistedState {
       { id: 'rem_2', label: 'Ödeme Takibi', time: '10:30', enabled: true, target: 'payments' },
     ],
     notificationSound: 'crystal',
+    paymentNotificationSound: 'droplet',
     themeMode: 'dark',
     currency: 'TRY',
   };
@@ -419,7 +421,7 @@ export interface AppContextValue {
   addReminder: (params: { label: string; time: string; target?: ReminderTarget }) => void;
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
-  setNotificationSound: (sound: NotificationSoundId) => void;
+  setNotificationSound: (sound: NotificationSoundId, target?: ReminderTarget) => void;
   setUserName: (userName: string) => void;
   importBackupState: (incoming: Partial<AppPersistedState>) => Promise<void>;
   resetWithFreshUser: (userName: string) => Promise<void>;
@@ -755,6 +757,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.installedAt !== s.installedAt ||
       prevCore.reminders !== s.reminders ||
       prevCore.notificationSound !== s.notificationSound ||
+      prevCore.paymentNotificationSound !== s.paymentNotificationSound ||
       prevCore.themeMode !== s.themeMode ||
       prevCore.currency !== s.currency;
 
@@ -1889,13 +1892,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const setNotificationSound = useCallback((sound: NotificationSoundId) => {
-    triggerHaptic('light');
-    setState((prev) => ({
-      ...prev,
-      notificationSound: sound,
-    }));
-  }, []);
+  const setNotificationSound = useCallback(
+    (sound: NotificationSoundId, target: ReminderTarget = 'habits') => {
+      triggerHaptic('light');
+      setState((prev) => ({
+        ...prev,
+        ...(target === 'payments'
+          ? { paymentNotificationSound: sound }
+          : { notificationSound: sound }),
+      }));
+    },
+    []
+  );
 
   const importBackupState = useCallback(async (incoming: Partial<AppPersistedState>) => {
     triggerHaptic('success');

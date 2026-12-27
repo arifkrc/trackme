@@ -160,7 +160,13 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   );
 
   const activeCurrency = getCurrencyOption(state.currency);
-  const activeSound = getNotificationSoundOption(state.notificationSound);
+  const [soundTarget, setSoundTarget] = useState<ReminderTarget>('habits');
+  const activeHabitSound = getNotificationSoundOption(state.notificationSound);
+  const activePaymentSound = getNotificationSoundOption(
+    state.paymentNotificationSound ?? state.notificationSound
+  );
+  const activeSound =
+    soundTarget === 'payments' ? activePaymentSound : activeHabitSound;
   const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
 
@@ -643,20 +649,49 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             )}
           </View>
 
-          {/* Notification Sound Selector + Separate Rutin & Ödeme Interactive Test Triggers */}
+          {/* Notification Sound Selector (separate for Rutinler & Cüzdan) + Test Triggers */}
           <View style={[styles.soundSection, { borderTopColor: palette.borderSoft }]}>
             <View style={styles.soundHeaderRow}>
               <View style={styles.settingLeft}>
                 <Ionicons name="musical-notes-outline" size={15} color={palette.blue} />
                 <Text style={[styles.soundLabel, { color: palette.ink }]}>
-                  Bildirim Sesi · {activeSound.label}
+                  Ses · {activeSound.label}
                 </Text>
               </View>
-              {testNotifFeedback && (
-                <Text style={[styles.testNotifText, { color: palette.emerald }]}>
-                  {testNotifFeedback}
-                </Text>
-              )}
+              <View style={[styles.soundTargetToggle, { backgroundColor: palette.surfaceSoft, borderColor: palette.borderSoft }]}>
+                <Pressable
+                  onPress={() => setSoundTarget('habits')}
+                  style={[
+                    styles.soundTargetBtn,
+                    soundTarget === 'habits' && { backgroundColor: palette.blue },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.soundTargetBtnText,
+                      { color: soundTarget === 'habits' ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    Rutin
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setSoundTarget('payments')}
+                  style={[
+                    styles.soundTargetBtn,
+                    soundTarget === 'payments' && { backgroundColor: palette.emerald },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.soundTargetBtnText,
+                      { color: soundTarget === 'payments' ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    Cüzdan
+                  </Text>
+                </Pressable>
+              </View>
             </View>
 
             <ScrollView
@@ -667,18 +702,20 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             >
               {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
                 const selected = activeSound.id === opt.id;
+                const activeTint =
+                  soundTarget === 'payments' ? palette.emerald : palette.blue;
                 return (
                   <Pressable
                     key={opt.id}
                     onPress={() => {
-                      setNotificationSound(opt.id);
+                      setNotificationSound(opt.id, soundTarget);
                       playNotificationSoundPreview(opt.id);
                     }}
                     style={[
                       styles.soundChip,
                       {
-                        backgroundColor: selected ? palette.blue : palette.surfaceSoft,
-                        borderColor: selected ? palette.blue : palette.borderSoft,
+                        backgroundColor: selected ? activeTint : palette.surfaceSoft,
+                        borderColor: selected ? activeTint : palette.borderSoft,
                       },
                     ]}
                   >
@@ -694,6 +731,12 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                 );
               })}
             </ScrollView>
+
+            {testNotifFeedback && (
+              <Text style={[styles.testNotifText, { color: palette.emerald, marginTop: 4 }]}>
+                {testNotifFeedback}
+              </Text>
+            )}
 
             <View style={styles.testNotifRow}>
               <Pressable
@@ -2487,5 +2530,21 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  soundTargetToggle: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 2,
+    gap: 2,
+  },
+  soundTargetBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  soundTargetBtnText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
   },
 });

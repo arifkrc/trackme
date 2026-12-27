@@ -393,9 +393,12 @@ export async function syncScheduledReminders(
     await Notifications.cancelAllScheduledNotificationsAsync();
     if (enabledReminders.length === 0) return true;
 
-    const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+    const habitSound = state.notificationSound;
+    const paymentSound = state.paymentNotificationSound ?? state.notificationSound;
+    const habitChannel = await ensureSoundChannel(habitSound);
+    const paymentChannel = await ensureSoundChannel(paymentSound);
     await ensureSilentUpdateChannel();
-    const perm = await ensureNotificationPermissions(state.notificationSound);
+    const perm = await ensureNotificationPermissions(habitSound);
     if (perm !== 'granted') return false;
 
     const habitsPayload = buildInteractiveNotificationPayload(state, 'habits');
@@ -405,6 +408,7 @@ export async function syncScheduledReminders(
 
     for (const rem of enabledReminders) {
       const target: ReminderTarget = rem.target === 'payments' ? 'payments' : 'habits';
+      const targetChannel = target === 'payments' ? paymentChannel : habitChannel;
       const payload = buildInteractiveNotificationPayload(state, target, rem.label);
       const [hStr, mStr] = rem.time.split(':');
       const hour = Math.min(23, Math.max(0, Number(hStr) || 9));
@@ -415,7 +419,7 @@ export async function syncScheduledReminders(
         content: {
           title: payload.title,
           body: payload.body,
-          sound: soundFile ?? 'default',
+          sound: targetChannel.soundFile ?? 'default',
           autoDismiss: false,
           categoryIdentifier: payload.categoryId,
           data: { reminderId: rem.id, target, label: rem.label },
@@ -424,7 +428,7 @@ export async function syncScheduledReminders(
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
           hour,
           minute,
-          ...(Platform.OS === 'android' ? { channelId } : {}),
+          ...(Platform.OS === 'android' ? { channelId: targetChannel.channelId } : {}),
         },
       });
     }
@@ -482,9 +486,13 @@ export async function sendTestReminderNotification(
   if (Platform.OS === 'web') return { ok: false, permission: 'denied' };
   configureForegroundNotificationHandler();
 
-  const { channelId, soundFile } = await ensureSoundChannel(state.notificationSound);
+  const selectedSoundId =
+    target === 'payments'
+      ? state.paymentNotificationSound ?? state.notificationSound
+      : state.notificationSound;
+  const { channelId, soundFile } = await ensureSoundChannel(selectedSoundId);
   await ensureSilentUpdateChannel();
-  const permission = await ensureNotificationPermissions(state.notificationSound);
+  const permission = await ensureNotificationPermissions(selectedSoundId);
   if (permission !== 'granted') {
     return { ok: false, permission };
   }
