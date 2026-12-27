@@ -54,6 +54,9 @@ import {
   getWeekOfYear,
   MONTHS_TR,
   parseDateKey,
+  formatMoneyEditable,
+  parseMoneyInput,
+  sanitizeMoneyInput,
   toDateKey,
   toMonthKey,
 } from '@/utils/dates';
@@ -125,7 +128,7 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
   const [hideIncomeValues, setHideIncomeValues] = useState(false);
 
   const handleQuickAddIncome = useCallback(() => {
-    const amount = Number(incomeAmount.replace(/[^0-9.]/g, ''));
+    const amount = parseMoneyInput(incomeAmount);
     if (!amount || amount <= 0) return;
     onAddIncome({
       amount,
@@ -159,8 +162,8 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
         </View>
         <TextInput
           value={incomeAmount}
-          onChangeText={setIncomeAmount}
-          keyboardType="numeric"
+          onChangeText={(t) => setIncomeAmount(sanitizeMoneyInput(t))}
+          keyboardType="decimal-pad"
           placeholder="Tutar"
           placeholderTextColor={palette.mutedLight}
           style={[styles.incomeAmountInput, { color: palette.ink }]}
@@ -674,11 +677,11 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   }, [state.monthlyBudget, state.categoryBudgets, expenseCategories]);
 
   const handleSaveBudgets = useCallback(() => {
-    const parsedMonthly = Number(monthlyBudgetInput.replace(/[^0-9]/g, ''));
+    const parsedMonthly = parseMoneyInput(monthlyBudgetInput);
     setMonthlyBudget(parsedMonthly > 0 ? parsedMonthly : undefined);
     for (const cat of expenseCategories) {
       const raw = catBudgetInputs[cat.id] ?? '';
-      const parsed = Number(raw.replace(/[^0-9]/g, ''));
+      const parsed = parseMoneyInput(raw);
       setCategoryBudget(cat.id, parsed > 0 ? parsed : undefined);
     }
     setBudgetModalOpen(false);
@@ -2069,8 +2072,8 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                           />
                           <TextInput
                             value={editIncomeAmount}
-                            onChangeText={(t) => setEditIncomeAmount(t.replace(/[^0-9]/g, ''))}
-                            keyboardType="number-pad"
+                            onChangeText={(t) => setEditIncomeAmount(sanitizeMoneyInput(t))}
+                            keyboardType="decimal-pad"
                             placeholder="Tutar"
                             placeholderTextColor={palette.mutedLight}
                             style={[
@@ -2098,7 +2101,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                           </Pressable>
                           <Pressable
                             onPress={() => {
-                              const parsed = Number(editIncomeAmount.replace(/[^0-9]/g, ''));
+                              const parsed = parseMoneyInput(editIncomeAmount);
                               if (editIncomeTitle.trim() && parsed > 0) {
                                 updateIncome({
                                   id: inc.id,
@@ -2139,7 +2142,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                           onPress={() => {
                             setEditingIncomeId(inc.id);
                             setEditIncomeTitle(inc.title);
-                            setEditIncomeAmount(String(inc.amount));
+                            setEditIncomeAmount(formatMoneyEditable(inc.amount));
                           }}
                           hitSlop={8}
                           style={styles.deleteBtn}
@@ -2185,8 +2188,8 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         </Text>
         <TextInput
           value={monthlyBudgetInput}
-          onChangeText={(txt) => setMonthlyBudgetInput(txt.replace(/[^0-9]/g, ''))}
-          keyboardType="number-pad"
+          onChangeText={(txt) => setMonthlyBudgetInput(sanitizeMoneyInput(txt))}
+          keyboardType="decimal-pad"
           placeholder="Örn: 20000"
           placeholderTextColor={palette.mutedLight}
           style={[
@@ -2225,10 +2228,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 onChangeText={(txt) =>
                   setCatBudgetInputs((prev) => ({
                     ...prev,
-                    [cat.id]: txt.replace(/[^0-9]/g, ''),
+                    [cat.id]: sanitizeMoneyInput(txt),
                   }))
                 }
-                keyboardType="number-pad"
+                keyboardType="decimal-pad"
                 placeholder="Limitsiz"
                 placeholderTextColor={palette.mutedLight}
                 style={[

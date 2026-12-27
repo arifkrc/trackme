@@ -1760,7 +1760,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     triggerHaptic('light');
     setState((prev) => ({
       ...prev,
-      monthlyBudget: amount && amount > 0 ? Math.round(amount) : undefined,
+      monthlyBudget: amount && amount > 0 ? Math.round(amount * 100) / 100 : undefined,
     }));
   }, []);
 
@@ -1770,7 +1770,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => {
         const next = { ...(prev.categoryBudgets ?? {}) };
         if (amount && amount > 0) {
-          next[category] = Math.round(amount);
+          next[category] = Math.round(amount * 100) / 100;
         } else {
           delete next[category];
         }
@@ -1797,8 +1797,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           {
             id: newId,
             title: cleanTitle,
-            target: Math.round(params.target),
-            saved: Math.max(0, Math.round(params.saved ?? 0)),
+            target: Math.round(params.target * 100) / 100,
+            saved: Math.max(0, Math.round((params.saved ?? 0) * 100) / 100),
             createdAt: toDateKey(getTodayDate()),
           },
         ],
@@ -1819,8 +1819,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => {
         const targetGoal = (prev.savingsGoals ?? []).find((g) => g.id === goalId);
         if (!targetGoal) return prev;
-        const nextSaved = Math.max(0, Math.round(targetGoal.saved + delta));
-        const appliedDelta = nextSaved - targetGoal.saved;
+        const nextSaved = Math.max(0, Math.round((targetGoal.saved + delta) * 100) / 100);
+        const appliedDelta = Math.round((nextSaved - targetGoal.saved) * 100) / 100;
         if (appliedDelta === 0) return prev;
 
         const nextTx = {
@@ -1856,8 +1856,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...g,
                 title: cleanTitle,
-                target: Math.round(params.target),
-                saved: Math.max(0, Math.round(params.saved)),
+                target: Math.round(params.target * 100) / 100,
+                saved: Math.max(0, Math.round(params.saved * 100) / 100),
               }
             : g
         ),

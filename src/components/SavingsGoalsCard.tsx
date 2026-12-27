@@ -11,6 +11,11 @@ import { SoftSheetModal } from '@/components/SoftSheetModal';
 import type { getCardShadow, ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import type { SavingsGoalItem } from '@/types/app';
+import {
+  formatMoneyEditable,
+  parseMoneyInput,
+  sanitizeMoneyInput,
+} from '@/utils/dates';
 
 interface SavingsGoalsCardProps {
   goals: SavingsGoalItem[];
@@ -97,15 +102,15 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   const openEditModal = useCallback((goal: SavingsGoalItem) => {
     setEditingGoal(goal);
     setTitleInput(goal.title);
-    setTargetInput(String(goal.target));
-    setSavedInput(String(goal.saved));
+    setTargetInput(formatMoneyEditable(goal.target));
+    setSavedInput(formatMoneyEditable(goal.saved));
     setFormModalOpen(true);
   }, []);
 
   const handleSaveGoal = useCallback(() => {
     const cleanTitle = titleInput.trim();
-    const target = Number(targetInput.replace(/[^0-9]/g, ''));
-    const saved = Number(savedInput.replace(/[^0-9]/g, '')) || 0;
+    const target = parseMoneyInput(targetInput);
+    const saved = parseMoneyInput(savedInput);
     if (!cleanTitle || !target || target <= 0) return;
 
     Keyboard.dismiss();
@@ -145,7 +150,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
     (overrideAmount?: number) => {
       if (!depositGoal) return;
       const amt =
-        overrideAmount ?? Number(depositRaw.replace(/[^0-9]/g, ''));
+        overrideAmount ?? parseMoneyInput(depositRaw);
       if (!amt || amt <= 0) return;
 
       const targetGoalId = depositGoal.id;
@@ -567,8 +572,8 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
             </Text>
             <TextInput
               value={targetInput}
-              onChangeText={(t) => setTargetInput(t.replace(/[^0-9]/g, ''))}
-              keyboardType="number-pad"
+              onChangeText={(t) => setTargetInput(sanitizeMoneyInput(t))}
+              keyboardType="decimal-pad"
               placeholder="15000"
               placeholderTextColor={palette.mutedLight}
               style={[
@@ -588,8 +593,8 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
             </Text>
             <TextInput
               value={savedInput}
-              onChangeText={(t) => setSavedInput(t.replace(/[^0-9]/g, ''))}
-              keyboardType="number-pad"
+              onChangeText={(t) => setSavedInput(sanitizeMoneyInput(t))}
+              keyboardType="decimal-pad"
               placeholder="0"
               placeholderTextColor={palette.mutedLight}
               style={[
@@ -735,8 +740,8 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
         </Text>
         <TextInput
           value={depositRaw}
-          onChangeText={(t) => setDepositRaw(t.replace(/[^0-9]/g, ''))}
-          keyboardType="number-pad"
+          onChangeText={(t) => setDepositRaw(sanitizeMoneyInput(t))}
+          keyboardType="decimal-pad"
           placeholder="Örn: 750"
           placeholderTextColor={palette.mutedLight}
           returnKeyType="done"

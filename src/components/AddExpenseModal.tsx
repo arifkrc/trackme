@@ -16,7 +16,14 @@ import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
-import { addDays, getTodayDate, toDateKey } from '@/utils/dates';
+import {
+  addDays,
+  formatMoneyEditable,
+  getTodayDate,
+  parseMoneyInput,
+  sanitizeMoneyInput,
+  toDateKey,
+} from '@/utils/dates';
 import { getInstallmentEndPreviewTR } from '@/utils/recurring';
 
 const EXPENSE_INSTALLMENT_PRESETS = [0, 3, 6, 9, 12];
@@ -81,7 +88,7 @@ function AddExpenseModalInner({
   );
 
   const amountRaw =
-    amountOverride ?? (editingExpense ? String(editingExpense.amount) : '');
+    amountOverride ?? (editingExpense ? formatMoneyEditable(editingExpense.amount) : '');
   const title = titleOverride ?? (editingExpense ? editingExpense.title : '');
   const category: ExpenseCategoryId =
     categoryOverride ?? (editingExpense ? editingExpense.category : 'market');
@@ -108,7 +115,7 @@ function AddExpenseModalInner({
   };
 
   const handleSave = () => {
-    const amount = Number(amountRaw.replace(/[^0-9.]/g, ''));
+    const amount = parseMoneyInput(amountRaw);
     const trimmed = title.trim();
     if (!amount || amount <= 0 || !trimmed) return;
 
@@ -211,8 +218,8 @@ function AddExpenseModalInner({
         </Text>
         <TextInput
           value={amountRaw}
-          onChangeText={setAmountOverride}
-          keyboardType="numeric"
+          onChangeText={(t) => setAmountOverride(sanitizeMoneyInput(t))}
+          keyboardType="decimal-pad"
           placeholder="0"
           placeholderTextColor={palette.mutedLight}
           style={[

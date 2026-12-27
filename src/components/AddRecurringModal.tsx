@@ -19,7 +19,12 @@ import {
   type RecurringFrequency,
   type RecurringKind,
 } from '@/types/app';
-import { getTodayDate } from '@/utils/dates';
+import {
+  formatMoneyEditable,
+  getTodayDate,
+  parseMoneyInput,
+  sanitizeMoneyInput,
+} from '@/utils/dates';
 import { getInstallmentEndPreviewTR } from '@/utils/recurring';
 
 const INSTALLMENT_PRESETS = [0, 3, 6, 9, 12];
@@ -148,7 +153,8 @@ function AddRecurringModalContent({
   const isIncome = kind === 'income';
   const title = titleOverride ?? (editingItem ? editingItem.title : '');
   const parentTitle = parentOverride ?? initialParentTitle;
-  const amountRaw = amountOverride ?? (editingItem ? String(editingItem.amount) : '');
+  const amountRaw =
+    amountOverride ?? (editingItem ? formatMoneyEditable(editingItem.amount) : '');
   const dayRaw = dayOverride ?? String(editingItem ? editingItem.dayOfMonth : defaultDay);
   const frequency: RecurringFrequency =
     freqOverride ??
@@ -189,7 +195,7 @@ function AddRecurringModalContent({
 
   const handleSave = () => {
     const trimmed = title.trim();
-    const amount = Number(amountRaw.replace(/[^0-9.]/g, '')) || 0;
+    const amount = parseMoneyInput(amountRaw);
     const dayOfMonth = Math.min(31, Math.max(1, Number(dayRaw.replace(/[^0-9]/g, '')) || 1));
     const totalInstallments = parsedInstallments > 0 ? parsedInstallments : undefined;
     if (!trimmed) return;
@@ -326,8 +332,8 @@ function AddRecurringModalContent({
           </Text>
           <TextInput
             value={amountRaw}
-            onChangeText={setAmountOverride}
-            keyboardType="numeric"
+            onChangeText={(t) => setAmountOverride(sanitizeMoneyInput(t))}
+            keyboardType="decimal-pad"
             placeholder="0"
             placeholderTextColor={palette.mutedLight}
             style={[
