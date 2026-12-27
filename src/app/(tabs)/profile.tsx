@@ -21,6 +21,7 @@ import {
 } from '@/components/CalendarVisibilityModal';
 import { ChainReportModal } from '@/components/ChainReportModal';
 import { FaqModal } from '@/components/FaqModal';
+import { GentleFlowerSnow } from '@/components/GentleFlowerSnow';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
@@ -544,6 +545,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       colors={[palette.bgGradientTop, palette.bg, palette.bgGradientBottom]}
       style={styles.screen}
     >
+      {isSpecialUser && <GentleFlowerSnow isDark={palette.mode === 'dark'} />}
       <ScrollView
         ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
