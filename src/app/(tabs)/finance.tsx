@@ -18,7 +18,6 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing as ReanimatedEasing,
   FadeInDown,
-  FadeOutUp,
   LinearTransition,
   runOnJS,
 } from 'react-native-reanimated';
@@ -81,7 +80,6 @@ const FINANCE_LAYOUT = LinearTransition.duration(240).easing(
 const FINANCE_ENTER = FadeInDown.duration(210).easing(
   ReanimatedEasing.bezier(0.22, 1, 0.36, 1)
 );
-const FINANCE_EXIT = FadeOutUp.duration(160);
 
 const FINANCE_PERIOD_OPTIONS = [
   { id: 'day' as const, label: 'Gün' },
@@ -92,6 +90,7 @@ const FINANCE_PERIOD_OPTIONS = [
 interface IncomeBarCardProps {
   currencySymbol: string;
   totalIncome: number;
+  totalSavings: number;
   balance: number;
   palette: ThemePalette;
   cardShadow: ReturnType<typeof getCardShadow>;
@@ -100,12 +99,13 @@ interface IncomeBarCardProps {
 }
 
 /**
- * Isolated memoized income quick-add bar:
+ * Isolated memoized income & savings quick-add bar:
  * Keystrokes and hide/show balance toggles NEVER re-render charts, expenses, or recurring lists!
  */
 const IncomeBarCard = React.memo(function IncomeBarCard({
   currencySymbol,
   totalIncome,
+  totalSavings,
   balance,
   palette,
   cardShadow,
@@ -180,22 +180,33 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
         </Pressable>
       </View>
 
-      {totalIncome > 0 && (
+      {(totalIncome > 0 || totalSavings > 0) && (
         <View style={styles.incomeSummaryLine}>
-          <View style={styles.incomeSummaryLeft}>
+          <View style={[styles.incomeSummaryLeft, { flexWrap: 'wrap' }]}>
             <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
-              Toplam:{' '}
+              Gelir:{' '}
               <Text style={[styles.incomeSummaryVal, { color: palette.emerald }]}>
                 {hideIncomeValues ? '•••••' : fmtMoney(totalIncome)}
               </Text>
             </Text>
+            {totalSavings > 0 && (
+              <>
+                <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
+                <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
+                  Birikim:{' '}
+                  <Text style={[styles.incomeSummaryVal, { color: palette.blue }]}>
+                    {hideIncomeValues ? '•••••' : fmtMoney(totalSavings)}
+                  </Text>
+                </Text>
+              </>
+            )}
             <View style={[styles.incomeSummaryDot, { backgroundColor: palette.mutedLight }]} />
             <Text style={[styles.incomeSummaryLabel, { color: palette.muted }]}>
               Kalan:{' '}
               <Text
                 style={[
                   styles.incomeSummaryVal,
-                  { color: balance < 0 ? palette.rose : palette.blue },
+                  { color: balance < 0 ? palette.rose : palette.ink },
                 ]}
               >
                 {hideIncomeValues ? '•••••' : fmtMoney(balance)}
@@ -269,7 +280,6 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
 
   const [period, setPeriod] = useState<PeriodView>('day');
   const [dayOffset, setDayOffset] = useState(0);
-  const [showOverview, setShowOverview] = useState(false);
   const [monthExpensesExpanded, setMonthExpensesExpanded] = useState(false);
   const [expenseSearch, setExpenseSearch] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<
@@ -310,9 +320,11 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     () => state.expenses.reduce((acc, item) => acc + item.amount, 0),
     [state.expenses]
   );
+  const totalSavings = useMemo(
+    () => (state.savingsGoals ?? []).reduce((acc, g) => acc + g.saved, 0),
+    [state.savingsGoals]
+  );
   const balance = totalIncome - totalExpenseAll;
-  const spendPct =
-    totalIncome > 0 ? Math.min(100, Math.round((totalExpenseAll / totalIncome) * 100)) : 0;
 
   // Build Parent -> Children tree for Sabit Ödemeler
   const currentMonthKey = toMonthKey(today.getFullYear(), today.getMonth());
@@ -659,10 +671,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           },
         ]}
       >
-        {/* Minimal Header + Genel Özet Toggle */}
+        {/* Minimal Header + Budget Limit Button */}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.screenTitle, { color: palette.ink }]}>Harcamalar</Text>
+            <Text style={[styles.screenTitle, { color: palette.ink }]}>Cüzdan</Text>
             <Text style={[styles.screenSubtitle, { color: palette.muted }]}>
               {periodSubtitle}
             </Text>
@@ -700,37 +712,14 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 Limit
               </Text>
             </Pressable>
-            <Pressable
-              onPress={() => setShowOverview((v) => !v)}
-              style={[
-                styles.overviewToggle,
-                {
-                  backgroundColor: showOverview ? palette.blue : palette.blueSoft,
-                  borderColor: showOverview ? palette.blue : palette.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name="pie-chart-outline"
-                size={14}
-                color={showOverview ? '#FFFFFF' : palette.blue}
-              />
-              <Text
-                style={[
-                  styles.overviewToggleText,
-                  { color: showOverview ? '#FFFFFF' : palette.blue },
-                ]}
-              >
-                Özet
-              </Text>
-            </Pressable>
           </View>
         </View>
 
-        {/* TOP 1-ROW INCOME INPUT + COMPACT TOPLAM · KALAN STRIP (isolated memo) */}
+        {/* TOP 1-ROW INCOME & SAVINGS BAR + COMPACT GELİR · BİRİKİM · KALAN STRIP */}
         <IncomeBarCard
           currencySymbol={currencySymbol}
           totalIncome={totalIncome}
+          totalSavings={totalSavings}
           balance={balance}
           palette={palette}
           cardShadow={cardShadow}
@@ -855,58 +844,6 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               </View>
             )}
           </Pressable>
-        )}
-
-        {/* OPTIONAL GENERAL OVERVIEW (smooth Reanimated reveal) */}
-        {showOverview && (
-          <Reanimated.View entering={FINANCE_ENTER} exiting={FINANCE_EXIT}>
-            <LinearGradient
-              colors={[palette.blue, '#1D63ED', palette.blueNavy]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={[styles.balanceCard, cardShadow]}
-            >
-            <View style={styles.balanceTopRow}>
-              <View>
-                <Text style={styles.balanceLabel}>Genel Net Bakiye</Text>
-                <Text style={styles.balanceAmount}>{fmtMoney(balance)}</Text>
-              </View>
-              <View style={styles.monthTag}>
-                <Text style={styles.monthTagText}>%{Math.max(0, 100 - spendPct)} kalan</Text>
-              </View>
-            </View>
-
-            <View style={styles.balanceGrid}>
-              <View style={styles.balanceSubBox}>
-                <Text style={styles.balanceSubLabel}>Toplam Gelir</Text>
-                <Text style={styles.balanceSubValue}>{fmtMoney(totalIncome)}</Text>
-              </View>
-              <View style={styles.balanceSubBox}>
-                <Text style={styles.balanceSubLabel}>Toplam Gider</Text>
-                <Text style={styles.balanceSubValue}>
-                  {fmtMoney(totalExpenseAll)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.ratioTrack}>
-              <View style={[styles.ratioFill, { width: `${spendPct}%` }]} />
-            </View>
-
-            {state.incomes.length > 0 && (
-              <View style={styles.overviewIncomes}>
-                {state.incomes.slice(0, 3).map((inc) => (
-                  <View key={inc.id} style={styles.overviewIncomeRow}>
-                    <Text style={styles.overviewIncomeTitle}>{inc.title}</Text>
-                    <Text style={styles.overviewIncomeVal}>
-                      +{fmtMoney(inc.amount)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </LinearGradient>
-          </Reanimated.View>
         )}
 
         {/* SCREEN TIME STYLE PERIOD SWITCHER: Gün | Hafta | Ay */}

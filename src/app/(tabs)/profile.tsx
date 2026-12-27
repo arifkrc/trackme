@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
+import { SavingsGoalsCard } from '@/components/SavingsGoalsCard';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { WrappedReportModal } from '@/components/WrappedReportModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
@@ -42,6 +43,7 @@ import {
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
+import { getRecurringMonthlyEstimate, isRecurringIncome } from '@/utils/recurring';
 import {
   playNotificationSoundPreview,
   sendTestReminderNotification,
@@ -105,13 +107,21 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     addExpenseCategory,
     updateExpenseCategory,
     deleteExpenseCategory,
+    addSavingsGoal,
+    depositSavingsGoal,
+    updateSavingsGoal,
+    deleteSavingsGoal,
     addReminder,
     toggleReminder,
     deleteReminder,
     setNotificationSound,
+    setUserName,
     importBackupState,
     resetWithFreshUser,
   } = store;
+
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
 
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
   const [remTarget, setRemTarget] = useState<ReminderTarget>('habits');
@@ -153,6 +163,45 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const activeSound = getNotificationSoundOption(state.notificationSound);
   const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+
+  const fmtMoney = useCallback(
+    (val: number) => formatCurrency(val, state.currency),
+    [state.currency]
+  );
+
+  const savingsSummary = useMemo(() => {
+    const list = state.savingsGoals ?? [];
+    let active = 0;
+    let completed = 0;
+    let totalSaved = 0;
+    for (const g of list) {
+      totalSaved += g.saved;
+      if (g.target > 0 && g.saved >= g.target) completed += 1;
+      else active += 1;
+    }
+    return { active, completed, totalSaved };
+  }, [state.savingsGoals]);
+
+  const recurringExpenseMonthly = useMemo(
+    () =>
+      state.recurringPayments
+        .filter((r) => !isRecurringIncome(r))
+        .reduce((s, r) => s + getRecurringMonthlyEstimate(r), 0),
+    [state.recurringPayments]
+  );
+
+  const handleStartEditName = useCallback(() => {
+    setNameDraft(state.userName);
+    setEditingName(true);
+  }, [state.userName]);
+
+  const handleSaveUserName = useCallback(() => {
+    const cleaned = nameDraft.trim().slice(0, 28);
+    if (cleaned) {
+      setUserName(cleaned);
+    }
+    setEditingName(false);
+  }, [nameDraft, setUserName]);
 
   const handleExportBackup = useCallback(async () => {
     const res = await exportBackupJson(state);
@@ -228,10 +277,6 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const totalExpense = useMemo(
     () => state.expenses.reduce((s, e) => s + e.amount, 0),
     [state.expenses]
-  );
-  const recurringTotal = useMemo(
-    () => state.recurringPayments.reduce((s, r) => s + r.amount, 0),
-    [state.recurringPayments]
   );
 
   const initials = state.userName
@@ -361,9 +406,65 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </LinearGradient>
 
           <View style={{ flex: 1 }}>
-            <Text style={[styles.userName, { color: palette.ink }]}>{state.userName}</Text>
+            {editingName ? (
+              <View style={styles.nameEditRow}>
+                <TextInput
+                  value={nameDraft}
+                  onChangeText={(t) => setNameDraft(t.slice(0, 28))}
+                  maxLength={28}
+                  autoFocus
+                  placeholder="Adın (maks. 28 karakter)"
+                  placeholderTextColor={palette.mutedLight}
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveUserName}
+                  style={[
+                    styles.nameEditInput,
+                    {
+                      backgroundColor: palette.surfaceTint,
+                      borderColor: palette.blue,
+                      color: palette.ink,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={handleSaveUserName}
+                  hitSlop={6}
+                  style={[styles.nameEditBtn, { backgroundColor: palette.blue }]}
+                >
+                  <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                </Pressable>
+                <Pressable
+                  onPress={() => setEditingName(false)}
+                  hitSlop={6}
+                  style={[styles.nameEditBtn, { backgroundColor: palette.surfaceSoft }]}
+                >
+                  <Ionicons name="close" size={14} color={palette.muted} />
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.nameDisplayRow}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.userName, { color: palette.ink, flexShrink: 1 }]}
+                >
+                  {state.userName}
+                </Text>
+                <Pressable
+                  onPress={handleStartEditName}
+                  hitSlop={8}
+                  accessibilityLabel="Kullanıcı adını düzenle"
+                  style={({ pressed }) => [
+                    styles.namePencilBtn,
+                    { backgroundColor: palette.surfaceSoft },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons name="create-outline" size={14} color={palette.blue} />
+                </Pressable>
+              </View>
+            )}
             <Text style={[styles.userSub, { color: palette.muted }]}>
-              MeTracker · {today.getFullYear()} Hedef Yılı
+              {today.getFullYear()} Hedef Yılı
             </Text>
           </View>
 
@@ -635,7 +736,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
         </View>
 
-        {/* Financial Summary */}
+        {/* Cüzdan (Finansal Özet + Birikim Hedefleri + Ödeme Grupları + Harcama Kategorileri) */}
         <View
           style={[
             styles.card,
@@ -643,7 +744,13 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
         >
-          <Text style={[styles.cardTitle, { color: palette.ink }]}>Finansal Özet</Text>
+          <View style={[styles.settingLeft, { marginBottom: 8 }]}>
+            <Ionicons name="wallet-outline" size={17} color={palette.blue} />
+            <Text style={[styles.cardTitle, { color: palette.ink, marginBottom: 0 }]}>
+              Cüzdan
+            </Text>
+          </View>
+
           <View style={styles.infoRow}>
             <Text style={[styles.infoLabel, { color: palette.muted }]}>Bu Ay Net Kalan</Text>
             <Text style={[styles.infoValue, { color: palette.blue }]}>
@@ -652,68 +759,48 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
             <Text style={[styles.infoLabel, { color: palette.muted }]}>
-              Sabit Aylık Ödemeler ({state.recurringPayments.length})
+              Sabit Aylık Giderler ({state.recurringPayments.filter((r) => !isRecurringIncome(r)).length})
             </Text>
             <Text style={[styles.infoValue, { color: palette.ink }]}>
-              {formatCurrency(recurringTotal, state.currency)}
+              {formatCurrency(recurringExpenseMonthly, state.currency)}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
-            <Text style={[styles.infoLabel, { color: palette.muted }]}>Aktif Hedef Sayısı</Text>
-            <Text style={[styles.infoValue, { color: palette.ink }]}>
-              {state.goals.length} hedef
+            <Text style={[styles.infoLabel, { color: palette.muted }]}>Toplam Birikim</Text>
+            <Text style={[styles.infoValue, { color: palette.emerald }]}>
+              {formatCurrency(savingsSummary.totalSaved, state.currency)}
             </Text>
           </View>
-        </View>
-
-        {/* Appearance & App Settings */}
-        <View
-          style={[
-            styles.card,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.ink }]}>Görünüm & Ayarlar</Text>
-
-          <View style={styles.infoRow}>
-            <View style={styles.settingLeft}>
-              <Ionicons
-                name={palette.mode === 'dark' ? 'moon' : 'sunny'}
-                size={16}
-                color={palette.blue}
-              />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>Koyu Tema</Text>
-            </View>
-            <Switch
-              value={palette.mode === 'dark'}
-              onValueChange={toggleThemeMode}
-              trackColor={{ false: palette.border, true: palette.blue }}
-              thumbColor="#FFFFFF"
-            />
+          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
+            <Text style={[styles.infoLabel, { color: palette.muted }]}>Aktif Birikim Hedefi</Text>
+            <Text style={[styles.infoValue, { color: palette.ink }]}>
+              {savingsSummary.active} aktif
+              {savingsSummary.completed > 0 ? ` · ${savingsSummary.completed} tamam` : ''}
+            </Text>
           </View>
 
-          <Pressable
-            onPress={() => setCurrencyModalOpen(true)}
-            style={({ pressed }) => [
-              styles.infoRow,
+          {/* All Savings Goals (Active + Completed) tracked right inside Profile -> Cüzdan */}
+          <View
+            style={[
+              styles.groupsSection,
               { borderTopWidth: 1, borderTopColor: palette.borderSoft },
-              pressed && styles.pressed,
             ]}
           >
-            <View style={styles.settingLeft}>
-              <Ionicons name="cash-outline" size={16} color={palette.blue} />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>Para Birimi</Text>
-            </View>
-            <View style={styles.currencyValueWrap}>
-              <View style={[styles.currencyPill, { backgroundColor: palette.blueSoft }]}>
-                <Text style={[styles.currencyPillText, { color: palette.blue }]}>
-                  {activeCurrency.code} ({activeCurrency.symbol})
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
-            </View>
-          </Pressable>
+            <SavingsGoalsCard
+              goals={state.savingsGoals ?? []}
+              currencySymbol={activeCurrency.symbol}
+              lastAddedId={lastAddedId}
+              palette={palette}
+              cardShadow={cardShadow}
+              fmtMoney={fmtMoney}
+              showCompleted
+              embedded
+              onAdd={addSavingsGoal}
+              onDeposit={depositSavingsGoal}
+              onUpdate={updateSavingsGoal}
+              onDelete={deleteSavingsGoal}
+            />
+          </View>
 
           {/* Manageable Parent Payment Groups (used inside Recurring Payment modal) */}
           <View
@@ -734,7 +821,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </Text>
             </View>
             <Text style={[styles.groupsHint, { color: palette.muted }]}>
-              Düzenli ödeme eklerken seçebileceğin platform grupları (YouTube, Apple vb.)
+              Düzenli işlem eklerken seçebileceğin platform grupları (YouTube, Apple vb.)
             </Text>
 
             {state.paymentGroups.length > 0 && (
@@ -1005,6 +1092,56 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </>
             )}
           </View>
+        </View>
+
+        {/* Appearance & App Settings */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: palette.ink }]}>Görünüm & Ayarlar</Text>
+
+          <View style={styles.infoRow}>
+            <View style={styles.settingLeft}>
+              <Ionicons
+                name={palette.mode === 'dark' ? 'moon' : 'sunny'}
+                size={16}
+                color={palette.blue}
+              />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>Koyu Tema</Text>
+            </View>
+            <Switch
+              value={palette.mode === 'dark'}
+              onValueChange={toggleThemeMode}
+              trackColor={{ false: palette.border, true: palette.blue }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
+
+          <Pressable
+            onPress={() => setCurrencyModalOpen(true)}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="cash-outline" size={16} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>Para Birimi</Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <View style={[styles.currencyPill, { backgroundColor: palette.blueSoft }]}>
+                <Text style={[styles.currencyPillText, { color: palette.blue }]}>
+                  {activeCurrency.code} ({activeCurrency.symbol})
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
+          </Pressable>
 
           {/* Usage Guide Row */}
           <Pressable
@@ -2317,5 +2454,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: FONTS.bodyMedium,
     marginTop: 1,
+  },
+  nameDisplayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  namePencilBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nameEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  nameEditInput: {
+    flex: 1,
+    borderWidth: 1.2,
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    fontSize: 14,
+    fontFamily: FONTS.bodyBold,
+  },
+  nameEditBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

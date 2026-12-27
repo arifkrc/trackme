@@ -18,6 +18,10 @@ interface SavingsGoalsCardProps {
   palette: ThemePalette;
   cardShadow: ReturnType<typeof getCardShadow>;
   fmtMoney: (val: number) => string;
+  /** When false (Cüzdan screen), hides completed goals so they live in Profile › Cüzdan. Default: false. */
+  showCompleted?: boolean;
+  /** Render flat without outer card container (for embedding inside Profile's Cüzdan card). */
+  embedded?: boolean;
   onAdd: (params: { title: string; target: number; saved?: number }) => void;
   onDeposit: (goalId: string, delta: number) => void;
   onUpdate: (params: { id: string; title: string; target: number; saved: number }) => void;
@@ -33,6 +37,8 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   palette,
   cardShadow,
   fmtMoney,
+  showCompleted = false,
+  embedded = false,
   onAdd,
   onDeposit,
   onUpdate,
@@ -50,6 +56,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   const [depositRaw, setDepositRaw] = useState('');
   const [depositMode, setDepositMode] = useState<'add' | 'withdraw'>('add');
   const [coinDropCounts, setCoinDropCounts] = useState<Record<string, number>>({});
+  const [lastDepositRatios, setLastDepositRatios] = useState<Record<string, number>>({});
   const coinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const depositGoal = useMemo(
@@ -119,6 +126,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
       if (!amt || amt <= 0) return;
 
       const targetGoalId = depositGoal.id;
+      const depositRatio = depositGoal.target > 0 ? amt / depositGoal.target : 0.1;
       const isAdd = depositMode === 'add';
       const delta = isAdd ? amt : -amt;
 
@@ -137,10 +145,11 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
         onDeposit(targetGoalId, delta);
       });
 
-      // Trigger the 120Hz coin-drop + jar squish animation on the card right as the sheet clears
+      // Trigger the 120Hz ratio-aware coin/banknote-drop + jar squish animation on the card
       if (isAdd) {
         if (coinTimerRef.current) clearTimeout(coinTimerRef.current);
         coinTimerRef.current = setTimeout(() => {
+          setLastDepositRatios((prev) => ({ ...prev, [targetGoalId]: depositRatio }));
           setCoinDropCounts((prev) => ({
             ...prev,
             [targetGoalId]: (prev[targetGoalId] ?? 0) + 1,
@@ -151,31 +160,45 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
     [depositGoal, depositRaw, depositMode, onDeposit]
   );
 
-  const { totalSaved, totalTarget } = useMemo(
-    () => ({
+  const { visibleGoals, completedCount, totalSaved, totalTarget } = useMemo(() => {
+    const active: SavingsGoalItem[] = [];
+    const completed: SavingsGoalItem[] = [];
+    for (const g of goals) {
+      if (g.target > 0 && g.saved >= g.target) completed.push(g);
+      else active.push(g);
+    }
+    const list = showCompleted ? [...active, ...completed] : active;
+    return {
+      visibleGoals: list,
+      completedCount: completed.length,
       totalSaved: goals.reduce((s, g) => s + g.saved, 0),
       totalTarget: goals.reduce((s, g) => s + g.target, 0),
-    }),
-    [goals]
-  );
+    };
+  }, [goals, showCompleted]);
 
   return (
     <>
       <View
-        style={[
-          styles.card,
-          cardShadow,
-          { backgroundColor: palette.surface, borderColor: palette.border },
-        ]}
+        style={
+          embedded
+            ? undefined
+            : [
+                styles.card,
+                cardShadow,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]
+        }
       >
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: palette.ink }]}>
-              Birikim Kumbarası
+              {showCompleted ? 'Birikim Hedefleri' : 'Birikim Kumbarası'}
             </Text>
             <Text style={[styles.sub, { color: palette.muted }]}>
               {goals.length > 0
-                ? `Toplam ${fmtMoney(totalSaved)} / ${fmtMoney(totalTarget)}`
+                ? `Toplam ${fmtMoney(totalSaved)} / ${fmtMoney(totalTarget)}${
+                    completedCount > 0 ? ` · ${completedCount} tamam` : ''
+                  }`
                 : 'Hedef belirle, biriktirdikçe kumbaran dolsun'}
             </Text>
           </View>
@@ -184,7 +207,7 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
           </Pressable>
         </View>
 
-        {goals.length === 0 ? (
+        {visibleGoals.length === 0 ? (
           <Pressable
             onPress={openCreateModal}
             style={({ pressed }) => [
@@ -197,30 +220,37 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
             ]}
           >
             <SavingsJarIcon
-              progress={0.35}
+              progress={completedCount > 0 ? 1.15 : 0.35}
               size={44}
-              fillColor={palette.blue}
-              fillColorLight={palette.blueSky}
-              strokeColor={palette.blue}
+              fillColor={completedCount > 0 ? palette.emerald : palette.blue}
+              fillColorLight={completedCount > 0 ? '#34D399' : palette.blueSky}
+              strokeColor={completedCount > 0 ? palette.emerald : palette.blue}
               emptyBgColor={palette.surfaceSoft}
+              currencySymbol={currencySymbol}
             />
             <View style={{ flex: 1 }}>
               <Text style={[styles.emptyTitle, { color: palette.ink }]}>
-                İlk birikim hedefini ekle
+                {completedCount > 0
+                  ? `${completedCount} hedefini tamamladın!`
+                  : 'İlk birikim hedefini ekle'}
               </Text>
               <Text style={[styles.emptySub, { color: palette.muted }]}>
-                Tatil, telefon veya acil fon — her eklemede kumbara dolsun.
+                {completedCount > 0
+                  ? 'Tamamlanan hedefler Profil › Cüzdan altında. Yeni hedef ekle!'
+                  : 'Tatil, telefon veya acil fon — her eklemede kumbara dolsun.'}
               </Text>
             </View>
             <Ionicons name="add-circle" size={22} color={palette.blue} />
           </Pressable>
         ) : (
           <View style={styles.list}>
-            {goals.map((goal) => {
-              const ratio = goal.target > 0 ? Math.min(1, goal.saved / goal.target) : 0;
-              const pct = Math.round(ratio * 100);
+            {visibleGoals.map((goal) => {
+              const rawRatio = goal.target > 0 ? goal.saved / goal.target : 0;
+              const pct = Math.round(rawRatio * 100);
               const isComplete = pct >= 100;
+              const isOverflowing = goal.saved > goal.target && goal.target > 0;
               const remaining = Math.max(0, goal.target - goal.saved);
+              const extraSaved = Math.max(0, goal.saved - goal.target);
 
               return (
                 <SoftEnterView
@@ -240,13 +270,14 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
                 >
                   <View style={styles.jarWrap}>
                     <SavingsJarIcon
-                      progress={ratio}
+                      progress={rawRatio}
                       size={48}
                       fillColor={isComplete ? palette.emerald : palette.blue}
                       fillColorLight={isComplete ? '#34D399' : palette.blueSky}
                       strokeColor={isComplete ? palette.emerald : palette.blue}
                       emptyBgColor={palette.surface}
                       coinDropKey={coinDropCounts[goal.id] ?? 0}
+                      lastDepositRatio={lastDepositRatios[goal.id] ?? 0.05}
                       currencySymbol={currencySymbol}
                     />
                     <View
@@ -284,8 +315,10 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
                         / {fmtMoney(goal.target)}
                       </Text>
                     </Text>
-                    <Text style={[styles.goalRem, { color: palette.mutedLight }]}>
-                      {isComplete
+                    <Text style={[styles.goalRem, { color: isOverflowing ? palette.emerald : palette.mutedLight }]}>
+                      {isOverflowing
+                        ? `Kumbara taşıyor (+${fmtMoney(extraSaved)})`
+                        : isComplete
                         ? 'Hedefe ulaşıldı!'
                         : `${fmtMoney(remaining)} kaldı`}
                     </Text>
@@ -309,6 +342,12 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
                 </SoftEnterView>
               );
             })}
+
+            {!showCompleted && completedCount > 0 && (
+              <Text style={[styles.completedHint, { color: palette.muted }]}>
+                {completedCount} tamamlanan birikim hedefi Profil › Cüzdan altında.
+              </Text>
+            )}
           </View>
         )}
       </View>
@@ -759,5 +798,11 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  completedHint: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyMedium,
+    textAlign: 'center',
+    marginTop: 2,
   },
 });

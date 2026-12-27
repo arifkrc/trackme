@@ -343,10 +343,6 @@ function WrappedReportContent({ onClose }: { onClose: () => void }) {
             </View>
           )}
         </View>
-
-        <Text style={[styles.captureFooter, { color: palette.mutedLight }]}>
-          MeTracker · {state.userName}
-        </Text>
         </View>
       </ScrollView>
   );

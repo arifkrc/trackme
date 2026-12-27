@@ -420,6 +420,7 @@ export interface AppContextValue {
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
   setNotificationSound: (sound: NotificationSoundId) => void;
+  setUserName: (userName: string) => void;
   importBackupState: (incoming: Partial<AppPersistedState>) => Promise<void>;
   resetWithFreshUser: (userName: string) => Promise<void>;
   resetDemoData: () => Promise<void>;
@@ -1969,6 +1970,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState(seed);
   }, []);
 
+  const setUserName = useCallback((userName: string) => {
+    const cleaned = userName.trim().slice(0, 28);
+    if (!cleaned) return;
+    triggerHaptic('light');
+    setState((prev) => ({
+      ...prev,
+      userName: cleaned,
+    }));
+  }, []);
+
   const completeOnboarding = useCallback((userName?: string) => {
     triggerHaptic('success');
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -2033,6 +2044,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      setUserName,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2080,6 +2092,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      setUserName,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2124,6 +2137,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      setUserName,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,
@@ -2165,6 +2179,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      setUserName,
       importBackupState,
       resetWithFreshUser,
       resetDemoData,

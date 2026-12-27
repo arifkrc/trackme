@@ -37,7 +37,7 @@ export interface DockTabItem {
 
 export const DOCK_TABS: readonly DockTabItem[] = [
   { key: 'index', label: 'Zincir', icon: 'link-outline', activeIcon: 'link' },
-  { key: 'finance', label: 'Harcama', icon: 'wallet-outline', activeIcon: 'wallet' },
+  { key: 'finance', label: 'Cüzdan', icon: 'wallet-outline', activeIcon: 'wallet' },
   { key: 'calendar', label: 'Takvim', icon: 'calendar-outline', activeIcon: 'calendar' },
   { key: 'profile', label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
 ];

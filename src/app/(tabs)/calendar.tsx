@@ -206,17 +206,35 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   }, [daysInMonth, year, month, state.completions, state.habits]);
 
   const weeks = useMemo(() => {
-    const cells: (number | null)[] = [];
-    for (let i = 0; i < firstWeekday; i += 1) cells.push(null);
-    for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
-    while (cells.length % 7 !== 0) cells.push(null);
+    const prevMonthDays = new Date(year, month, 0).getDate();
+    const cells: { day: number; offset: -1 | 0 | 1 }[] = [];
+    for (let i = 0; i < firstWeekday; i += 1) {
+      cells.push({ day: prevMonthDays - firstWeekday + 1 + i, offset: -1 });
+    }
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      cells.push({ day: d, offset: 0 });
+    }
+    let nextDay = 1;
+    // Always pad to 42 cells (6 standard rows) so calendar height NEVER shifts between months!
+    while (cells.length < 42) {
+      cells.push({ day: nextDay, offset: 1 });
+      nextDay += 1;
+    }
 
-    const rows: (number | null)[][] = [];
-    for (let i = 0; i < cells.length; i += 7) {
+    const rows: { day: number; offset: -1 | 0 | 1 }[][] = [];
+    for (let i = 0; i < 42; i += 7) {
       rows.push(cells.slice(i, i + 7));
     }
     return rows;
-  }, [firstWeekday, daysInMonth]);
+  }, [year, month, firstWeekday, daysInMonth]);
+
+  const handleSelectAdjacentDay = useCallback((offset: -1 | 1, day: number) => {
+    setYearMonth((prev) => {
+      const nextDate = new Date(prev.year, prev.month + offset, 1);
+      return { year: nextDate.getFullYear(), month: nextDate.getMonth() };
+    });
+    setSelectedDay(day);
+  }, []);
 
   const expensesByDate = useMemo(() => {
     const map = new Map<string, ExpenseEntry[]>();
@@ -479,12 +497,13 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                   },
                 ]}
               >
-                {week.map((day, dIdx) => {
+                {week.map((cell, dIdx) => {
                   const isLastCol = dIdx === 6;
-                  if (day === null) {
+                  if (cell.offset !== 0) {
                     return (
-                      <View
-                        key={`fin_empty_${wIdx}_${dIdx}`}
+                      <Pressable
+                        key={`fin_adj_${wIdx}_${dIdx}`}
+                        onPress={() => handleSelectAdjacentDay(cell.offset as -1 | 1, cell.day)}
                         style={[
                           styles.gridCell,
                           !isLastCol && {
@@ -492,19 +511,30 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                             borderRightColor: palette.gridLine,
                           },
                         ]}
-                      />
+                      >
+                        <View style={styles.dayNumPill}>
+                          <Text
+                            style={[
+                              styles.passiveDayNum,
+                              { color: palette.mutedLight },
+                            ]}
+                          >
+                            {cell.day}
+                          </Text>
+                        </View>
+                      </Pressable>
                     );
                   }
 
-                  const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                  const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(cell.day).padStart(2, '0')}`;
                   return (
                     <CalendarDayCell
                       key={dKey}
-                      day={day}
+                      day={cell.day}
                       isLastCol={isLastCol}
                       isToday={dKey === todayKey}
-                      isSelected={day === clampedDay}
-                      pills={financePillsByDay.get(day) ?? EMPTY_PILLS}
+                      isSelected={cell.day === clampedDay}
+                      pills={financePillsByDay.get(cell.day) ?? EMPTY_PILLS}
                       palette={palette}
                       onSelectDay={setSelectedDay}
                     />
@@ -526,12 +556,13 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                   },
                 ]}
               >
-                {week.map((day, dIdx) => {
+                {week.map((cell, dIdx) => {
                   const isLastCol = dIdx === 6;
-                  if (day === null) {
+                  if (cell.offset !== 0) {
                     return (
-                      <View
-                        key={`hab_empty_${wIdx}_${dIdx}`}
+                      <Pressable
+                        key={`hab_adj_${wIdx}_${dIdx}`}
+                        onPress={() => handleSelectAdjacentDay(cell.offset as -1 | 1, cell.day)}
                         style={[
                           styles.gridCell,
                           !isLastCol && {
@@ -539,19 +570,30 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                             borderRightColor: palette.gridLine,
                           },
                         ]}
-                      />
+                      >
+                        <View style={styles.dayNumPill}>
+                          <Text
+                            style={[
+                              styles.passiveDayNum,
+                              { color: palette.mutedLight },
+                            ]}
+                          >
+                            {cell.day}
+                          </Text>
+                        </View>
+                      </Pressable>
                     );
                   }
 
-                  const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                  const dKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(cell.day).padStart(2, '0')}`;
                   return (
                     <CalendarDayCell
                       key={dKey}
-                      day={day}
+                      day={cell.day}
                       isLastCol={isLastCol}
                       isToday={dKey === todayKey}
-                      isSelected={day === clampedDay}
-                      pills={habitPillsByDay.get(day) ?? EMPTY_PILLS}
+                      isSelected={cell.day === clampedDay}
+                      pills={habitPillsByDay.get(cell.day) ?? EMPTY_PILLS}
                       palette={palette}
                       onSelectDay={setSelectedDay}
                     />
@@ -920,7 +962,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 12,
-    gap: 14,
+    gap: 10,
   },
   headerRow: {
     flexDirection: 'row',
@@ -960,7 +1002,7 @@ const styles = StyleSheet.create({
   },
   weekdayRow: {
     flexDirection: 'row',
-    paddingVertical: 9,
+    paddingVertical: 7,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   weekdayLabel: {
@@ -978,27 +1020,34 @@ const styles = StyleSheet.create({
   },
   gridCell: {
     flex: 1,
-    height: 78,
+    height: 64,
     overflow: 'hidden',
-    paddingTop: 5,
+    paddingTop: 4,
     paddingHorizontal: 2.5,
-    paddingBottom: 4,
+    paddingBottom: 3,
     alignItems: 'center',
   },
   dayNumPill: {
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    minWidth: 21,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   dayNumText: {
     fontSize: 11.5,
     fontFamily: FONTS.bodySemiBold,
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
+  },
+  passiveDayNum: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyMedium,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+    opacity: 0.28,
   },
   cellEvents: {
     width: '100%',
