@@ -153,6 +153,12 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     [palette.mode]
   );
 
+  // Crisp, clearly readable separators inside Profile cards (light: cool slate, dark: soft steel)
+  const separatorColor =
+    palette.mode === 'dark' ? 'rgba(148, 163, 184, 0.26)' : '#D5DCE6';
+  const sectionSeparatorColor =
+    palette.mode === 'dark' ? 'rgba(148, 163, 184, 0.34)' : '#C4CEDB';
+
   const expenseCategories = useMemo(
     () =>
       state.expenseCategories && state.expenseCategories.length > 0
@@ -670,7 +676,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
 
           {/* Notification Sound Selector (separate for Rutinler & Cüzdan) + Test Triggers */}
-          <View style={[styles.soundSection, { borderTopColor: palette.borderSoft }]}>
+          <View style={[styles.soundSection, { borderTopColor: sectionSeparatorColor }]}>
             <View style={styles.soundHeaderRow}>
               <View style={styles.settingLeft}>
                 <Ionicons name="musical-notes-outline" size={15} color={palette.blue} />
@@ -820,7 +826,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               {formatCurrency(totalIncome - totalExpense, state.currency)}
             </Text>
           </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
+          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
             <Text style={[styles.infoLabel, { color: palette.ink }]}>
               Sabit Aylık Giderler ({state.recurringPayments.filter((r) => !isRecurringIncome(r)).length})
             </Text>
@@ -828,13 +834,13 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               {formatCurrency(recurringExpenseMonthly, state.currency)}
             </Text>
           </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
+          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
             <Text style={[styles.infoLabel, { color: palette.ink }]}>Toplam Birikim</Text>
             <Text style={[styles.infoValue, { color: palette.emerald }]}>
               {formatCurrency(savingsSummary.totalSaved, state.currency)}
             </Text>
           </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: palette.borderSoft }]}>
+          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
             <Text style={[styles.infoLabel, { color: palette.ink }]}>Aktif Birikim Hedefi</Text>
             <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
               {savingsSummary.active} aktif
@@ -846,7 +852,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           <View
             style={[
               styles.groupsSection,
-              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
             ]}
           >
             <SavingsGoalsCard
@@ -869,7 +875,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           <View
             style={[
               styles.groupsSection,
-              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
             ]}
           >
             <View style={styles.groupsHeader}>
@@ -954,7 +960,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           <View
             style={[
               styles.groupsSection,
-              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
             ]}
           >
             <View style={styles.catHeaderRow}>
@@ -1188,7 +1194,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             onPress={() => setCurrencyModalOpen(true)}
             style={({ pressed }) => [
               styles.infoRow,
-              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              { borderTopWidth: 1, borderTopColor: separatorColor },
               pressed && styles.pressed,
             ]}
           >
@@ -1211,7 +1217,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             onPress={() => setUsageGuideOpen(true)}
             style={({ pressed }) => [
               styles.guideRow,
-              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              { borderTopWidth: 1, borderTopColor: separatorColor },
               pressed && styles.pressed,
             ]}
           >
@@ -1229,7 +1235,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             onPress={() => setScoreGuideOpen(true)}
             style={({ pressed }) => [
               styles.guideRow,
-              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+              { borderTopWidth: 1, borderTopColor: separatorColor },
               pressed && styles.pressed,
             ]}
           >
@@ -2064,7 +2070,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   soundSection: {
-    borderTopWidth: 1,
+    borderTopWidth: 1.2,
     marginTop: 12,
     paddingTop: 12,
     gap: 9,
