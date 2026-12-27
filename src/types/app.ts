@@ -106,20 +106,29 @@ export interface ExpenseEntry {
   date: string; // YYYY-MM-DD
 }
 
-export type RecurringFrequency = 'monthly' | 'weekly';
+export type RecurringFrequency = 'monthly' | 'weekly' | 'monthly_nth_weekday';
+export type RecurringKind = 'expense' | 'income';
 
 export interface RecurringPayment {
   id: string;
   title: string;
   amount: number;
-  /** 'monthly' (default) repeats on dayOfMonth; 'weekly' repeats every week on dayOfWeek (0=Paz..6=Cmt) */
+  /** 'expense' (default) or 'income' (regular salary/receivable synced to incomes when checked) */
+  kind?: RecurringKind;
+  /**
+   * 'monthly' (default) repeats on dayOfMonth;
+   * 'weekly' repeats every week on dayOfWeek (0=Paz..6=Cmt);
+   * 'monthly_nth_weekday' repeats on nthOfMonth (1..4 or -1 for last) + dayOfWeek (e.g. 3rd Monday)
+   */
   frequency?: RecurringFrequency;
   dayOfMonth: number; // 1..31
   dayOfWeek?: number; // 0..6 (JS Date.getDay())
+  /** 1..4 or -1 (Son) when frequency === 'monthly_nth_weekday' */
+  nthOfMonth?: number;
   category: ExpenseCategoryId;
-  paidMonths: string[]; // YYYY-MM (monthly)
+  paidMonths: string[]; // YYYY-MM (monthly & monthly_nth_weekday)
   paidDates?: string[]; // YYYY-MM-DD (weekly)
-  /** Optional finite installment/occurrence count (undefined = indefinite subscription) */
+  /** Optional finite installment/occurrence count (undefined = indefinite) */
   totalInstallments?: number;
   /** Start anchor date (YYYY-MM-DD) used when totalInstallments > 0 */
   startDate?: string;

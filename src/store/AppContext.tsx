@@ -25,6 +25,7 @@ import {
   type IoniconsName,
   type NotificationSoundId,
   type RecurringFrequency,
+  type RecurringKind,
   type ReminderTarget,
 } from '@/types/app';
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
@@ -39,8 +40,11 @@ import {
 import {
   getRecurringExpenseId,
   getRecurringFrequency,
+  getRecurringIncomeId,
   getWeeklyOccurrenceDateKey,
+  isRecurringIncome,
   parseRecurringExpenseId,
+  parseRecurringIncomeId,
   resolveRecurringExpenseDate,
 } from '@/utils/recurring';
 
@@ -376,9 +380,11 @@ export interface AppContextValue {
   addRecurringPayment: (params: {
     title: string;
     amount: number;
+    kind?: RecurringKind;
     dayOfMonth: number;
     frequency?: RecurringFrequency;
     dayOfWeek?: number;
+    nthOfMonth?: number;
     totalInstallments?: number;
     category: ExpenseCategoryId;
     parentId?: string;
@@ -388,9 +394,11 @@ export interface AppContextValue {
     id: string;
     title: string;
     amount: number;
+    kind?: RecurringKind;
     dayOfMonth: number;
     frequency?: RecurringFrequency;
     dayOfWeek?: number;
+    nthOfMonth?: number;
     totalInstallments?: number;
     category: ExpenseCategoryId;
     parentTitle?: string;
@@ -594,7 +602,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!alreadyPaid) {
             playCompletionChime();
           }
+          const recIsIncome = isRecurringIncome(targetRec);
           const linkedExpenseId = getRecurringExpenseId(targetRec.id, periodKey);
+          const linkedIncomeId = getRecurringIncomeId(targetRec.id, periodKey);
 
           const nextRecurring = prev.recurringPayments.map((r) => {
             if (r.id !== recId) return r;
@@ -616,7 +626,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
 
           let nextExpenses = prev.expenses;
-          if (alreadyPaid) {
+          let nextIncomes = prev.incomes;
+          if (recIsIncome) {
+            if (alreadyPaid) {
+              nextIncomes = prev.incomes.filter((inc) => inc.id !== linkedIncomeId);
+            } else if (targetRec.amount > 0) {
+              const exists = prev.incomes.some((inc) => inc.id === linkedIncomeId);
+              if (!exists) {
+                nextIncomes = [
+                  {
+                    id: linkedIncomeId,
+                    title: targetRec.title,
+                    amount: targetRec.amount,
+                    date: resolveRecurringExpenseDate(targetRec, monthKey, todayKey),
+                  },
+                  ...prev.incomes,
+                ];
+              }
+            }
+          } else if (alreadyPaid) {
             nextExpenses = prev.expenses.filter((e) => e.id !== linkedExpenseId);
           } else if (targetRec.amount > 0) {
             const exists = prev.expenses.some((e) => e.id === linkedExpenseId);
@@ -638,6 +666,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             recurringPayments: nextRecurring,
             expenses: nextExpenses,
+            incomes: nextIncomes,
           };
           updateInteractiveNotificationInPlace(
             notifId,
@@ -1203,10 +1232,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteIncome = useCallback((incomeId: string) => {
     triggerHaptic('light');
-    setState((prev) => ({
-      ...prev,
-      incomes: prev.incomes.filter((i) => i.id !== incomeId),
-    }));
+    setState((prev) => {
+      const parsedRec = parseRecurringIncomeId(incomeId);
+      const nextRecurring = parsedRec
+        ? prev.recurringPayments.map((r) => {
+            if (r.id !== parsedRec.recId) return r;
+            if (getRecurringFrequency(r) === 'weekly') {
+              return {
+                ...r,
+                paidDates: (r.paidDates ?? []).filter((d) => d !== parsedRec.periodKey),
+              };
+            }
+            return {
+              ...r,
+              paidMonths: r.paidMonths.filter((m) => m !== parsedRec.periodKey),
+            };
+          })
+        : prev.recurringPayments;
+
+      return {
+        ...prev,
+        incomes: prev.incomes.filter((i) => i.id !== incomeId),
+        recurringPayments: nextRecurring,
+      };
+    });
   }, []);
 
   const addExpense = useCallback(
@@ -1324,9 +1373,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (params: {
       title: string;
       amount: number;
+      kind?: RecurringKind;
       dayOfMonth: number;
       frequency?: RecurringFrequency;
       dayOfWeek?: number;
+      nthOfMonth?: number;
       totalInstallments?: number;
       category: ExpenseCategoryId;
       parentId?: string;
@@ -1334,18 +1385,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }) => {
       const cleanTitle = params.title.trim();
       if (!cleanTitle || params.amount < 0) return;
+      const cleanKind: RecurringKind = params.kind === 'income' ? 'income' : 'expense';
       const cleanFreq: RecurringFrequency =
-        params.frequency === 'weekly' ? 'weekly' : 'monthly';
+        params.frequency === 'weekly'
+          ? 'weekly'
+          : params.frequency === 'monthly_nth_weekday'
+          ? 'monthly_nth_weekday'
+          : 'monthly';
       const cleanDay = Math.min(31, Math.max(1, Math.round(params.dayOfMonth)));
       const cleanWeekday =
-        cleanFreq === 'weekly'
+        cleanFreq === 'weekly' || cleanFreq === 'monthly_nth_weekday'
           ? Math.min(6, Math.max(0, Math.round(params.dayOfWeek ?? getTodayDate().getDay())))
+          : undefined;
+      const cleanNth =
+        cleanFreq === 'monthly_nth_weekday'
+          ? params.nthOfMonth === -1
+            ? -1
+            : Math.min(4, Math.max(1, Math.round(params.nthOfMonth ?? 1)))
           : undefined;
       const cleanInstallments =
         params.totalInstallments && params.totalInstallments > 0
           ? Math.min(60, Math.round(params.totalInstallments))
           : undefined;
-      const cleanParentTitle = params.parentTitle?.trim() ?? '';
+      const cleanParentTitle = cleanKind === 'income' ? '' : params.parentTitle?.trim() ?? '';
       triggerHaptic('success');
       const newRecId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
       const todayKey = toDateKey(getTodayDate());
@@ -1353,7 +1415,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       setState((prev) => {
         let nextList = [...prev.recurringPayments];
-        let resolvedParentId = params.parentId || undefined;
+        let resolvedParentId = cleanKind === 'income' ? undefined : params.parentId || undefined;
 
         if (!resolvedParentId && cleanParentTitle) {
           const matchedParent = nextList.find(
@@ -1388,9 +1450,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               id: newRecId,
               title: cleanTitle,
               amount: params.amount,
+              kind: cleanKind,
               frequency: cleanFreq,
               dayOfMonth: cleanDay,
               dayOfWeek: cleanWeekday,
+              nthOfMonth: cleanNth,
               totalInstallments: cleanInstallments,
               startDate: cleanInstallments ? todayKey : undefined,
               category: params.category,
@@ -1410,27 +1474,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       id: string;
       title: string;
       amount: number;
+      kind?: RecurringKind;
       dayOfMonth: number;
       frequency?: RecurringFrequency;
       dayOfWeek?: number;
+      nthOfMonth?: number;
       totalInstallments?: number;
       category: ExpenseCategoryId;
       parentTitle?: string;
     }) => {
       const cleanTitle = params.title.trim();
       if (!cleanTitle || params.amount < 0) return;
+      const cleanKind: RecurringKind = params.kind === 'income' ? 'income' : 'expense';
       const cleanFreq: RecurringFrequency =
-        params.frequency === 'weekly' ? 'weekly' : 'monthly';
+        params.frequency === 'weekly'
+          ? 'weekly'
+          : params.frequency === 'monthly_nth_weekday'
+          ? 'monthly_nth_weekday'
+          : 'monthly';
       const cleanDay = Math.min(31, Math.max(1, Math.round(params.dayOfMonth)));
       const cleanWeekday =
-        cleanFreq === 'weekly'
+        cleanFreq === 'weekly' || cleanFreq === 'monthly_nth_weekday'
           ? Math.min(6, Math.max(0, Math.round(params.dayOfWeek ?? getTodayDate().getDay())))
+          : undefined;
+      const cleanNth =
+        cleanFreq === 'monthly_nth_weekday'
+          ? params.nthOfMonth === -1
+            ? -1
+            : Math.min(4, Math.max(1, Math.round(params.nthOfMonth ?? 1)))
           : undefined;
       const cleanInstallments =
         params.totalInstallments && params.totalInstallments > 0
           ? Math.min(60, Math.round(params.totalInstallments))
           : undefined;
-      const cleanParentTitle = params.parentTitle?.trim() ?? '';
+      const cleanParentTitle = cleanKind === 'income' ? '' : params.parentTitle?.trim() ?? '';
       const todayKey = toDateKey(getTodayDate());
       triggerHaptic('success');
 
@@ -1473,9 +1550,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   ...r,
                   title: cleanTitle,
                   amount: params.amount,
+                  kind: cleanKind,
                   frequency: cleanFreq,
                   dayOfMonth: cleanDay,
                   dayOfWeek: cleanWeekday,
+                  nthOfMonth: cleanNth,
                   totalInstallments: cleanInstallments,
                   startDate: cleanInstallments ? r.startDate ?? todayKey : undefined,
                   category: params.category,
@@ -1506,7 +1585,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!alreadyPaid) {
           playCompletionChime();
         }
-        const linkedExpenseId = getRecurringExpenseId(target.id, periodKey);
 
         const nextRecurringPayments = prev.recurringPayments.map((r) => {
           if (r.id !== recurringId) return r;
@@ -1527,7 +1605,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           };
         });
 
-        // Sync with expenses: only PAID recurring occurrences count in spending & balance!
+        // Sync with incomes (for recurring income) or expenses (for recurring expense)
+        if (isRecurringIncome(target)) {
+          const linkedIncomeId = getRecurringIncomeId(target.id, periodKey);
+          let nextIncomes = prev.incomes;
+          if (alreadyPaid) {
+            nextIncomes = prev.incomes.filter((i) => i.id !== linkedIncomeId);
+          } else if (target.amount > 0) {
+            const exists = prev.incomes.some((i) => i.id === linkedIncomeId);
+            if (!exists) {
+              nextIncomes = [
+                {
+                  id: linkedIncomeId,
+                  title: target.title,
+                  amount: target.amount,
+                  date: resolveRecurringExpenseDate(target, monthKey, dateKey),
+                },
+                ...prev.incomes,
+              ];
+            }
+          }
+          return {
+            ...prev,
+            recurringPayments: nextRecurringPayments,
+            incomes: nextIncomes,
+          };
+        }
+
+        const linkedExpenseId = getRecurringExpenseId(target.id, periodKey);
         let nextExpenses = prev.expenses;
         if (alreadyPaid) {
           nextExpenses = prev.expenses.filter((e) => e.id !== linkedExpenseId);

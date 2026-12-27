@@ -6,10 +6,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { AppText as Text } from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
+import { AppText as Text } from '@/components/AppText';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
@@ -18,15 +17,25 @@ import {
   getCurrencyOption,
   type ExpenseCategoryId,
   type RecurringFrequency,
+  type RecurringKind,
 } from '@/types/app';
 import { getTodayDate } from '@/utils/dates';
 import { getInstallmentEndPreviewTR } from '@/utils/recurring';
 
 const INSTALLMENT_PRESETS = [0, 3, 6, 9, 12];
 
-const REC_FREQ_OPTIONS: { id: RecurringFrequency; label: string }[] = [
-  { id: 'monthly', label: 'Aylık' },
+const SCHEDULE_MODES: { id: RecurringFrequency; label: string }[] = [
+  { id: 'monthly', label: 'Ayın Günü' },
   { id: 'weekly', label: 'Haftalık' },
+  { id: 'monthly_nth_weekday', label: 'Ayın Haftası' },
+];
+
+const NTH_OPTIONS: { value: number; label: string }[] = [
+  { value: 1, label: '1.' },
+  { value: 2, label: '2.' },
+  { value: 3, label: '3.' },
+  { value: 4, label: '4.' },
+  { value: -1, label: 'Son' },
 ];
 
 const WEEKDAY_CHIPS: { dayIndex: number; label: string }[] = [
@@ -48,9 +57,11 @@ interface AddRecurringModalProps {
   onSubmit: (params: {
     title: string;
     amount: number;
+    kind?: RecurringKind;
     dayOfMonth: number;
     frequency?: RecurringFrequency;
     dayOfWeek?: number;
+    nthOfMonth?: number;
     totalInstallments?: number;
     category: ExpenseCategoryId;
     parentTitle?: string;
@@ -59,9 +70,11 @@ interface AddRecurringModalProps {
     id: string;
     title: string;
     amount: number;
+    kind?: RecurringKind;
     dayOfMonth: number;
     frequency?: RecurringFrequency;
     dayOfWeek?: number;
+    nthOfMonth?: number;
     totalInstallments?: number;
     category: ExpenseCategoryId;
     parentTitle?: string;
@@ -118,23 +131,35 @@ function AddRecurringModalContent({
     }
     return list;
   }, [paymentGroups, initialParentTitle]);
+
+  const [kindOverride, setKindOverride] = useState<RecurringKind | null>(null);
   const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const [parentOverride, setParentOverride] = useState<string | null>(null);
   const [amountOverride, setAmountOverride] = useState<string | null>(null);
   const [dayOverride, setDayOverride] = useState<string | null>(null);
   const [freqOverride, setFreqOverride] = useState<RecurringFrequency | null>(null);
   const [weekdayOverride, setWeekdayOverride] = useState<number | null>(null);
+  const [nthOverride, setNthOverride] = useState<number | null>(null);
   const [installmentsOverride, setInstallmentsOverride] = useState<string | null>(null);
   const [categoryOverride, setCategoryOverride] = useState<ExpenseCategoryId | null>(null);
 
+  const kind: RecurringKind =
+    kindOverride ?? (editingItem?.kind === 'income' ? 'income' : 'expense');
+  const isIncome = kind === 'income';
   const title = titleOverride ?? (editingItem ? editingItem.title : '');
   const parentTitle = parentOverride ?? initialParentTitle;
   const amountRaw = amountOverride ?? (editingItem ? String(editingItem.amount) : '');
   const dayRaw = dayOverride ?? String(editingItem ? editingItem.dayOfMonth : defaultDay);
   const frequency: RecurringFrequency =
-    freqOverride ?? (editingItem?.frequency === 'weekly' ? 'weekly' : 'monthly');
+    freqOverride ??
+    (editingItem?.frequency === 'weekly'
+      ? 'weekly'
+      : editingItem?.frequency === 'monthly_nth_weekday'
+      ? 'monthly_nth_weekday'
+      : 'monthly');
   const dayOfWeek =
     weekdayOverride ?? (editingItem?.dayOfWeek ?? getTodayDate().getDay());
+  const nthOfMonth = nthOverride ?? (editingItem?.nthOfMonth ?? 1);
   const installmentsRaw =
     installmentsOverride ??
     (editingItem?.totalInstallments ? String(editingItem.totalInstallments) : '');
@@ -145,12 +170,14 @@ function AddRecurringModalContent({
   const category = categoryOverride ?? (editingItem ? editingItem.category : 'fatura');
 
   const clearOverrides = () => {
+    setKindOverride(null);
     setTitleOverride(null);
     setParentOverride(null);
     setAmountOverride(null);
     setDayOverride(null);
     setFreqOverride(null);
     setWeekdayOverride(null);
+    setNthOverride(null);
     setInstallmentsOverride(null);
     setCategoryOverride(null);
   };
@@ -167,29 +194,27 @@ function AddRecurringModalContent({
     const totalInstallments = parsedInstallments > 0 ? parsedInstallments : undefined;
     if (!trimmed) return;
 
+    const payload = {
+      title: trimmed,
+      amount,
+      kind,
+      dayOfMonth,
+      frequency,
+      dayOfWeek:
+        frequency === 'weekly' || frequency === 'monthly_nth_weekday'
+          ? dayOfWeek
+          : undefined,
+      nthOfMonth: frequency === 'monthly_nth_weekday' ? nthOfMonth : undefined,
+      totalInstallments,
+      category: isIncome ? 'diger' : category,
+      parentTitle:
+        editingOwnsChildren || isIncome ? undefined : parentTitle.trim() || undefined,
+    };
+
     if (editingItem && onUpdate) {
-      onUpdate({
-        id: editingItem.id,
-        title: trimmed,
-        amount,
-        dayOfMonth,
-        frequency,
-        dayOfWeek: frequency === 'weekly' ? dayOfWeek : undefined,
-        totalInstallments,
-        category,
-        parentTitle: editingOwnsChildren ? undefined : parentTitle.trim() || undefined,
-      });
+      onUpdate({ id: editingItem.id, ...payload });
     } else {
-      onSubmit({
-        title: trimmed,
-        amount,
-        dayOfMonth,
-        frequency,
-        dayOfWeek: frequency === 'weekly' ? dayOfWeek : undefined,
-        totalInstallments,
-        category,
-        parentTitle: parentTitle.trim() || undefined,
-      });
+      onSubmit(payload);
     }
     clearOverrides();
     onClose();
@@ -202,153 +227,159 @@ function AddRecurringModalContent({
     onClose();
   };
 
+  const accentColor = isIncome ? palette.emerald : palette.blue;
+
   return (
     <>
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: palette.ink }]}>
-            {editingItem ? 'Düzenli Ödemeyi Düzenle' : 'Düzenli Ödeme / Abonelik'}
-          </Text>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: palette.ink }]}>
+          {editingItem ? 'Düzenli Kaydı Düzenle' : 'Düzenli Ödeme / Gelir'}
+        </Text>
+        <Pressable
+          onPress={handleClose}
+          style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+        >
+          <Ionicons name="close" size={18} color={palette.muted} />
+        </Pressable>
+      </View>
+
+      {/* Compact Gider / Gelir Switch */}
+      {!editingOwnsChildren && (
+        <View style={styles.kindRow}>
           <Pressable
-            onPress={handleClose}
-            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+            onPress={() => setKindOverride('expense')}
+            style={[
+              styles.kindPill,
+              {
+                backgroundColor: !isIncome ? palette.blue : palette.surfaceSoft,
+              },
+            ]}
           >
-            <Ionicons name="close" size={18} color={palette.muted} />
+            <Ionicons
+              name="arrow-up-circle-outline"
+              size={14}
+              color={!isIncome ? '#FFFFFF' : palette.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.kindPillText,
+                { color: !isIncome ? '#FFFFFF' : palette.inkSecondary },
+              ]}
+            >
+              Düzenli Gider
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setKindOverride('income')}
+            style={[
+              styles.kindPill,
+              {
+                backgroundColor: isIncome ? palette.emerald : palette.surfaceSoft,
+              },
+            ]}
+          >
+            <Ionicons
+              name="arrow-down-circle-outline"
+              size={14}
+              color={isIncome ? '#FFFFFF' : palette.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.kindPillText,
+                { color: isIncome ? '#FFFFFF' : palette.inkSecondary },
+              ]}
+            >
+              Düzenli Gelir
+            </Text>
           </Pressable>
         </View>
+      )}
 
-        {!editingOwnsChildren && (
-          <SoftSegmentedControl
-            options={REC_FREQ_OPTIONS}
-            value={frequency}
-            onChange={setFreqOverride}
-            fontSize={12.5}
-            verticalPadding={8}
-            style={styles.freqSegment}
+      {/* Top Priority Fields: Name + Amount */}
+      <View style={styles.row}>
+        <View style={{ flex: 1.45 }}>
+          <Text style={[styles.label, { color: palette.inkSecondary }]}>
+            {isIncome ? 'Gelir / Alacak Adı' : 'Ödeme / Abonelik Adı'}
+          </Text>
+          <TextInput
+            value={title}
+            onChangeText={setTitleOverride}
+            placeholder={
+              isIncome
+                ? 'Örn: Maaş, Kira Geliri, Burs'
+                : 'Örn: Kira, Telefon Taksiti, Spotify'
+            }
+            placeholderTextColor={palette.mutedLight}
+            style={[
+              styles.input,
+              {
+                backgroundColor: palette.surfaceTint,
+                borderColor: palette.border,
+                color: palette.ink,
+              },
+            ]}
           />
-        )}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.label, { color: palette.inkSecondary }]}>
+            Tutar ({currencySymbol})
+          </Text>
+          <TextInput
+            value={amountRaw}
+            onChangeText={setAmountOverride}
+            keyboardType="numeric"
+            placeholder="0"
+            placeholderTextColor={palette.mutedLight}
+            style={[
+              styles.input,
+              {
+                backgroundColor: palette.surfaceTint,
+                borderColor: palette.border,
+                color: accentColor,
+                fontFamily: FONTS.bodyBold,
+              },
+            ]}
+          />
+        </View>
+      </View>
 
-        {/* User-configured Parent Payment Groups (managed in Profil -> Görünüm & Ayarlar) */}
-        {!editingOwnsChildren && (
-          <View style={styles.parentBlock}>
-            <Text style={[styles.label, { color: palette.inkSecondary }]}>
-              Üst Ödeme Grubu
-            </Text>
-            {availableGroups.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.parentChips}
-              >
+      {/* Single Clean "Ne Zaman?" Schedule Row (Ayın Günü / Haftalık / Ayın Haftası e.g. 3. Pazartesi) */}
+      {!editingOwnsChildren && (
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.label, { color: palette.inkSecondary }]}>Tekrar Zamanı</Text>
+          <View style={styles.modePillRow}>
+            {SCHEDULE_MODES.map((m) => {
+              const active = frequency === m.id;
+              return (
                 <Pressable
-                  onPress={() => setParentOverride('')}
+                  key={m.id}
+                  onPress={() => setFreqOverride(m.id)}
                   style={[
-                    styles.parentChip,
+                    styles.modePill,
                     {
-                      backgroundColor: !parentTitle.trim() ? palette.blue : palette.surface,
-                      borderColor: !parentTitle.trim() ? palette.blue : palette.border,
+                      backgroundColor: active ? accentColor : palette.surfaceSoft,
+                      borderColor: active ? accentColor : palette.borderSoft,
                     },
                   ]}
                 >
                   <Text
+                    numberOfLines={1}
                     style={[
-                      styles.parentChipText,
-                      { color: !parentTitle.trim() ? '#FFFFFF' : palette.inkSecondary },
+                      styles.modePillText,
+                      { color: active ? '#FFFFFF' : palette.inkSecondary },
                     ]}
                   >
-                    Tekil
+                    {m.label}
                   </Text>
                 </Pressable>
-                {availableGroups.map((group) => {
-                  const active =
-                    parentTitle.trim().toLowerCase() === group.toLowerCase();
-                  return (
-                    <Pressable
-                      key={group}
-                      onPress={() => setParentOverride(group)}
-                      style={[
-                        styles.parentChip,
-                        {
-                          backgroundColor: active ? palette.blue : palette.surface,
-                          borderColor: active ? palette.blue : palette.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.parentChipText,
-                          { color: active ? '#FFFFFF' : palette.inkSecondary },
-                        ]}
-                      >
-                        {group}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : (
-              <Text style={[styles.groupHintText, { color: palette.muted }]}>
-                Profil › Görünüm & Ayarlar&apos;dan üst ödeme grubu ekleyebilirsin.
-              </Text>
-            )}
+              );
+            })}
           </View>
-        )}
 
-        <Text style={[styles.label, { color: palette.inkSecondary }]}>
-          {editingOwnsChildren
-            ? 'Ana Platform / Grup Adı'
-            : parentTitle.trim()
-            ? 'Alt Üyelik / Ödeme Adı'
-            : 'Ödeme / Üyelik Adı'}
-        </Text>
-        <TextInput
-          value={title}
-          onChangeText={setTitleOverride}
-          placeholder={
-            editingOwnsChildren
-              ? 'Örn: YouTube, Apple'
-              : parentTitle.trim()
-              ? 'Örn: Kanal Katıl, Aile Paketi...'
-              : 'Örn: Kira, İnternet, Spotify'
-          }
-          placeholderTextColor={palette.mutedLight}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.surfaceTint,
-              borderColor: palette.border,
-              color: palette.ink,
-            },
-          ]}
-        />
-
-        <View style={styles.row}>
-          <View style={styles.flexOne}>
-            <Text style={[styles.label, { color: palette.inkSecondary }]}>
-              {editingOwnsChildren
-                ? `Ana Üyelik Tutarı (${currencySymbol})`
-                : `Tutar (${currencySymbol})`}
-            </Text>
-            <TextInput
-              value={amountRaw}
-              onChangeText={setAmountOverride}
-              keyboardType="numeric"
-              placeholder="0"
-              placeholderTextColor={palette.mutedLight}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: palette.surfaceTint,
-                  borderColor: palette.border,
-                  color: palette.blue,
-                  fontFamily: FONTS.bodyBold,
-                },
-              ]}
-            />
-          </View>
           {frequency === 'monthly' && (
-            <View style={styles.flexOne}>
-              <Text style={[styles.label, { color: palette.inkSecondary }]}>
-                Ayın Günü (1-31)
+            <View style={styles.inlineDayRow}>
+              <Text style={[styles.inlineDayHint, { color: palette.muted }]}>
+                Her ayın kaçıncı günü? (1-31)
               </Text>
               <TextInput
                 value={dayRaw}
@@ -357,7 +388,7 @@ function AddRecurringModalContent({
                 placeholder="15"
                 placeholderTextColor={palette.mutedLight}
                 style={[
-                  styles.input,
+                  styles.inlineDayInput,
                   {
                     backgroundColor: palette.surfaceTint,
                     borderColor: palette.border,
@@ -367,13 +398,38 @@ function AddRecurringModalContent({
               />
             </View>
           )}
-        </View>
 
-        {frequency === 'weekly' && (
-          <View style={styles.weekdayBlock}>
-            <Text style={[styles.label, { color: palette.inkSecondary }]}>
-              Haftanın Günü (Günü gelince ödendi işaretlersin)
-            </Text>
+          {frequency === 'monthly_nth_weekday' && (
+            <View style={styles.nthRow}>
+              {NTH_OPTIONS.map((opt) => {
+                const active = nthOfMonth === opt.value;
+                return (
+                  <Pressable
+                    key={opt.value}
+                    onPress={() => setNthOverride(opt.value)}
+                    style={[
+                      styles.nthChip,
+                      {
+                        backgroundColor: active ? accentColor : palette.surface,
+                        borderColor: active ? accentColor : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.nthChipText,
+                        { color: active ? '#FFFFFF' : palette.inkSecondary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {(frequency === 'weekly' || frequency === 'monthly_nth_weekday') && (
             <View style={styles.weekdayRow}>
               {WEEKDAY_CHIPS.map((w) => {
                 const active = dayOfWeek === w.dayIndex;
@@ -384,8 +440,8 @@ function AddRecurringModalContent({
                     style={[
                       styles.weekdayChip,
                       {
-                        backgroundColor: active ? palette.blue : palette.surface,
-                        borderColor: active ? palette.blue : palette.border,
+                        backgroundColor: active ? accentColor : palette.surface,
+                        borderColor: active ? accentColor : palette.border,
                       },
                     ]}
                   >
@@ -401,141 +457,210 @@ function AddRecurringModalContent({
                 );
               })}
             </View>
-          </View>
-        )}
-
-        {/* Optional Duration / Installments (Süresiz = default subscription, or N months/weeks taksit!) */}
-        {!editingOwnsChildren && (
-          <View style={styles.installmentBlock}>
-            <View style={styles.installmentHeader}>
-              <Text style={[styles.label, { color: palette.inkSecondary, marginBottom: 0, marginTop: 0 }]}>
-                Süre / Taksit Sayısı
-              </Text>
-              <Text style={[styles.installmentPreview, { color: parsedInstallments > 0 ? palette.blue : palette.muted }]}>
-                {getInstallmentEndPreviewTR(frequency, parsedInstallments, getTodayDate())}
-              </Text>
-            </View>
-            <View style={styles.installmentRow}>
-              {INSTALLMENT_PRESETS.map((preset) => {
-                const active = parsedInstallments === preset;
-                return (
-                  <Pressable
-                    key={`inst_${preset}`}
-                    onPress={() => setInstallmentsOverride(preset === 0 ? '' : String(preset))}
-                    style={[
-                      styles.instChip,
-                      {
-                        backgroundColor: active ? palette.blue : palette.surface,
-                        borderColor: active ? palette.blue : palette.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.instChipText,
-                        { color: active ? '#FFFFFF' : palette.inkSecondary },
-                      ]}
-                    >
-                      {preset === 0 ? 'Süresiz' : `${preset}`}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              <TextInput
-                value={installmentsRaw}
-                onChangeText={(txt) => {
-                  const digits = txt.replace(/[^0-9]/g, '').slice(0, 2);
-                  if (!digits) {
-                    setInstallmentsOverride('');
-                    return;
-                  }
-                  setInstallmentsOverride(String(Math.min(60, Number(digits))));
-                }}
-                keyboardType="number-pad"
-                placeholder="Özel"
-                placeholderTextColor={palette.mutedLight}
-                style={[
-                  styles.instInput,
-                  {
-                    backgroundColor: palette.surfaceTint,
-                    borderColor: parsedInstallments > 0 ? palette.blue : palette.border,
-                    color: palette.ink,
-                  },
-                ]}
-              />
-            </View>
-          </View>
-        )}
-
-        <Text style={[styles.label, { color: palette.inkSecondary }]}>Kategori</Text>
-        <View style={styles.categoryRows}>
-          {Array.from(
-            { length: Math.ceil(categories.length / 3) },
-            (_, rowIdx) => rowIdx * 3
-          ).map((startIdx) => (
-            <View key={`rec_cat_row_${startIdx}`} style={styles.categoryRow}>
-              {categories.slice(startIdx, startIdx + 3).map((cat) => {
-                const selected = cat.id === category;
-                return (
-                  <Pressable
-                    key={cat.id}
-                    onPress={() => setCategoryOverride(cat.id)}
-                    style={[
-                      styles.catChip,
-                      {
-                        backgroundColor: selected ? palette.blue : palette.surface,
-                        borderColor: selected ? palette.blue : palette.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={cat.icon}
-                      size={14}
-                      color={selected ? '#FFFFFF' : palette.blue}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.catLabel,
-                        { color: selected ? '#FFFFFF' : palette.inkSecondary },
-                      ]}
-                    >
-                      {cat.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))}
+          )}
         </View>
+      )}
 
-        <View style={styles.actionRow}>
-          {editingItem && onDelete && (
-            <Pressable
-              onPress={handleDelete}
-              style={({ pressed }) => [
-                styles.deleteActionBtn,
-                { backgroundColor: palette.roseSoft, borderColor: palette.rose },
-                pressed && styles.pressed,
+      {/* Compact Duration / Installments */}
+      {!editingOwnsChildren && (
+        <View style={styles.sectionBlock}>
+          <View style={styles.installmentHeader}>
+            <Text style={[styles.label, { color: palette.inkSecondary, marginBottom: 0 }]}>
+              Süre / Taksit
+            </Text>
+            <Text
+              style={[
+                styles.installmentPreview,
+                { color: parsedInstallments > 0 ? accentColor : palette.muted },
               ]}
             >
-              <Ionicons name="trash-outline" size={16} color={palette.rose} />
-              <Text style={[styles.deleteActionText, { color: palette.rose }]}>Sil</Text>
+              {getInstallmentEndPreviewTR(frequency, parsedInstallments, getTodayDate())}
+            </Text>
+          </View>
+          <View style={styles.installmentRow}>
+            {INSTALLMENT_PRESETS.map((preset) => {
+              const active = parsedInstallments === preset;
+              return (
+                <Pressable
+                  key={`inst_${preset}`}
+                  onPress={() => setInstallmentsOverride(preset === 0 ? '' : String(preset))}
+                  style={[
+                    styles.instChip,
+                    {
+                      backgroundColor: active ? accentColor : palette.surface,
+                      borderColor: active ? accentColor : palette.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.instChipText,
+                      { color: active ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    {preset === 0 ? 'Süresiz' : `${preset}`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <TextInput
+              value={installmentsRaw}
+              onChangeText={(txt) => {
+                const digits = txt.replace(/[^0-9]/g, '').slice(0, 2);
+                setInstallmentsOverride(digits ? String(Math.min(60, Number(digits))) : '');
+              }}
+              keyboardType="number-pad"
+              placeholder="Özel"
+              placeholderTextColor={palette.mutedLight}
+              style={[
+                styles.instInput,
+                {
+                  backgroundColor: palette.surfaceTint,
+                  borderColor: parsedInstallments > 0 ? accentColor : palette.border,
+                  color: palette.ink,
+                },
+              ]}
+            />
+          </View>
+        </View>
+      )}
+
+      {/* Single-Row Horizontal Category Strip (only for expenses — keeps modal airy & clean!) */}
+      {!isIncome && (
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.label, { color: palette.inkSecondary }]}>Kategori</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.horizontalChips}
+          >
+            {categories.map((cat) => {
+              const selected = cat.id === category;
+              return (
+                <Pressable
+                  key={cat.id}
+                  onPress={() => setCategoryOverride(cat.id)}
+                  style={[
+                    styles.catChip,
+                    {
+                      backgroundColor: selected ? palette.blue : palette.surface,
+                      borderColor: selected ? palette.blue : palette.border,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={cat.icon}
+                    size={14}
+                    color={selected ? '#FFFFFF' : palette.blue}
+                  />
+                  <Text
+                    style={[
+                      styles.catLabel,
+                      { color: selected ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    {cat.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Optional Parent Payment Group (only shown when user has groups configured & expense mode) */}
+      {!editingOwnsChildren && !isIncome && availableGroups.length > 0 && (
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.label, { color: palette.inkSecondary }]}>
+            Üst Grup (İsteğe Bağlı)
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.horizontalChips}
+          >
+            <Pressable
+              onPress={() => setParentOverride('')}
+              style={[
+                styles.parentChip,
+                {
+                  backgroundColor: !parentTitle.trim() ? palette.blue : palette.surface,
+                  borderColor: !parentTitle.trim() ? palette.blue : palette.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.parentChipText,
+                  { color: !parentTitle.trim() ? '#FFFFFF' : palette.inkSecondary },
+                ]}
+              >
+                Tekil
+              </Text>
             </Pressable>
-          )}
+            {availableGroups.map((group) => {
+              const active = parentTitle.trim().toLowerCase() === group.toLowerCase();
+              return (
+                <Pressable
+                  key={group}
+                  onPress={() => setParentOverride(group)}
+                  style={[
+                    styles.parentChip,
+                    {
+                      backgroundColor: active ? palette.blue : palette.surface,
+                      borderColor: active ? palette.blue : palette.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.parentChipText,
+                      { color: active ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    {group}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      <View style={styles.actionRow}>
+        {editingItem && onDelete && (
           <Pressable
-            onPress={handleSave}
+            onPress={handleDelete}
             style={({ pressed }) => [
-              styles.submitBtn,
-              { backgroundColor: palette.blue },
+              styles.deleteBtn,
+              {
+                backgroundColor: palette.roseSoft,
+                borderColor: palette.rose,
+              },
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.submitText}>
-              {editingItem ? 'Kaydet' : 'Takvime Ekle'}
-            </Text>
+            <Ionicons name="trash-outline" size={16} color={palette.rose} />
+            <Text style={[styles.deleteBtnText, { color: palette.rose }]}>Sil</Text>
           </Pressable>
-        </View>
+        )}
+        <Pressable
+          onPress={handleSave}
+          style={({ pressed }) => [
+            styles.submitBtn,
+            { backgroundColor: accentColor, flex: 1 },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.submitText}>
+            {editingItem
+              ? 'Güncelle'
+              : isIncome
+              ? 'Düzenli Gelir Ekle'
+              : 'Düzenli Ödeme Ekle'}
+          </Text>
+        </Pressable>
+      </View>
     </>
   );
 }
@@ -557,13 +682,116 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  freqSegment: {
     marginBottom: 12,
   },
-  weekdayBlock: {
+  title: {
+    fontSize: 17.5,
+    fontFamily: FONTS.displayBold,
+    includeFontPadding: false,
+  },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  kindRow: {
+    flexDirection: 'row',
+    gap: 8,
     marginBottom: 12,
+  },
+  kindPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 13,
+  },
+  kindPillText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  sectionBlock: {
+    marginBottom: 11,
+    gap: 7,
+  },
+  label: {
+    fontSize: 12,
+    fontFamily: FONTS.bodySemiBold,
+    marginBottom: 5,
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  modePillRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  modePill: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modePillText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  inlineDayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  inlineDayHint: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyMedium,
+    flex: 1,
+  },
+  inlineDayInput: {
+    width: 68,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    textAlign: 'center',
+    fontSize: 14,
+    fontFamily: FONTS.displayBold,
+    fontVariant: ['tabular-nums'],
+  },
+  nthRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  nthChip: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nthChipText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
   },
   weekdayRow: {
     flexDirection: 'row',
@@ -571,21 +799,16 @@ const styles = StyleSheet.create({
   },
   weekdayChip: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 11,
+    paddingVertical: 7.5,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   weekdayChipText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontFamily: FONTS.bodyBold,
     includeFontPadding: false,
-  },
-  installmentBlock: {
-    marginTop: 4,
-    marginBottom: 8,
-    gap: 6,
   },
   installmentHeader: {
     flexDirection: 'row',
@@ -606,8 +829,8 @@ const styles = StyleSheet.create({
   },
   instChip: {
     paddingHorizontal: 9,
-    paddingVertical: 8,
-    borderRadius: 11,
+    paddingVertical: 7.5,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -619,127 +842,77 @@ const styles = StyleSheet.create({
   },
   instInput: {
     flex: 1,
-    minWidth: 50,
+    minWidth: 48,
     borderWidth: 1,
-    borderRadius: 11,
+    borderRadius: 10,
     paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingVertical: 6.5,
     textAlign: 'center',
     fontSize: 12,
     fontFamily: FONTS.bodyBold,
     fontVariant: ['tabular-nums'],
   },
-  title: {
-    fontSize: 17.5,
-    fontFamily: FONTS.displayBold,
-    includeFontPadding: false,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: {
-    fontSize: 12,
-    fontFamily: FONTS.bodySemiBold,
-    marginBottom: 6,
-    marginTop: 8,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 15,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 14,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  flexOne: {
-    flex: 1,
-  },
-  categoryRows: {
-    gap: 8,
-    marginTop: 2,
-  },
-  categoryRow: {
-    flexDirection: 'row',
-    gap: 8,
+  horizontalChips: {
+    gap: 6,
+    paddingVertical: 1,
   },
   catChip: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 10,
-    borderRadius: 14,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
     borderWidth: 1,
   },
   catLabel: {
     fontSize: 12,
     fontFamily: FONTS.bodySemiBold,
   },
+  parentChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  parentChipText: {
+    fontSize: 12,
+    fontFamily: FONTS.bodyBold,
+  },
   actionRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
-    marginTop: 18,
+    marginTop: 6,
   },
-  deleteActionBtn: {
+  deleteBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: 16,
     borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 15,
+    paddingVertical: 13.5,
   },
-  deleteActionText: {
+  deleteBtnText: {
     fontSize: 14,
     fontFamily: FONTS.bodyBold,
   },
   submitBtn: {
-    flex: 1,
-    paddingVertical: 14,
     borderRadius: 16,
+    paddingVertical: 14,
     alignItems: 'center',
-    justifyContent: 'center',
   },
   submitText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 14.5,
     fontFamily: FONTS.bodyBold,
     width: '100%',
     textAlign: 'center',
     includeFontPadding: false,
   },
   pressed: {
-    opacity: 0.82,
-  },
-  parentBlock: {
-    marginBottom: 4,
-  },
-  parentChips: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  parentChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 99,
-    borderWidth: 1,
-  },
-  parentChipText: {
-    fontSize: 12.5,
-    fontFamily: FONTS.bodyBold,
-  },
-  groupHintText: {
-    fontSize: 11.5,
-    lineHeight: 16,
+    opacity: 0.88,
   },
 });

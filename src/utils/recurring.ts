@@ -9,13 +9,24 @@ import {
 } from '@/utils/dates';
 
 export const RECURRING_EXPENSE_PREFIX = 'rec_exp__';
+export const RECURRING_INCOME_PREFIX = 'rec_inc__';
 
 export function getRecurringFrequency(rec: RecurringPayment): RecurringFrequency {
-  return rec.frequency === 'weekly' ? 'weekly' : 'monthly';
+  if (rec.frequency === 'weekly') return 'weekly';
+  if (rec.frequency === 'monthly_nth_weekday') return 'monthly_nth_weekday';
+  return 'monthly';
+}
+
+export function isRecurringIncome(rec: RecurringPayment): boolean {
+  return rec.kind === 'income';
 }
 
 export function getRecurringExpenseId(recId: string, periodKey: string): string {
   return `${RECURRING_EXPENSE_PREFIX}${recId}__${periodKey}`;
+}
+
+export function getRecurringIncomeId(recId: string, periodKey: string): string {
+  return `${RECURRING_INCOME_PREFIX}${recId}__${periodKey}`;
 }
 
 export function parseRecurringExpenseId(
@@ -27,8 +38,39 @@ export function parseRecurringExpenseId(
   return { recId: parts[1], periodKey: parts[2] };
 }
 
+export function parseRecurringIncomeId(
+  incomeId: string
+): { recId: string; periodKey: string } | null {
+  if (!incomeId.startsWith(RECURRING_INCOME_PREFIX)) return null;
+  const parts = incomeId.split('__');
+  if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
+  return { recId: parts[1], periodKey: parts[2] };
+}
+
 export function isRecurringExpenseEntry(expenseId: string): boolean {
   return expenseId.startsWith(RECURRING_EXPENSE_PREFIX);
+}
+
+/**
+ * Computes the exact day of month (1..31) for the Nth weekday of a given year/month.
+ * `nth`: 1..4 for 1st..4th occurrence, or -1 for the last occurrence in that month.
+ */
+export function getNthWeekdayDayOfMonth(
+  year: number,
+  monthZeroBased: number,
+  dayOfWeek: number,
+  nth: number
+): number {
+  const daysInMonth = new Date(year, monthZeroBased + 1, 0).getDate();
+  if (nth === -1) {
+    const lastWeekday = new Date(year, monthZeroBased, daysInMonth).getDay();
+    const diff = (lastWeekday - dayOfWeek + 7) % 7;
+    return daysInMonth - diff;
+  }
+  const firstWeekday = new Date(year, monthZeroBased, 1).getDay();
+  const offset = (dayOfWeek - firstWeekday + 7) % 7;
+  const candidate = 1 + offset + (Math.max(1, Math.min(4, nth)) - 1) * 7;
+  return Math.min(candidate, daysInMonth);
 }
 
 /**
@@ -67,9 +109,19 @@ export function isRecurringDueOnDate(rec: RecurringPayment, date: Date): boolean
   if (rec.amount <= 0) return false;
   if (getInstallmentIndexForDate(rec, date) === null) return false;
 
-  if (getRecurringFrequency(rec) === 'weekly') {
+  const freq = getRecurringFrequency(rec);
+  if (freq === 'weekly') {
     const targetWeekday = rec.dayOfWeek ?? 1;
     return date.getDay() === targetWeekday;
+  }
+  if (freq === 'monthly_nth_weekday') {
+    const targetDay = getNthWeekdayDayOfMonth(
+      date.getFullYear(),
+      date.getMonth(),
+      rec.dayOfWeek ?? 1,
+      rec.nthOfMonth ?? 1
+    );
+    return date.getDate() === targetDay;
   }
   const daysInMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
   const clampedTarget = Math.min(rec.dayOfMonth, daysInMonth);
@@ -157,6 +209,15 @@ export function resolveRecurringExpenseDate(
   const [yStr, mStr] = monthKey.split('-');
   const y = Number(yStr) || new Date().getFullYear();
   const m = Number(mStr) || new Date().getMonth() + 1;
+  if (getRecurringFrequency(rec) === 'monthly_nth_weekday') {
+    const nthDay = getNthWeekdayDayOfMonth(
+      y,
+      m - 1,
+      rec.dayOfWeek ?? 1,
+      rec.nthOfMonth ?? 1
+    );
+    return `${y}-${String(m).padStart(2, '0')}-${String(nthDay).padStart(2, '0')}`;
+  }
   const daysInMonth = new Date(y, m, 0).getDate();
   const day = Math.min(Math.max(1, rec.dayOfMonth), daysInMonth);
   return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -176,9 +237,16 @@ export function isRecurringPaidForPeriod(
 }
 
 export function getRecurringScheduleLabel(rec: RecurringPayment): string {
-  if (getRecurringFrequency(rec) === 'weekly') {
+  const freq = getRecurringFrequency(rec);
+  if (freq === 'weekly') {
     const dayName = DAYS_FULL_TR[rec.dayOfWeek ?? 1] ?? 'Pazartesi';
     return `Her ${dayName}`;
+  }
+  if (freq === 'monthly_nth_weekday') {
+    const dayName = DAYS_FULL_TR[rec.dayOfWeek ?? 1] ?? 'Pazartesi';
+    const nth = rec.nthOfMonth ?? 1;
+    const nthLabel = nth === -1 ? 'son' : `${nth}.`;
+    return `Her ayın ${nthLabel} ${dayName}`;
   }
   return `Her ayın ${rec.dayOfMonth}. günü`;
 }

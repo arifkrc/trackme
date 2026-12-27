@@ -42,6 +42,7 @@ import {
   getRecurringScheduleLabel,
   isRecurringDueOnDate,
   isRecurringExpenseEntry,
+  isRecurringIncome,
   isRecurringPaidForPeriod,
 } from '@/utils/recurring';
 
@@ -636,6 +637,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                   {dayRecurring.map((rec) => {
                     const isPaid = isRecurringPaidForPeriod(rec, monthKey, selectedKey);
                     const instBadge = getRecurringInstallmentBadge(rec, selectedDateObj);
+                    const isInc = isRecurringIncome(rec);
                     return (
                       <SoftEnterView
                         key={rec.id}
@@ -657,7 +659,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                             checked={isPaid}
                             size={24}
                             activeColor={palette.emerald}
-                            inactiveBorderColor={palette.amberText}
+                            inactiveBorderColor={isInc ? palette.emerald : palette.amberText}
                           />
                         </Pressable>
                         <View style={{ flex: 1 }}>
@@ -671,8 +673,10 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                             {rec.title}
                           </Text>
                           <Text style={[styles.recSub, { color: palette.muted }]}>
+                            {isInc ? 'Gelir · ' : ''}
                             {getRecurringScheduleLabel(rec)}
                             {instBadge ? ` · ${instBadge}` : ''} ·{' '}
+                            {isInc ? '+' : ''}
                             {formatCurrency(rec.amount, state.currency)}
                           </Text>
                         </View>
@@ -693,7 +697,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                               { color: isPaid ? '#FFFFFF' : palette.amberText },
                             ]}
                           >
-                            {isPaid ? 'Ödendi' : 'Öde'}
+                            {isPaid ? (isInc ? 'Alındı' : 'Ödendi') : isInc ? 'Al' : 'Öde'}
                           </Text>
                         </Pressable>
                       </SoftEnterView>

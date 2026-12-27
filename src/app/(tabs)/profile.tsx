@@ -124,9 +124,18 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  const [categoriesExpanded, setCategoriesExpanded] = useState(false);
   const [catLabelInput, setCatLabelInput] = useState('');
   const [catIconInput, setCatIconInput] = useState<IoniconsName>('cart-outline');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
+
+  const catFadeColors = useMemo<readonly [string, string, string]>(
+    () =>
+      palette.mode === 'dark'
+        ? ['rgba(24, 28, 36, 0)', 'rgba(24, 28, 36, 0.78)', '#181C24']
+        : ['rgba(255, 255, 255, 0)', 'rgba(255, 255, 255, 0.82)', '#FFFFFF'],
+    [palette.mode]
+  );
 
   const expenseCategories = useMemo(
     () =>
@@ -782,150 +791,210 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             </View>
           </View>
 
-          {/* Editable Expense Categories Section */}
+          {/* Editable Expense Categories Section (max 2 rows + fadeout when collapsed) */}
           <View
             style={[
               styles.groupsSection,
               { borderTopWidth: 1, borderTopColor: palette.borderSoft },
             ]}
           >
-            <View style={styles.settingLeft}>
-              <Ionicons name="pricetags-outline" size={16} color={palette.blue} />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                Harcama Kategorileri
-              </Text>
-            </View>
-            <Text style={[styles.groupsHint, { color: palette.muted }]}>
-              Düzenlemek için kategoriye dokun, yeni kategori ekle veya kaldır.
-            </Text>
-
-            <View style={styles.groupsWrap}>
-              {expenseCategories.map((cat) => {
-                const isEditing = editingCatId === cat.id;
-                return (
-                  <View
-                    key={cat.id}
-                    style={[
-                      styles.groupChip,
-                      {
-                        backgroundColor: isEditing ? palette.blue : palette.surfaceTint,
-                        borderColor: isEditing ? palette.blue : palette.border,
-                      },
-                    ]}
-                  >
-                    <Pressable
-                      onPress={() =>
-                        isEditing
-                          ? (setEditingCatId(null), setCatLabelInput(''))
-                          : handleStartEditCategory(cat)
-                      }
-                      style={styles.catChipTap}
-                    >
-                      <Ionicons
-                        name={cat.icon}
-                        size={13}
-                        color={isEditing ? '#FFFFFF' : palette.blue}
-                      />
-                      <Text
-                        style={[
-                          styles.groupChipText,
-                          { color: isEditing ? '#FFFFFF' : palette.ink },
-                        ]}
-                      >
-                        {cat.label}
-                      </Text>
-                    </Pressable>
-                    {expenseCategories.length > 1 && (
-                      <Pressable
-                        onPress={() => {
-                          if (editingCatId === cat.id) {
-                            setEditingCatId(null);
-                            setCatLabelInput('');
-                          }
-                          deleteExpenseCategory(cat.id);
-                        }}
-                        hitSlop={6}
-                        accessibilityLabel={`${cat.label} kategorisini sil`}
-                      >
-                        <Ionicons
-                          name="close"
-                          size={13}
-                          color={isEditing ? '#FFFFFF' : palette.muted}
-                        />
-                      </Pressable>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
-
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.iconPickerRow}
-            >
-              {CATEGORY_ICON_CHOICES.map((iconName) => {
-                const selected = catIconInput === iconName;
-                return (
-                  <Pressable
-                    key={iconName}
-                    onPress={() => setCatIconInput(iconName)}
-                    style={[
-                      styles.iconPickBtn,
-                      {
-                        backgroundColor: selected ? palette.blue : palette.surfaceSoft,
-                        borderColor: selected ? palette.blue : palette.borderSoft,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={iconName}
-                      size={15}
-                      color={selected ? '#FFFFFF' : palette.inkSecondary}
-                    />
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            <View style={styles.addGroupRow}>
-              <TextInput
-                value={catLabelInput}
-                onChangeText={setCatLabelInput}
-                onFocus={scheduleFocusScroll}
-                placeholder={
-                  editingCatId ? 'Kategori adını güncelle...' : 'Örn: Spor, Eğitim, Evcil...'
-                }
-                placeholderTextColor={palette.mutedLight}
-                returnKeyType="done"
-                onSubmitEditing={handleSaveCategory}
-                style={[
-                  styles.addGroupInput,
-                  {
-                    backgroundColor: palette.surfaceTint,
-                    borderColor: editingCatId ? palette.blue : palette.border,
-                    color: palette.ink,
-                  },
-                ]}
-              />
+            <View style={styles.catHeaderRow}>
+              <View style={styles.settingLeft}>
+                <Ionicons name="pricetags-outline" size={16} color={palette.blue} />
+                <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                  Harcama Kategorileri ({expenseCategories.length})
+                </Text>
+              </View>
               <Pressable
-                onPress={handleSaveCategory}
+                onPress={() => setCategoriesExpanded((v) => !v)}
+                hitSlop={8}
                 style={({ pressed }) => [
-                  styles.addGroupBtn,
+                  styles.catExpandBtn,
                   {
-                    backgroundColor: palette.blue,
-                    opacity: catLabelInput.trim() ? 1 : 0.45,
+                    backgroundColor: palette.blueSoft,
+                    borderColor: palette.borderSoft,
                   },
                   pressed && styles.pressed,
                 ]}
               >
-                <Ionicons name={editingCatId ? 'checkmark' : 'add'} size={16} color="#FFFFFF" />
-                <Text style={styles.addGroupBtnText}>
-                  {editingCatId ? 'Kaydet' : 'Ekle'}
+                <Text style={[styles.catExpandText, { color: palette.blue }]}>
+                  {categoriesExpanded ? 'Daralt' : 'Düzenle'}
                 </Text>
+                <Ionicons
+                  name={categoriesExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={13}
+                  color={palette.blue}
+                />
               </Pressable>
             </View>
+
+            <View style={!categoriesExpanded && styles.catCollapsedWrap}>
+              <View style={styles.groupsWrap}>
+                {expenseCategories.map((cat) => {
+                  const isEditing = editingCatId === cat.id;
+                  return (
+                    <View
+                      key={cat.id}
+                      style={[
+                        styles.groupChip,
+                        {
+                          backgroundColor: isEditing ? palette.blue : palette.surfaceTint,
+                          borderColor: isEditing ? palette.blue : palette.border,
+                        },
+                      ]}
+                    >
+                      <Pressable
+                        onPress={() => {
+                          if (!categoriesExpanded) {
+                            setCategoriesExpanded(true);
+                            handleStartEditCategory(cat);
+                            return;
+                          }
+                          if (isEditing) {
+                            setEditingCatId(null);
+                            setCatLabelInput('');
+                          } else {
+                            handleStartEditCategory(cat);
+                          }
+                        }}
+                        style={styles.catChipTap}
+                      >
+                        <Ionicons
+                          name={cat.icon}
+                          size={13}
+                          color={isEditing ? '#FFFFFF' : palette.blue}
+                        />
+                        <Text
+                          style={[
+                            styles.groupChipText,
+                            { color: isEditing ? '#FFFFFF' : palette.ink },
+                          ]}
+                        >
+                          {cat.label}
+                        </Text>
+                      </Pressable>
+                      {categoriesExpanded && expenseCategories.length > 1 && (
+                        <Pressable
+                          onPress={() => {
+                            if (editingCatId === cat.id) {
+                              setEditingCatId(null);
+                              setCatLabelInput('');
+                            }
+                            deleteExpenseCategory(cat.id);
+                          }}
+                          hitSlop={6}
+                          accessibilityLabel={`${cat.label} kategorisini sil`}
+                        >
+                          <Ionicons
+                            name="close"
+                            size={13}
+                            color={isEditing ? '#FFFFFF' : palette.muted}
+                          />
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+
+              {!categoriesExpanded && (
+                <Pressable
+                  onPress={() => setCategoriesExpanded(true)}
+                  style={styles.catFadeOverlay}
+                >
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={catFadeColors}
+                    locations={[0, 0.55, 1]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 0, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Pressable>
+              )}
+            </View>
+
+            {categoriesExpanded && (
+              <>
+                <Text style={[styles.groupsHint, { color: palette.muted }]}>
+                  Düzenlemek için kategoriye dokun, ikon seçip yeni kategori ekle.
+                </Text>
+
+                <ScrollView
+                  horizontal
+                  nestedScrollEnabled
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.iconPickerRow}
+                >
+                  {CATEGORY_ICON_CHOICES.map((iconName) => {
+                    const selected = catIconInput === iconName;
+                    return (
+                      <Pressable
+                        key={iconName}
+                        onPress={() => setCatIconInput(iconName)}
+                        style={[
+                          styles.iconPickBtn,
+                          {
+                            backgroundColor: selected ? palette.blue : palette.surfaceSoft,
+                            borderColor: selected ? palette.blue : palette.borderSoft,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={iconName}
+                          size={15}
+                          color={selected ? '#FFFFFF' : palette.inkSecondary}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <View style={styles.addGroupRow}>
+                  <TextInput
+                    value={catLabelInput}
+                    onChangeText={setCatLabelInput}
+                    onFocus={scheduleFocusScroll}
+                    placeholder={
+                      editingCatId
+                        ? 'Kategori adını güncelle...'
+                        : 'Örn: Spor, Eğitim, Evcil...'
+                    }
+                    placeholderTextColor={palette.mutedLight}
+                    returnKeyType="done"
+                    onSubmitEditing={handleSaveCategory}
+                    style={[
+                      styles.addGroupInput,
+                      {
+                        backgroundColor: palette.surfaceTint,
+                        borderColor: editingCatId ? palette.blue : palette.border,
+                        color: palette.ink,
+                      },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={handleSaveCategory}
+                    style={({ pressed }) => [
+                      styles.addGroupBtn,
+                      {
+                        backgroundColor: palette.blue,
+                        opacity: catLabelInput.trim() ? 1 : 0.45,
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name={editingCatId ? 'checkmark' : 'add'}
+                      size={16}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.addGroupBtnText}>
+                      {editingCatId ? 'Kaydet' : 'Ekle'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
           </View>
 
           {/* Usage Guide Row */}
@@ -2070,6 +2139,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+  },
+  catHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  catExpandBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+  },
+  catExpandText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  catCollapsedWrap: {
+    maxHeight: 74,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  catFadeOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 30,
   },
   iconPickerRow: {
     gap: 6,

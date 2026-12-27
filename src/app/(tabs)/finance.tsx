@@ -65,6 +65,7 @@ import {
   getWeeklyOccurrenceDateKey,
   isRecurringDueOnDate,
   isRecurringExpenseEntry,
+  isRecurringIncome,
   isRecurringPaidForPeriod,
 } from '@/utils/recurring';
 
@@ -345,7 +346,18 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   }, [state.recurringPayments]);
 
   const totalRecurringMonthly = useMemo(
-    () => state.recurringPayments.reduce((s, r) => s + r.amount, 0),
+    () =>
+      state.recurringPayments
+        .filter((r) => !isRecurringIncome(r))
+        .reduce((s, r) => s + getRecurringMonthlyEstimate(r), 0),
+    [state.recurringPayments]
+  );
+
+  const totalRecurringIncomeMonthly = useMemo(
+    () =>
+      state.recurringPayments
+        .filter((r) => isRecurringIncome(r))
+        .reduce((s, r) => s + getRecurringMonthlyEstimate(r), 0),
     [state.recurringPayments]
   );
 
@@ -1146,6 +1158,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               {dueRecurringForDay.map((rec) => {
                 const paid = isRecurringPaidForPeriod(rec, selectedMonthKey, selectedKey);
                 const instBadge = getRecurringInstallmentBadge(rec, selectedDate);
+                const isInc = isRecurringIncome(rec);
                 return (
                   <Pressable
                     key={rec.id}
@@ -1166,7 +1179,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       checked={paid}
                       size={24}
                       activeColor={palette.emerald}
-                      inactiveBorderColor={palette.blue}
+                      inactiveBorderColor={isInc ? palette.emerald : palette.blue}
                     />
                     <View style={{ flex: 1 }}>
                       <View style={styles.fixedTitleRow}>
@@ -1180,6 +1193,18 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         >
                           {rec.title}
                         </Text>
+                        {isInc && (
+                          <View
+                            style={[
+                              styles.childCountBadge,
+                              { backgroundColor: palette.emeraldBg },
+                            ]}
+                          >
+                            <Text style={[styles.childCountText, { color: palette.emerald }]}>
+                              Gelir
+                            </Text>
+                          </View>
+                        )}
                         {instBadge && (
                           <View
                             style={[
@@ -1194,15 +1219,17 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         )}
                       </View>
                       <Text style={[styles.fixedMeta, { color: palette.muted }]}>
-                        {getRecurringScheduleLabel(rec)} · {paid ? 'Ödendi' : 'Bekliyor'}
+                        {getRecurringScheduleLabel(rec)} ·{' '}
+                        {paid ? (isInc ? 'Alındı' : 'Ödendi') : 'Bekliyor'}
                       </Text>
                     </View>
                     <Text
                       style={[
                         styles.fixedAmount,
-                        { color: paid ? palette.emerald : palette.ink },
+                        { color: isInc || paid ? palette.emerald : palette.ink },
                       ]}
                     >
+                      {isInc ? '+' : ''}
                       {fmtMoney(rec.amount)}
                     </Text>
                   </Pressable>
@@ -1514,9 +1541,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         >
           <View style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: palette.ink }]}>Sabit Ödemeler</Text>
+              <Text style={[styles.cardTitle, { color: palette.ink }]}>Düzenli İşlemler</Text>
               <Text style={[styles.fixedSub, { color: palette.muted }]}>
-                Aylık toplam {fmtMoney(totalRecurringMonthly)}
+                Aylık gider {fmtMoney(totalRecurringMonthly)}
+                {totalRecurringIncomeMonthly > 0
+                  ? ` · Gelir +${fmtMoney(totalRecurringIncomeMonthly)}`
+                  : ''}
               </Text>
             </View>
             <Pressable onPress={() => openRecurringModal()}>
@@ -1546,6 +1576,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 const parentInstBadge = !hasChildren
                   ? getRecurringInstallmentBadge(parent, today)
                   : null;
+                const parentIsIncome = isRecurringIncome(parent);
 
                 return (
                   <SoftEnterView
@@ -1610,7 +1641,19 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                                 {children.length} alt
                               </Text>
                             </View>
-                          ) : parentInstBadge ? (
+                          ) : parentIsIncome ? (
+                            <View
+                              style={[
+                                styles.childCountBadge,
+                                { backgroundColor: palette.emeraldBg },
+                              ]}
+                            >
+                              <Text style={[styles.childCountText, { color: palette.emerald }]}>
+                                Gelir
+                              </Text>
+                            </View>
+                          ) : null}
+                          {!hasChildren && parentInstBadge ? (
                             <View
                               style={[
                                 styles.childCountBadge,
@@ -1628,7 +1671,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                             ? parent.amount > 0
                               ? `Ana ${fmtMoney(parent.amount)} + ${children.length} alt üyelik`
                               : `${children.length} alt abonelik`
-                            : `${getRecurringScheduleLabel(parent)}${parentPaid ? ' · Ödendi' : ''}`}
+                            : `${getRecurringScheduleLabel(parent)}${
+                                parentPaid ? (parentIsIncome ? ' · Alındı' : ' · Ödendi') : ''
+                              }`}
                         </Text>
                       </View>
 
@@ -1636,9 +1681,15 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         <Text
                           style={[
                             styles.fixedAmount,
-                            { color: !hasChildren && parentPaid ? palette.emerald : palette.ink },
+                            {
+                              color:
+                                parentIsIncome || (!hasChildren && parentPaid)
+                                  ? palette.emerald
+                                  : palette.ink,
+                            },
                           ]}
                         >
+                          {parentIsIncome ? '+' : ''}
                           {fmtMoney(groupTotal)}
                         </Text>
                         <Pressable
