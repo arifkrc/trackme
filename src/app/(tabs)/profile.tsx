@@ -312,6 +312,8 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       <ScrollView
         ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
+        directionalLockEnabled
+        nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         onScroll={handleScroll}
         scrollEventThrottle={32}

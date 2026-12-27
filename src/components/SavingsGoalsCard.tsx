@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { startTransition, useCallback, useMemo, useRef, useState } from 'react';
+import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Haptics from 'expo-haptics';
 
 import { AppText as Text } from '@/components/AppText';
 import { SavingsJarIcon } from '@/components/SavingsJarIcon';
@@ -45,65 +46,118 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
   const [savedInput, setSavedInput] = useState('');
 
   // Quick Deposit / Withdraw Modal state
-  const [depositGoal, setDepositGoal] = useState<SavingsGoalItem | null>(null);
+  const [depositGoalId, setDepositGoalId] = useState<string | null>(null);
   const [depositRaw, setDepositRaw] = useState('');
   const [depositMode, setDepositMode] = useState<'add' | 'withdraw'>('add');
+  const [coinDropCounts, setCoinDropCounts] = useState<Record<string, number>>({});
+  const coinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const openCreateModal = () => {
+  const depositGoal = useMemo(
+    () => (depositGoalId ? goals.find((g) => g.id === depositGoalId) ?? null : null),
+    [depositGoalId, goals]
+  );
+
+  const openCreateModal = useCallback(() => {
     setEditingGoal(null);
     setTitleInput('');
     setTargetInput('');
     setSavedInput('');
     setFormModalOpen(true);
-  };
+  }, []);
 
-  const openEditModal = (goal: SavingsGoalItem) => {
+  const openEditModal = useCallback((goal: SavingsGoalItem) => {
     setEditingGoal(goal);
     setTitleInput(goal.title);
     setTargetInput(String(goal.target));
     setSavedInput(String(goal.saved));
     setFormModalOpen(true);
-  };
+  }, []);
 
-  const handleSaveGoal = () => {
+  const handleSaveGoal = useCallback(() => {
     const cleanTitle = titleInput.trim();
     const target = Number(targetInput.replace(/[^0-9]/g, ''));
     const saved = Number(savedInput.replace(/[^0-9]/g, '')) || 0;
     if (!cleanTitle || !target || target <= 0) return;
 
-    if (editingGoal) {
-      onUpdate({ id: editingGoal.id, title: cleanTitle, target, saved });
-    } else {
-      onAdd({ title: cleanTitle, target, saved });
-    }
+    Keyboard.dismiss();
     setFormModalOpen(false);
-  };
+    startTransition(() => {
+      if (editingGoal) {
+        onUpdate({ id: editingGoal.id, title: cleanTitle, target, saved });
+      } else {
+        onAdd({ title: cleanTitle, target, saved });
+      }
+    });
+  }, [titleInput, targetInput, savedInput, editingGoal, onUpdate, onAdd]);
 
-  const handleDeleteGoal = () => {
+  const handleDeleteGoal = useCallback(() => {
     if (!editingGoal) return;
-    onDelete(editingGoal.id);
+    const idToDelete = editingGoal.id;
+    Keyboard.dismiss();
     setFormModalOpen(false);
-  };
+    startTransition(() => {
+      onDelete(idToDelete);
+    });
+  }, [editingGoal, onDelete]);
 
-  const openDepositModal = (goal: SavingsGoalItem) => {
-    setDepositGoal(goal);
+  const openDepositModal = useCallback((goal: SavingsGoalItem) => {
+    setDepositGoalId(goal.id);
     setDepositRaw('');
     setDepositMode('add');
-  };
+  }, []);
 
-  const handleConfirmDeposit = (overrideAmount?: number) => {
-    if (!depositGoal) return;
-    const amt =
-      overrideAmount ?? Number(depositRaw.replace(/[^0-9]/g, ''));
-    if (!amt || amt <= 0) return;
-    const delta = depositMode === 'add' ? amt : -amt;
-    onDeposit(depositGoal.id, delta);
-    setDepositRaw('');
-    setDepositGoal(null);
-  };
+  const closeDepositModal = useCallback(() => {
+    Keyboard.dismiss();
+    setDepositGoalId(null);
+  }, []);
 
-  const totalSaved = goals.reduce((s, g) => s + g.saved, 0);
-  const totalTarget = goals.reduce((s, g) => s + g.target, 0);
+  const handleConfirmDeposit = useCallback(
+    (overrideAmount?: number) => {
+      if (!depositGoal) return;
+      const amt =
+        overrideAmount ?? Number(depositRaw.replace(/[^0-9]/g, ''));
+      if (!amt || amt <= 0) return;
+
+      const targetGoalId = depositGoal.id;
+      const isAdd = depositMode === 'add';
+      const delta = isAdd ? amt : -amt;
+
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(
+          isAdd ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light
+        ).catch(() => {});
+      }
+
+      Keyboard.dismiss();
+      setDepositRaw('');
+      setDepositGoalId(null);
+
+      // Update balance smoothly via startTransition so modal close never drops a frame
+      startTransition(() => {
+        onDeposit(targetGoalId, delta);
+      });
+
+      // Trigger the 120Hz coin-drop + jar squish animation on the card right as the sheet clears
+      if (isAdd) {
+        if (coinTimerRef.current) clearTimeout(coinTimerRef.current);
+        coinTimerRef.current = setTimeout(() => {
+          setCoinDropCounts((prev) => ({
+            ...prev,
+            [targetGoalId]: (prev[targetGoalId] ?? 0) + 1,
+          }));
+        }, 145);
+      }
+    },
+    [depositGoal, depositRaw, depositMode, onDeposit]
+  );
+
+  const { totalSaved, totalTarget } = useMemo(
+    () => ({
+      totalSaved: goals.reduce((s, g) => s + g.saved, 0),
+      totalTarget: goals.reduce((s, g) => s + g.target, 0),
+    }),
+    [goals]
+  );
 
   return (
     <>
@@ -172,7 +226,6 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
                 <SoftEnterView
                   key={goal.id}
                   animate={goal.id === lastAddedId}
-                  layoutAnimated
                   style={[
                     styles.goalRow,
                     {
@@ -193,6 +246,8 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
                       fillColorLight={isComplete ? '#34D399' : palette.blueSky}
                       strokeColor={isComplete ? palette.emerald : palette.blue}
                       emptyBgColor={palette.surface}
+                      coinDropKey={coinDropCounts[goal.id] ?? 0}
+                      currencySymbol={currencySymbol}
                     />
                     <View
                       style={[
@@ -379,14 +434,14 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
       {/* Quick Deposit / Withdraw Modal */}
       <SoftSheetModal
         visible={depositGoal !== null}
-        onClose={() => setDepositGoal(null)}
+        onClose={closeDepositModal}
       >
         <View style={styles.modalHeader}>
           <Text style={[styles.modalTitle, { color: palette.ink }]}>
             {depositGoal?.title ?? 'Kumbara'}
           </Text>
           <Pressable
-            onPress={() => setDepositGoal(null)}
+            onPress={closeDepositModal}
             style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
           >
             <Ionicons name="close" size={18} color={palette.muted} />

@@ -404,6 +404,8 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     >
       <ScrollView
         showsVerticalScrollIndicator={false}
+        directionalLockEnabled
+        nestedScrollEnabled
         contentContainerStyle={[
           styles.content,
           {

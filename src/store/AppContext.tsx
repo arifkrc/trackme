@@ -566,9 +566,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setState((prev) => {
           const dayList = prev.completions[todayKey] ?? [];
           const exists = dayList.includes(habitId);
-          if (!exists) {
-            playCompletionChime();
-          }
           const nextDayList = exists
             ? dayList.filter((id) => id !== habitId)
             : [...dayList, habitId];
@@ -599,9 +596,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const alreadyPaid = isWeekly
             ? Boolean(targetRec.paidDates?.includes(periodKey))
             : targetRec.paidMonths.includes(periodKey);
-          if (!alreadyPaid) {
-            playCompletionChime();
-          }
           const recIsIncome = isRecurringIncome(targetRec);
           const linkedExpenseId = getRecurringExpenseId(targetRec.id, periodKey);
           const linkedIncomeId = getRecurringIncomeId(targetRec.id, periodKey);

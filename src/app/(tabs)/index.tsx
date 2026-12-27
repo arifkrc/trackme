@@ -366,6 +366,8 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     >
       <ScrollView
         showsVerticalScrollIndicator={false}
+        directionalLockEnabled
+        nestedScrollEnabled
         contentContainerStyle={[
           styles.content,
           {

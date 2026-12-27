@@ -24,9 +24,18 @@ const SOUND_ASSETS: Partial<Record<NotificationSoundId, number>> = {
   pulse: require('../../assets/sounds/pulse.wav'),
 };
 
-const SILENT_UPDATE_CHANNEL_ID = 'metracker_silent_update';
+const SILENT_UPDATE_CHANNEL_ID = 'metracker_silent_update_v2';
+const LEGACY_CHANNEL_IDS = [
+  'metracker_rem_crystal',
+  'metracker_rem_droplet',
+  'metracker_rem_zen',
+  'metracker_rem_pulse',
+  'metracker_rem_default',
+  'metracker_silent_update',
+];
 const HABIT_CATEGORY_ID = 'metracker_cat_habits';
 const PAYMENT_CATEGORY_ID = 'metracker_cat_payments';
+let legacyChannelsCleaned = false;
 
 export const ACTION_PREFIX_HABIT = 'toggle_habit:';
 export const ACTION_PREFIX_PAYMENT = 'toggle_payment:';
@@ -101,12 +110,15 @@ export function configureForegroundNotificationHandler(): void {
   if (Platform.OS === 'web' || handlerConfigured) return;
   handlerConfigured = true;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      const isSilentUpdate = Boolean(notification.request.content.data?.liveUpdated);
+      return {
+        shouldShowBanner: !isSilentUpdate,
+        shouldShowList: true,
+        shouldPlaySound: !isSilentUpdate,
+        shouldSetBadge: false,
+      };
+    },
   });
 }
 
@@ -186,19 +198,19 @@ export function buildInteractiveNotificationPayload(
       const isPaid = isRecurringPaidForPeriod(rec, monthKey, todayKey);
       const amt = formatCurrency(rec.amount, state.currency);
       const name = truncateText(rec.title, 22);
-      lines.push(isPaid ? `✓ ${strikeText(name)} · ${amt}` : `○ ${name} · ${amt}`);
+      lines.push(isPaid ? `☑ ${strikeText(name)} · ${amt}` : `☐ ${name} · ${amt}`);
     }
     if (ordered.length > 6) {
       lines.push(`+${ordered.length - 6} ödeme daha`);
     }
 
-    // Up to 3 interactive action buttons (prioritize unpaid, keep paid available for undo!)
+    // Up to 3 interactive action buttons (matching ☐ / ☑ checkboxes)
     const actionItems = ordered.slice(0, 3);
     const actions: Notifications.NotificationAction[] = actionItems.map((rec) => {
       const isPaid = isRecurringPaidForPeriod(rec, monthKey, todayKey);
       return {
         identifier: `${ACTION_PREFIX_PAYMENT}${rec.id}`,
-        buttonTitle: `${isPaid ? '↩' : '✓'} ${truncateText(rec.title, 12)}`,
+        buttonTitle: `${isPaid ? '☑' : '☐'} ${truncateText(rec.title, 12)}`,
         options: { opensAppToForeground: false },
       };
     });
@@ -240,19 +252,19 @@ export function buildInteractiveNotificationPayload(
   for (const h of ordered.slice(0, 6)) {
     const isDone = doneHabits.some((d) => d.id === h.id);
     const name = truncateText(h.title, 28);
-    lines.push(isDone ? `✓ ${strikeText(name)}` : `○ ${name}`);
+    lines.push(isDone ? `☑ ${strikeText(name)}` : `☐ ${name}`);
   }
   if (ordered.length > 6) {
     lines.push(`+${ordered.length - 6} rutin daha`);
   }
 
-  // Up to 3 interactive action buttons (uncompleted -> '✓ Name', completed -> '↩ Name' for undo!)
+  // Up to 3 interactive action buttons (matching ☐ / ☑ checkboxes)
   const actionItems = ordered.slice(0, 3);
   const actions: Notifications.NotificationAction[] = actionItems.map((h) => {
     const isDone = doneHabits.some((d) => d.id === h.id);
     return {
       identifier: `${ACTION_PREFIX_HABIT}${h.id}`,
-      buttonTitle: `${isDone ? '↩' : '✓'} ${truncateText(h.title, 12)}`,
+      buttonTitle: `${isDone ? '☑' : '☐'} ${truncateText(h.title, 12)}`,
       options: { opensAppToForeground: false },
     };
   });
@@ -265,34 +277,49 @@ export function buildInteractiveNotificationPayload(
   };
 }
 
+async function cleanupLegacyChannels(): Promise<void> {
+  if (Platform.OS !== 'android' || legacyChannelsCleaned) return;
+  legacyChannelsCleaned = true;
+  for (const oldId of LEGACY_CHANNEL_IDS) {
+    try {
+      await Notifications.deleteNotificationChannelAsync(oldId);
+    } catch {
+      // ignore if channel doesn't exist
+    }
+  }
+}
+
 async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
   channelId: string;
   soundFile: string | null;
 }> {
   const opt = getNotificationSoundOption(soundId);
   if (Platform.OS === 'android') {
+    await cleanupLegacyChannels();
     try {
       await Notifications.setNotificationChannelAsync(opt.channelId, {
         name: `MeTracker Hatırlatıcı (${opt.label})`,
         importance: AndroidImportance.HIGH,
         sound: opt.file ?? 'default',
+        enableVibrate: true,
         vibrationPattern: [0, 180, 120, 180],
         lightColor: '#0B63E5',
       });
       return { channelId: opt.channelId, soundFile: opt.file };
     } catch {
       try {
-        await Notifications.setNotificationChannelAsync('metracker_rem_default', {
+        await Notifications.setNotificationChannelAsync('metracker_rem_default_v2', {
           name: 'MeTracker Hatırlatıcı',
           importance: AndroidImportance.HIGH,
           sound: 'default',
+          enableVibrate: true,
           vibrationPattern: [0, 180, 120, 180],
           lightColor: '#0B63E5',
         });
       } catch {
         // ignore
       }
-      return { channelId: 'metracker_rem_default', soundFile: null };
+      return { channelId: 'metracker_rem_default_v2', soundFile: null };
     }
   }
   return { channelId: opt.channelId, soundFile: opt.file };
@@ -300,12 +327,13 @@ async function ensureSoundChannel(soundId?: NotificationSoundId): Promise<{
 
 async function ensureSilentUpdateChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
+  await cleanupLegacyChannels();
   try {
     await Notifications.setNotificationChannelAsync(SILENT_UPDATE_CHANNEL_ID, {
-      name: 'MeTracker Canlı Bildirim Güncellemesi',
+      name: 'MeTracker Sessiz Liste Güncelleme',
       importance: AndroidImportance.LOW,
       sound: null,
-      vibrationPattern: [0],
+      enableVibrate: false,
       lightColor: '#0B63E5',
     });
   } catch {
@@ -428,7 +456,7 @@ export async function updateInteractiveNotificationInPlace(
       content: {
         title: payload.title,
         body: payload.body,
-        sound: undefined,
+        sound: false,
         autoDismiss: false,
         categoryIdentifier: payload.categoryId,
         data: { target, label, liveUpdated: true },

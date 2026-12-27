@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BackHandler,
   Dimensions,
+  Keyboard,
   type LayoutChangeEvent,
   Platform,
   Pressable,
@@ -108,6 +109,11 @@ export function SoftSheetModal({
     }
   }, [deferHeavyContent]);
 
+  const dismissAndClose = useCallback(() => {
+    Keyboard.dismiss();
+    onClose();
+  }, [onClose]);
+
   // Interactive UI-thread swipe-to-dismiss gesture on the top drag handle
   const panGesture = useMemo(
     () =>
@@ -131,7 +137,7 @@ export function SoftSheetModal({
                 { duration: 140, easing: CLOSE_EASE },
                 (finished) => {
                   if (finished) {
-                    runOnJS(onClose)();
+                    runOnJS(dismissAndClose)();
                   }
                 }
               )
@@ -147,18 +153,18 @@ export function SoftSheetModal({
             );
           }
         }),
-    [translateY, backdropProgress, onClose]
+    [translateY, backdropProgress, dismissAndClose]
   );
 
   // Hardware Android back button closes the open sheet cleanly
   useEffect(() => {
     if (!visible || Platform.OS !== 'android') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
+      dismissAndClose();
       return true;
     });
     return () => sub.remove();
-  }, [visible, onClose]);
+  }, [visible, dismissAndClose]);
 
   useEffect(() => {
     let rafId: number | null = null;
@@ -197,6 +203,8 @@ export function SoftSheetModal({
         });
       }
     } else if (isShowing) {
+      // Always dismiss keyboard when a warm-mounted sheet closes so focused inputs don't keep keyboard open
+      Keyboard.dismiss();
       backdropProgress.set(
         withTiming(0, {
           duration: 130,
@@ -291,7 +299,7 @@ export function SoftSheetModal({
             },
           ]}
         >
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={dismissAndClose} />
 
           {/* Physical solid sheet: opacity stays 1, 120fps UI-thread transform */}
           <Animated.View
