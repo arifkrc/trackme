@@ -59,6 +59,7 @@ import {
   toMonthKey,
 } from '@/utils/dates';
 import {
+  getRecurringInstallmentBadge,
   getRecurringMonthlyEstimate,
   getRecurringScheduleLabel,
   getWeeklyOccurrenceDateKey,
@@ -279,6 +280,13 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   });
 
   const currencySymbol = getCurrencyOption(state.currency).symbol;
+  const expenseCategories = useMemo(
+    () =>
+      state.expenseCategories && state.expenseCategories.length > 0
+        ? state.expenseCategories
+        : EXPENSE_CATEGORIES,
+    [state.expenseCategories]
+  );
   const fmtMoney = useCallback(
     (val: number) => formatCurrency(val, state.currency),
     [state.currency]
@@ -526,7 +534,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       limit: number;
       pct: number;
     }[] = [];
-    for (const cat of EXPENSE_CATEGORIES) {
+    for (const cat of expenseCategories) {
       const lim = catBudgets[cat.id];
       if (!lim || lim <= 0) continue;
       const spent = catSpendMap.get(cat.id) ?? 0;
@@ -541,29 +549,35 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       monthlyLimit > 0 ||
       Object.values(catBudgets).some((v) => typeof v === 'number' && v > 0);
     return { monthlyLimit, monthlyPct, catAlerts, hasAnyLimit };
-  }, [state.monthlyBudget, state.categoryBudgets, currentMonthTotal, currentMonthExpenses]);
+  }, [
+    state.monthlyBudget,
+    state.categoryBudgets,
+    currentMonthTotal,
+    currentMonthExpenses,
+    expenseCategories,
+  ]);
 
   const openBudgetModal = useCallback(() => {
     setMonthlyBudgetInput(state.monthlyBudget ? String(state.monthlyBudget) : '');
     const nextCats: Partial<Record<ExpenseCategoryId, string>> = {};
     const saved = state.categoryBudgets ?? {};
-    for (const cat of EXPENSE_CATEGORIES) {
+    for (const cat of expenseCategories) {
       if (saved[cat.id]) nextCats[cat.id] = String(saved[cat.id]);
     }
     setCatBudgetInputs(nextCats);
     setBudgetModalOpen(true);
-  }, [state.monthlyBudget, state.categoryBudgets]);
+  }, [state.monthlyBudget, state.categoryBudgets, expenseCategories]);
 
   const handleSaveBudgets = useCallback(() => {
     const parsedMonthly = Number(monthlyBudgetInput.replace(/[^0-9]/g, ''));
     setMonthlyBudget(parsedMonthly > 0 ? parsedMonthly : undefined);
-    for (const cat of EXPENSE_CATEGORIES) {
+    for (const cat of expenseCategories) {
       const raw = catBudgetInputs[cat.id] ?? '';
       const parsed = Number(raw.replace(/[^0-9]/g, ''));
       setCategoryBudget(cat.id, parsed > 0 ? parsed : undefined);
     }
     setBudgetModalOpen(false);
-  }, [monthlyBudgetInput, catBudgetInputs, setMonthlyBudget, setCategoryBudget]);
+  }, [monthlyBudgetInput, catBudgetInputs, setMonthlyBudget, setCategoryBudget, expenseCategories]);
 
   // Month view search & category filter (deferred search keeps keyboard 120fps)
   const deferredExpenseSearch = useDeferredValue(expenseSearch);
@@ -579,12 +593,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         return false;
       }
       if (q) {
-        const catLabel = getCategoryById(ex.category).label.toLowerCase();
+        const catLabel = getCategoryById(ex.category, expenseCategories).label.toLowerCase();
         return ex.title.toLowerCase().includes(q) || catLabel.includes(q);
       }
       return true;
     });
-  }, [period, scopedExpenses, deferredExpenseSearch, selectedCategoryFilter]);
+  }, [period, scopedExpenses, deferredExpenseSearch, selectedCategoryFilter, expenseCategories]);
 
   const isMonthExpandable =
     period === 'month' && !isMonthFilterActive && filteredScopedExpenses.length > 5;
@@ -1131,6 +1145,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             <View style={{ gap: 8, marginTop: 4 }}>
               {dueRecurringForDay.map((rec) => {
                 const paid = isRecurringPaidForPeriod(rec, selectedMonthKey, selectedKey);
+                const instBadge = getRecurringInstallmentBadge(rec, selectedDate);
                 return (
                   <Pressable
                     key={rec.id}
@@ -1154,16 +1169,30 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       inactiveBorderColor={palette.blue}
                     />
                     <View style={{ flex: 1 }}>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.fixedTitle,
-                          { color: paid ? palette.mutedLight : palette.ink },
-                          paid && styles.strikeText,
-                        ]}
-                      >
-                        {rec.title}
-                      </Text>
+                      <View style={styles.fixedTitleRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.fixedTitle,
+                            { color: paid ? palette.mutedLight : palette.ink },
+                            paid && styles.strikeText,
+                          ]}
+                        >
+                          {rec.title}
+                        </Text>
+                        {instBadge && (
+                          <View
+                            style={[
+                              styles.childCountBadge,
+                              { backgroundColor: palette.blueSoft },
+                            ]}
+                          >
+                            <Text style={[styles.childCountText, { color: palette.blue }]}>
+                              {instBadge}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={[styles.fixedMeta, { color: palette.muted }]}>
                         {getRecurringScheduleLabel(rec)} · {paid ? 'Ödendi' : 'Bekliyor'}
                       </Text>
@@ -1288,7 +1317,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                     Tümü
                   </Text>
                 </Pressable>
-                {EXPENSE_CATEGORIES.map((cat) => {
+                {expenseCategories.map((cat) => {
                   const active = selectedCategoryFilter === cat.id;
                   return (
                     <Pressable
@@ -1334,7 +1363,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           ) : (
             <View>
               {displayedExpenses.map((ex, index) => {
-                const cat = getCategoryById(ex.category);
+                const cat = getCategoryById(ex.category, expenseCategories);
                 const dateObj = parseDateKey(ex.date);
                 const isRecAuto = isRecurringExpenseEntry(ex.id);
                 return (
@@ -1505,7 +1534,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           ) : (
             <View style={{ gap: 8, marginTop: 4 }}>
               {recurringTree.map(({ parent, children, groupTotal }) => {
-                const cat = getCategoryById(parent.category);
+                const cat = getCategoryById(parent.category, expenseCategories);
                 const hasChildren = children.length > 0;
                 const isExpanded = Boolean(expandedParentIds[parent.id]);
                 const parentDateKey = getWeeklyOccurrenceDateKey(parent, today);
@@ -1514,6 +1543,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                   currentMonthKey,
                   parentDateKey
                 );
+                const parentInstBadge = !hasChildren
+                  ? getRecurringInstallmentBadge(parent, today)
+                  : null;
 
                 return (
                   <SoftEnterView
@@ -1567,7 +1599,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                           >
                             {parent.title}
                           </Text>
-                          {hasChildren && (
+                          {hasChildren ? (
                             <View
                               style={[
                                 styles.childCountBadge,
@@ -1578,7 +1610,18 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                                 {children.length} alt
                               </Text>
                             </View>
-                          )}
+                          ) : parentInstBadge ? (
+                            <View
+                              style={[
+                                styles.childCountBadge,
+                                { backgroundColor: palette.blueSoft },
+                              ]}
+                            >
+                              <Text style={[styles.childCountText, { color: palette.blue }]}>
+                                {parentInstBadge}
+                              </Text>
+                            </View>
+                          ) : null}
                         </View>
                         <Text style={[styles.fixedMeta, { color: palette.muted }]}>
                           {hasChildren
@@ -1828,7 +1871,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           Kategori Limitleri ({currencySymbol})
         </Text>
         <View style={styles.catBudgetList}>
-          {EXPENSE_CATEGORIES.map((cat) => (
+          {expenseCategories.map((cat) => (
             <View
               key={cat.id}
               style={[

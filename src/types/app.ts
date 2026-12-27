@@ -60,7 +60,7 @@ export interface IncomeEntry {
   date: string; // YYYY-MM-DD
 }
 
-export type ExpenseCategoryId =
+export type BuiltInExpenseCategoryId =
   | 'market'
   | 'yemek'
   | 'ulasim'
@@ -71,11 +71,32 @@ export type ExpenseCategoryId =
   | 'alisveris'
   | 'diger';
 
+export type ExpenseCategoryId = BuiltInExpenseCategoryId | (string & {});
+
 export interface ExpenseCategory {
   id: ExpenseCategoryId;
   label: string;
   icon: IoniconsName;
 }
+
+export const CATEGORY_ICON_CHOICES: readonly IoniconsName[] = [
+  'cart-outline',
+  'restaurant-outline',
+  'cafe-outline',
+  'bus-outline',
+  'flash-outline',
+  'medkit-outline',
+  'film-outline',
+  'bag-handle-outline',
+  'barbell-outline',
+  'school-outline',
+  'paw-outline',
+  'home-outline',
+  'car-outline',
+  'gift-outline',
+  'game-controller-outline',
+  'grid-outline',
+];
 
 export interface ExpenseEntry {
   id: string;
@@ -98,6 +119,10 @@ export interface RecurringPayment {
   category: ExpenseCategoryId;
   paidMonths: string[]; // YYYY-MM (monthly)
   paidDates?: string[]; // YYYY-MM-DD (weekly)
+  /** Optional finite installment/occurrence count (undefined = indefinite subscription) */
+  totalInstallments?: number;
+  /** Start anchor date (YYYY-MM-DD) used when totalInstallments > 0 */
+  startDate?: string;
   /** Optional parent recurring payment ID for platform sub-subscriptions (e.g. YouTube -> Kanal Katıl) */
   parentId?: string;
 }
@@ -205,6 +230,8 @@ export interface AppPersistedState {
   expenses: ExpenseEntry[];
   recurringPayments: RecurringPayment[];
   paymentGroups: string[];
+  /** User-customizable expense categories (defaults to EXPENSE_CATEGORIES when omitted) */
+  expenseCategories?: ExpenseCategory[];
   /** Optional monthly overall spending limit */
   monthlyBudget?: number;
   /** Optional per-category monthly spending limits */
@@ -233,9 +260,15 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   { id: 'diger', label: 'Diğer', icon: 'grid-outline' },
 ];
 
-export function getCategoryById(id: ExpenseCategoryId): ExpenseCategory {
+export function getCategoryById(
+  id: ExpenseCategoryId,
+  customList?: ExpenseCategory[]
+): ExpenseCategory {
+  const list = customList && customList.length > 0 ? customList : EXPENSE_CATEGORIES;
   return (
+    list.find((c) => c.id === id) ??
     EXPENSE_CATEGORIES.find((c) => c.id === id) ??
+    list[list.length - 1] ??
     EXPENSE_CATEGORIES[EXPENSE_CATEGORIES.length - 1]
   );
 }

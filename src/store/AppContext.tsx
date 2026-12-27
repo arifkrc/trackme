@@ -14,16 +14,18 @@ import * as Notifications from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
 
 import { getPalette, type ThemeMode, type ThemePalette } from '@/theme/colors';
-import type {
-  AppPersistedState,
-  CurrencyCode,
-  ExpenseCategoryId,
-  GoalPeriod,
-  HabitFrequency,
-  HabitType,
-  NotificationSoundId,
-  RecurringFrequency,
-  ReminderTarget,
+import {
+  EXPENSE_CATEGORIES,
+  type AppPersistedState,
+  type CurrencyCode,
+  type ExpenseCategoryId,
+  type GoalPeriod,
+  type HabitFrequency,
+  type HabitType,
+  type IoniconsName,
+  type NotificationSoundId,
+  type RecurringFrequency,
+  type ReminderTarget,
 } from '@/types/app';
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
 import {
@@ -362,6 +364,7 @@ export interface AppContextValue {
     category: ExpenseCategoryId;
     date?: string;
     alsoRecurring?: boolean;
+    totalInstallments?: number;
   }) => void;
   updateExpense: (params: {
     id: string;
@@ -376,6 +379,7 @@ export interface AppContextValue {
     dayOfMonth: number;
     frequency?: RecurringFrequency;
     dayOfWeek?: number;
+    totalInstallments?: number;
     category: ExpenseCategoryId;
     parentId?: string;
     parentTitle?: string;
@@ -387,6 +391,7 @@ export interface AppContextValue {
     dayOfMonth: number;
     frequency?: RecurringFrequency;
     dayOfWeek?: number;
+    totalInstallments?: number;
     category: ExpenseCategoryId;
     parentTitle?: string;
   }) => void;
@@ -400,6 +405,9 @@ export interface AppContextValue {
   deleteSavingsGoal: (goalId: string) => void;
   addPaymentGroup: (name: string) => void;
   deletePaymentGroup: (name: string) => void;
+  addExpenseCategory: (label: string, icon: IoniconsName) => void;
+  updateExpenseCategory: (id: string, label: string, icon: IoniconsName) => void;
+  deleteExpenseCategory: (id: string) => void;
   addReminder: (params: { label: string; time: string; target?: ReminderTarget }) => void;
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
@@ -714,6 +722,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.expenses !== s.expenses ||
       prevCore.recurringPayments !== s.recurringPayments ||
       prevCore.paymentGroups !== s.paymentGroups ||
+      prevCore.expenseCategories !== s.expenseCategories ||
       prevCore.monthlyBudget !== s.monthlyBudget ||
       prevCore.categoryBudgets !== s.categoryBudgets ||
       prevCore.savingsGoals !== s.savingsGoals ||
@@ -1207,6 +1216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       category: ExpenseCategoryId;
       date?: string;
       alsoRecurring?: boolean;
+      totalInstallments?: number;
     }) => {
       if (!params.amount || params.amount <= 0 || !params.title.trim()) return;
       triggerHaptic('success');
@@ -1214,6 +1224,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const date = params.date ?? toDateKey(today);
       const targetDate = params.date ? parseDateKey(params.date) : today;
       const monthKey = toMonthKey(targetDate.getFullYear(), targetDate.getMonth());
+      const cleanInstallments =
+        params.totalInstallments && params.totalInstallments > 0
+          ? Math.min(60, Math.round(params.totalInstallments))
+          : undefined;
       const newExpId = `exp_${Date.now()}`;
       markJustAdded(newExpId);
 
@@ -1236,9 +1250,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 id: `rec_${Date.now()}`,
                 title: params.title.trim(),
                 amount: params.amount,
+                frequency: 'monthly',
                 dayOfMonth: targetDate.getDate(),
                 category: params.category,
                 paidMonths: [monthKey],
+                paidDates: [],
+                totalInstallments: cleanInstallments,
+                startDate: cleanInstallments ? date : undefined,
               },
             ]
           : prev.recurringPayments,
@@ -1309,6 +1327,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dayOfMonth: number;
       frequency?: RecurringFrequency;
       dayOfWeek?: number;
+      totalInstallments?: number;
       category: ExpenseCategoryId;
       parentId?: string;
       parentTitle?: string;
@@ -1322,9 +1341,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cleanFreq === 'weekly'
           ? Math.min(6, Math.max(0, Math.round(params.dayOfWeek ?? getTodayDate().getDay())))
           : undefined;
+      const cleanInstallments =
+        params.totalInstallments && params.totalInstallments > 0
+          ? Math.min(60, Math.round(params.totalInstallments))
+          : undefined;
       const cleanParentTitle = params.parentTitle?.trim() ?? '';
       triggerHaptic('success');
       const newRecId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const todayKey = toDateKey(getTodayDate());
       markJustAdded(newRecId);
 
       setState((prev) => {
@@ -1367,6 +1391,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               frequency: cleanFreq,
               dayOfMonth: cleanDay,
               dayOfWeek: cleanWeekday,
+              totalInstallments: cleanInstallments,
+              startDate: cleanInstallments ? todayKey : undefined,
               category: params.category,
               paidMonths: [],
               paidDates: [],
@@ -1387,6 +1413,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dayOfMonth: number;
       frequency?: RecurringFrequency;
       dayOfWeek?: number;
+      totalInstallments?: number;
       category: ExpenseCategoryId;
       parentTitle?: string;
     }) => {
@@ -1399,7 +1426,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cleanFreq === 'weekly'
           ? Math.min(6, Math.max(0, Math.round(params.dayOfWeek ?? getTodayDate().getDay())))
           : undefined;
+      const cleanInstallments =
+        params.totalInstallments && params.totalInstallments > 0
+          ? Math.min(60, Math.round(params.totalInstallments))
+          : undefined;
       const cleanParentTitle = params.parentTitle?.trim() ?? '';
+      const todayKey = toDateKey(getTodayDate());
       triggerHaptic('success');
 
       setState((prev) => {
@@ -1444,6 +1476,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   frequency: cleanFreq,
                   dayOfMonth: cleanDay,
                   dayOfWeek: cleanWeekday,
+                  totalInstallments: cleanInstallments,
+                  startDate: cleanInstallments ? r.startDate ?? todayKey : undefined,
                   category: params.category,
                   parentId: ownsChildren ? undefined : resolvedParentId,
                 }
@@ -1658,6 +1692,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const addExpenseCategory = useCallback((label: string, icon: IoniconsName) => {
+    const clean = label.trim();
+    if (!clean) return;
+    triggerHaptic('medium');
+    setState((prev) => {
+      const current =
+        prev.expenseCategories && prev.expenseCategories.length > 0
+          ? prev.expenseCategories
+          : [...EXPENSE_CATEGORIES];
+      const exists = current.some(
+        (c) => c.label.toLowerCase() === clean.toLowerCase()
+      );
+      if (exists) return prev;
+      return {
+        ...prev,
+        expenseCategories: [
+          ...current,
+          { id: `cat_${Date.now()}`, label: clean, icon },
+        ],
+      };
+    });
+  }, []);
+
+  const updateExpenseCategory = useCallback(
+    (id: string, label: string, icon: IoniconsName) => {
+      const clean = label.trim();
+      if (!clean) return;
+      triggerHaptic('light');
+      setState((prev) => {
+        const current =
+          prev.expenseCategories && prev.expenseCategories.length > 0
+            ? prev.expenseCategories
+            : [...EXPENSE_CATEGORIES];
+        return {
+          ...prev,
+          expenseCategories: current.map((c) =>
+            c.id === id ? { ...c, label: clean, icon } : c
+          ),
+        };
+      });
+    },
+    []
+  );
+
+  const deleteExpenseCategory = useCallback((id: string) => {
+    triggerHaptic('light');
+    setState((prev) => {
+      const current =
+        prev.expenseCategories && prev.expenseCategories.length > 0
+          ? prev.expenseCategories
+          : [...EXPENSE_CATEGORIES];
+      if (current.length <= 1) return prev;
+      return {
+        ...prev,
+        expenseCategories: current.filter((c) => c.id !== id),
+      };
+    });
+  }, []);
+
   const addReminder = useCallback(
     (params: { label: string; time: string; target?: ReminderTarget }) => {
       const target: ReminderTarget = params.target === 'payments' ? 'payments' : 'habits';
@@ -1834,6 +1927,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
+      addExpenseCategory,
+      updateExpenseCategory,
+      deleteExpenseCategory,
       addReminder,
       toggleReminder,
       deleteReminder,
@@ -1878,6 +1974,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
+      addExpenseCategory,
+      updateExpenseCategory,
+      deleteExpenseCategory,
       addReminder,
       toggleReminder,
       deleteReminder,
@@ -1919,6 +2018,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
+      addExpenseCategory,
+      updateExpenseCategory,
+      deleteExpenseCategory,
       addReminder,
       toggleReminder,
       deleteReminder,
@@ -1957,6 +2059,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteSavingsGoal,
       addPaymentGroup,
       deletePaymentGroup,
+      addExpenseCategory,
+      updateExpenseCategory,
+      deleteExpenseCategory,
       addReminder,
       toggleReminder,
       deleteReminder,

@@ -1,5 +1,12 @@
 import type { RecurringFrequency, RecurringPayment } from '@/types/app';
-import { DAYS_FULL_TR, toDateKey } from '@/utils/dates';
+import {
+  addDays,
+  DAYS_FULL_TR,
+  diffDays,
+  MONTHS_TR,
+  parseDateKey,
+  toDateKey,
+} from '@/utils/dates';
 
 export const RECURRING_EXPENSE_PREFIX = 'rec_exp__';
 
@@ -24,9 +31,42 @@ export function isRecurringExpenseEntry(expenseId: string): boolean {
   return expenseId.startsWith(RECURRING_EXPENSE_PREFIX);
 }
 
-/** Returns true if this recurring payment is scheduled on the given date. */
+/**
+ * Returns 1-based installment index for `date` if this recurring payment has a finite
+ * `totalInstallments`, or `null` if it's outside the installment window (before start or after end).
+ * For indefinite subscriptions (`!totalInstallments`), returns `0`.
+ */
+export function getInstallmentIndexForDate(
+  rec: RecurringPayment,
+  date: Date
+): number | null {
+  const total = rec.totalInstallments;
+  if (!total || total <= 0) return 0;
+
+  const anchor = rec.startDate ? parseDateKey(rec.startDate) : date;
+
+  if (getRecurringFrequency(rec) === 'weekly') {
+    const anchorMonOffset = (anchor.getDay() + 6) % 7;
+    const anchorMonday = addDays(anchor, -anchorMonOffset);
+    const targetMonOffset = (date.getDay() + 6) % 7;
+    const targetMonday = addDays(date, -targetMonOffset);
+    const weekDiff = Math.round(diffDays(targetMonday, anchorMonday) / 7);
+    if (weekDiff < 0 || weekDiff >= total) return null;
+    return weekDiff + 1;
+  }
+
+  const monthDiff =
+    (date.getFullYear() - anchor.getFullYear()) * 12 +
+    (date.getMonth() - anchor.getMonth());
+  if (monthDiff < 0 || monthDiff >= total) return null;
+  return monthDiff + 1;
+}
+
+/** Returns true if this recurring payment is scheduled on the given date (respecting finite installments). */
 export function isRecurringDueOnDate(rec: RecurringPayment, date: Date): boolean {
   if (rec.amount <= 0) return false;
+  if (getInstallmentIndexForDate(rec, date) === null) return false;
+
   if (getRecurringFrequency(rec) === 'weekly') {
     const targetWeekday = rec.dayOfWeek ?? 1;
     return date.getDay() === targetWeekday;
@@ -34,6 +74,60 @@ export function isRecurringDueOnDate(rec: RecurringPayment, date: Date): boolean
   const daysInMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
   const clampedTarget = Math.min(rec.dayOfMonth, daysInMonth);
   return date.getDate() === clampedTarget;
+}
+
+/** Returns true if all finite installments have already been paid or its end date has passed. */
+export function isRecurringInstallmentCompleted(rec: RecurringPayment): boolean {
+  const total = rec.totalInstallments;
+  if (!total || total <= 0) return false;
+  const paidCount =
+    getRecurringFrequency(rec) === 'weekly'
+      ? (rec.paidDates ?? []).length
+      : rec.paidMonths.length;
+  return paidCount >= total;
+}
+
+/** Compact label for finite installments, e.g. "3/12 taksit" or "Tamamlandı (6/6)". */
+export function getRecurringInstallmentBadge(
+  rec: RecurringPayment,
+  refDate?: Date
+): string | null {
+  const total = rec.totalInstallments;
+  if (!total || total <= 0) return null;
+  const paidCount =
+    getRecurringFrequency(rec) === 'weekly'
+      ? (rec.paidDates ?? []).length
+      : rec.paidMonths.length;
+  if (paidCount >= total) {
+    return `Bitti (${total}/${total})`;
+  }
+  const unit = getRecurringFrequency(rec) === 'weekly' ? 'hafta' : 'taksit';
+  if (refDate) {
+    const idx = getInstallmentIndexForDate(rec, refDate);
+    if (idx && idx > 0) {
+      return `${idx}/${total} ${unit}`;
+    }
+  }
+  return `${paidCount}/${total} ${unit}`;
+}
+
+/** Human-readable preview of when a finite installment plan ends (used inside modals). */
+export function getInstallmentEndPreviewTR(
+  frequency: RecurringFrequency,
+  totalInstallments: number,
+  startDate: Date
+): string {
+  if (totalInstallments <= 0) return 'Süresiz devam eder';
+  if (frequency === 'weekly') {
+    const end = addDays(startDate, (totalInstallments - 1) * 7);
+    return `${totalInstallments} hafta · ${end.getDate()} ${MONTHS_TR[end.getMonth()]} ${end.getFullYear()}'de biter`;
+  }
+  const endMonthDate = new Date(
+    startDate.getFullYear(),
+    startDate.getMonth() + (totalInstallments - 1),
+    1
+  );
+  return `${totalInstallments} ay · ${MONTHS_TR[endMonthDate.getMonth()]} ${endMonthDate.getFullYear()}'de biter`;
 }
 
 /**

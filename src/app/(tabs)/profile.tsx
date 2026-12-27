@@ -25,24 +25,28 @@ import type { AppContextValue } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import {
+  CATEGORY_ICON_CHOICES,
   CURRENCY_OPTIONS,
+  EXPENSE_CATEGORIES,
   getCurrencyOption,
   getNotificationSoundOption,
   NOTIFICATION_SOUND_OPTIONS,
+  type ExpenseCategory,
+  type IoniconsName,
   type ReminderTarget,
 } from '@/types/app';
+import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
+import { computeChainStats } from '@/utils/chainStats';
+import { formatCurrency, getTodayDate } from '@/utils/dates';
+import {
+  playNotificationSoundPreview,
+  sendTestReminderNotification,
+} from '@/utils/notifications';
 
 const REMINDER_TARGET_OPTIONS: { id: ReminderTarget; label: string }[] = [
   { id: 'habits', label: 'Rutinler' },
   { id: 'payments', label: 'Ödemeler' },
 ];
-import { computeChainStats } from '@/utils/chainStats';
-import { formatCurrency, getTodayDate } from '@/utils/dates';
-import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
-import {
-  playNotificationSoundPreview,
-  sendTestReminderNotification,
-} from '@/utils/notifications';
 
 const REMINDER_PRESETS = [
   { label: 'Sabah', digits: '0830' },
@@ -94,6 +98,9 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     setCurrency,
     addPaymentGroup,
     deletePaymentGroup,
+    addExpenseCategory,
+    updateExpenseCategory,
+    deleteExpenseCategory,
     addReminder,
     toggleReminder,
     deleteReminder,
@@ -117,6 +124,17 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  const [catLabelInput, setCatLabelInput] = useState('');
+  const [catIconInput, setCatIconInput] = useState<IoniconsName>('cart-outline');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+
+  const expenseCategories = useMemo(
+    () =>
+      state.expenseCategories && state.expenseCategories.length > 0
+        ? state.expenseCategories
+        : EXPENSE_CATEGORIES,
+    [state.expenseCategories]
+  );
 
   const activeCurrency = getCurrencyOption(state.currency);
   const activeSound = getNotificationSoundOption(state.notificationSound);
@@ -256,6 +274,25 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     if (!trimmed) return;
     addPaymentGroup(trimmed);
     setNewGroupName('');
+  };
+
+  const handleSaveCategory = () => {
+    const trimmed = catLabelInput.trim();
+    if (!trimmed) return;
+    if (editingCatId) {
+      updateExpenseCategory(editingCatId, trimmed, catIconInput);
+    } else {
+      addExpenseCategory(trimmed, catIconInput);
+    }
+    setCatLabelInput('');
+    setEditingCatId(null);
+    setCatIconInput('cart-outline');
+  };
+
+  const handleStartEditCategory = (cat: ExpenseCategory) => {
+    setEditingCatId(cat.id);
+    setCatLabelInput(cat.label);
+    setCatIconInput(cat.icon);
   };
 
   return (
@@ -741,6 +778,152 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               >
                 <Ionicons name="add" size={16} color="#FFFFFF" />
                 <Text style={styles.addGroupBtnText}>Ekle</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Editable Expense Categories Section */}
+          <View
+            style={[
+              styles.groupsSection,
+              { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="pricetags-outline" size={16} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Harcama Kategorileri
+              </Text>
+            </View>
+            <Text style={[styles.groupsHint, { color: palette.muted }]}>
+              Düzenlemek için kategoriye dokun, yeni kategori ekle veya kaldır.
+            </Text>
+
+            <View style={styles.groupsWrap}>
+              {expenseCategories.map((cat) => {
+                const isEditing = editingCatId === cat.id;
+                return (
+                  <View
+                    key={cat.id}
+                    style={[
+                      styles.groupChip,
+                      {
+                        backgroundColor: isEditing ? palette.blue : palette.surfaceTint,
+                        borderColor: isEditing ? palette.blue : palette.border,
+                      },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() =>
+                        isEditing
+                          ? (setEditingCatId(null), setCatLabelInput(''))
+                          : handleStartEditCategory(cat)
+                      }
+                      style={styles.catChipTap}
+                    >
+                      <Ionicons
+                        name={cat.icon}
+                        size={13}
+                        color={isEditing ? '#FFFFFF' : palette.blue}
+                      />
+                      <Text
+                        style={[
+                          styles.groupChipText,
+                          { color: isEditing ? '#FFFFFF' : palette.ink },
+                        ]}
+                      >
+                        {cat.label}
+                      </Text>
+                    </Pressable>
+                    {expenseCategories.length > 1 && (
+                      <Pressable
+                        onPress={() => {
+                          if (editingCatId === cat.id) {
+                            setEditingCatId(null);
+                            setCatLabelInput('');
+                          }
+                          deleteExpenseCategory(cat.id);
+                        }}
+                        hitSlop={6}
+                        accessibilityLabel={`${cat.label} kategorisini sil`}
+                      >
+                        <Ionicons
+                          name="close"
+                          size={13}
+                          color={isEditing ? '#FFFFFF' : palette.muted}
+                        />
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.iconPickerRow}
+            >
+              {CATEGORY_ICON_CHOICES.map((iconName) => {
+                const selected = catIconInput === iconName;
+                return (
+                  <Pressable
+                    key={iconName}
+                    onPress={() => setCatIconInput(iconName)}
+                    style={[
+                      styles.iconPickBtn,
+                      {
+                        backgroundColor: selected ? palette.blue : palette.surfaceSoft,
+                        borderColor: selected ? palette.blue : palette.borderSoft,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={iconName}
+                      size={15}
+                      color={selected ? '#FFFFFF' : palette.inkSecondary}
+                    />
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.addGroupRow}>
+              <TextInput
+                value={catLabelInput}
+                onChangeText={setCatLabelInput}
+                onFocus={scheduleFocusScroll}
+                placeholder={
+                  editingCatId ? 'Kategori adını güncelle...' : 'Örn: Spor, Eğitim, Evcil...'
+                }
+                placeholderTextColor={palette.mutedLight}
+                returnKeyType="done"
+                onSubmitEditing={handleSaveCategory}
+                style={[
+                  styles.addGroupInput,
+                  {
+                    backgroundColor: palette.surfaceTint,
+                    borderColor: editingCatId ? palette.blue : palette.border,
+                    color: palette.ink,
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={handleSaveCategory}
+                style={({ pressed }) => [
+                  styles.addGroupBtn,
+                  {
+                    backgroundColor: palette.blue,
+                    opacity: catLabelInput.trim() ? 1 : 0.45,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name={editingCatId ? 'checkmark' : 'add'} size={16} color="#FFFFFF" />
+                <Text style={styles.addGroupBtnText}>
+                  {editingCatId ? 'Kaydet' : 'Ekle'}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -1882,6 +2065,23 @@ const styles = StyleSheet.create({
   groupChipText: {
     fontSize: 12,
     fontFamily: FONTS.bodyBold,
+  },
+  catChipTap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  iconPickerRow: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  iconPickBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   addGroupRow: {
     flexDirection: 'row',

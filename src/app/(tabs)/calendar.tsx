@@ -37,6 +37,7 @@ import {
   isHabitDueOnDate,
 } from '@/utils/habitVisibility';
 import {
+  getRecurringInstallmentBadge,
   getRecurringMonthlyEstimate,
   getRecurringScheduleLabel,
   isRecurringDueOnDate,
@@ -634,6 +635,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                   </Text>
                   {dayRecurring.map((rec) => {
                     const isPaid = isRecurringPaidForPeriod(rec, monthKey, selectedKey);
+                    const instBadge = getRecurringInstallmentBadge(rec, selectedDateObj);
                     return (
                       <SoftEnterView
                         key={rec.id}
@@ -669,7 +671,8 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                             {rec.title}
                           </Text>
                           <Text style={[styles.recSub, { color: palette.muted }]}>
-                            {getRecurringScheduleLabel(rec)} ·{' '}
+                            {getRecurringScheduleLabel(rec)}
+                            {instBadge ? ` · ${instBadge}` : ''} ·{' '}
                             {formatCurrency(rec.amount, state.currency)}
                           </Text>
                         </View>

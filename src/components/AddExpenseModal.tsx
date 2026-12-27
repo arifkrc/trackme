@@ -16,6 +16,10 @@ import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
+import { getTodayDate } from '@/utils/dates';
+import { getInstallmentEndPreviewTR } from '@/utils/recurring';
+
+const EXPENSE_INSTALLMENT_PRESETS = [0, 3, 6, 9, 12];
 
 interface AddExpenseModalProps {
   visible: boolean;
@@ -26,6 +30,7 @@ interface AddExpenseModalProps {
     title: string;
     category: ExpenseCategoryId;
     alsoRecurring: boolean;
+    totalInstallments?: number;
   }) => void;
   onUpdate?: (params: {
     id: string;
@@ -46,6 +51,9 @@ function AddExpenseModalInner({
 }: AddExpenseModalProps) {
   const { palette, currency } = useTheme();
   const expenses = useAppSelector((s) => s.state.expenses);
+  const savedCategories = useAppSelector((s) => s.state.expenseCategories);
+  const categories =
+    savedCategories && savedCategories.length > 0 ? savedCategories : EXPENSE_CATEGORIES;
   const editingExpense = useMemo(
     () => (editingId ? expenses.find((e) => e.id === editingId) ?? null : null),
     [editingId, expenses]
@@ -56,8 +64,14 @@ function AddExpenseModalInner({
   const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const [categoryOverride, setCategoryOverride] = useState<ExpenseCategoryId | null>(null);
   const [alsoRecurring, setAlsoRecurring] = useState(false);
+  const [installmentsRaw, setInstallmentsRaw] = useState('');
   const [addedToast, setAddedToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const parsedInstallments = Math.min(
+    60,
+    Math.max(0, Number(installmentsRaw.replace(/[^0-9]/g, '')) || 0)
+  );
 
   const amountRaw =
     amountOverride ?? (editingExpense ? String(editingExpense.amount) : '');
@@ -70,6 +84,7 @@ function AddExpenseModalInner({
     setTitleOverride(null);
     setCategoryOverride(null);
     setAlsoRecurring(false);
+    setInstallmentsRaw('');
   };
 
   useEffect(() => {
@@ -108,13 +123,21 @@ function AddExpenseModalInner({
     setAmountOverride('');
     setTitleOverride('');
     setAlsoRecurring(false);
+    setInstallmentsRaw('');
     setAddedToast(trimmed);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
       setAddedToast(null);
     }, 1250);
 
-    const payload = { amount, title: trimmed, category, alsoRecurring };
+    const payload = {
+      amount,
+      title: trimmed,
+      category,
+      alsoRecurring,
+      totalInstallments:
+        alsoRecurring && parsedInstallments > 0 ? parsedInstallments : undefined,
+    };
     requestAnimationFrame(() => {
       startTransition(() => {
         onSubmit(payload);
@@ -182,9 +205,12 @@ function AddExpenseModalInner({
 
         <Text style={[styles.label, { color: palette.inkSecondary }]}>Kategori</Text>
         <View style={styles.categoryRows}>
-          {[0, 3, 6].map((startIdx) => (
+          {Array.from(
+            { length: Math.ceil(categories.length / 3) },
+            (_, rowIdx) => rowIdx * 3
+          ).map((startIdx) => (
             <View key={`cat_row_${startIdx}`} style={styles.categoryRow}>
-              {EXPENSE_CATEGORIES.slice(startIdx, startIdx + 3).map((cat) => {
+              {categories.slice(startIdx, startIdx + 3).map((cat) => {
                 const selected = cat.id === category;
                 return (
                   <Pressable
@@ -220,21 +246,88 @@ function AddExpenseModalInner({
         </View>
 
         {!editingExpense && (
-          <View
-            style={[
-              styles.recurringRow,
-              { backgroundColor: palette.surfaceTint, borderColor: palette.border },
-            ]}
-          >
-            <Text style={[styles.recurringText, { color: palette.inkSecondary }]}>
-              Takvime aylık düzenli ödeme olarak da ekle
-            </Text>
-            <Switch
-              value={alsoRecurring}
-              onValueChange={setAlsoRecurring}
-              trackColor={{ false: palette.border, true: palette.blue }}
-              thumbColor="#FFFFFF"
-            />
+          <View style={styles.recurringBlock}>
+            <View
+              style={[
+                styles.recurringRow,
+                { backgroundColor: palette.surfaceTint, borderColor: palette.border },
+              ]}
+            >
+              <Text style={[styles.recurringText, { color: palette.inkSecondary }]}>
+                Takvime aylık düzenli ödeme / taksit olarak ekle
+              </Text>
+              <Switch
+                value={alsoRecurring}
+                onValueChange={setAlsoRecurring}
+                trackColor={{ false: palette.border, true: palette.blue }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+
+            {alsoRecurring && (
+              <View style={styles.instWrap}>
+                <View style={styles.instHeader}>
+                  <Text style={[styles.instLabel, { color: palette.inkSecondary }]}>
+                    Taksit / Süre
+                  </Text>
+                  <Text
+                    style={[
+                      styles.instPreview,
+                      { color: parsedInstallments > 0 ? palette.blue : palette.muted },
+                    ]}
+                  >
+                    {getInstallmentEndPreviewTR('monthly', parsedInstallments, getTodayDate())}
+                  </Text>
+                </View>
+                <View style={styles.instRow}>
+                  {EXPENSE_INSTALLMENT_PRESETS.map((preset) => {
+                    const active = parsedInstallments === preset;
+                    return (
+                      <Pressable
+                        key={`exp_inst_${preset}`}
+                        onPress={() =>
+                          setInstallmentsRaw(preset === 0 ? '' : String(preset))
+                        }
+                        style={[
+                          styles.instChip,
+                          {
+                            backgroundColor: active ? palette.blue : palette.surface,
+                            borderColor: active ? palette.blue : palette.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.instChipText,
+                            { color: active ? '#FFFFFF' : palette.inkSecondary },
+                          ]}
+                        >
+                          {preset === 0 ? 'Süresiz' : `${preset}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  <TextInput
+                    value={installmentsRaw}
+                    onChangeText={(txt) => {
+                      const d = txt.replace(/[^0-9]/g, '').slice(0, 2);
+                      setInstallmentsRaw(d ? String(Math.min(60, Number(d))) : '');
+                    }}
+                    keyboardType="number-pad"
+                    placeholder="Özel"
+                    placeholderTextColor={palette.mutedLight}
+                    style={[
+                      styles.instInput,
+                      {
+                        backgroundColor: palette.surfaceTint,
+                        borderColor: parsedInstallments > 0 ? palette.blue : palette.border,
+                        color: palette.ink,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
           </View>
         )}
 
@@ -368,6 +461,10 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodySemiBold,
     flexShrink: 1,
   },
+  recurringBlock: {
+    marginBottom: 14,
+    gap: 8,
+  },
   recurringRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -377,7 +474,55 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    marginBottom: 14,
+  },
+  instWrap: {
+    gap: 6,
+  },
+  instHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  instLabel: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+  },
+  instPreview: {
+    fontSize: 11,
+    fontFamily: FONTS.bodySemiBold,
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  instRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  instChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  instChipText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyBold,
+    includeFontPadding: false,
+  },
+  instInput: {
+    flex: 1,
+    minWidth: 48,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    textAlign: 'center',
+    fontSize: 12,
+    fontFamily: FONTS.bodyBold,
+    fontVariant: ['tabular-nums'],
   },
   recurringText: {
     flex: 1,
