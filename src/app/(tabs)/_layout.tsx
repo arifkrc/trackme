@@ -5,7 +5,6 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import PagerView, {
   type PagerViewOnPageScrollEventData,
   type PagerViewOnPageSelectedEvent,
@@ -34,6 +33,7 @@ import { useHasActiveOverlay } from '@/components/PortalHost';
 import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
+import { registerTabPager, setTabPagerModalBlocked } from '@/utils/pagerLock';
 
 import CalendarScreen from './calendar';
 import FinanceScreen from './finance';
@@ -41,13 +41,6 @@ import ZincirScreen from './index';
 import ProfileScreen from './profile';
 
 const AnimatedPagerView = Reanimated.createAnimatedComponent(PagerView);
-
-// Module-level imperative bridge so RNGH vertical-lock worklets can toggle PagerView
-// scrolling with 0 React re-renders and without touching refs during render.
-let imperativePagerInstance: PagerView | null = null;
-function setImperativePagerScrollEnabled(enabled: boolean) {
-  imperativePagerInstance?.setScrollEnabled(enabled);
-}
 
 // Memoized screen pages so changing activeIndex never re-renders any tab screen
 const MemoZincirPage = React.memo(ZincirScreen);
@@ -388,39 +381,14 @@ export default function TabLayout() {
     [scrollProgress]
   );
 
-  // Directional Lock (Yön Kilidi) + Touch Slop (Eşik Ayarı) for Gesture Conflict prevention:
-  // Locks PagerView horizontal swiping imperatively (0 re-renders) the instant vertical scroll
-  // exceeds 10px before horizontal movement hits 24px, so diagonal thumb scrolling never flips tabs!
   const attachPagerRef = useCallback((node: PagerView | null) => {
     pagerRef.current = node;
-    imperativePagerInstance = node;
+    registerTabPager(node);
   }, []);
 
-  const lockPagerForVertical = useCallback(() => {
-    if (!isAnyModalOpen) {
-      setImperativePagerScrollEnabled(false);
-    }
+  useEffect(() => {
+    setTabPagerModalBlocked(isAnyModalOpen);
   }, [isAnyModalOpen]);
-
-  const unlockPagerAfterVertical = useCallback(() => {
-    setImperativePagerScrollEnabled(!isAnyModalOpen);
-  }, [isAnyModalOpen]);
-
-  const verticalDirectionalLockGesture = useMemo(() => {
-    const verticalLock = Gesture.Pan()
-      .activeOffsetY([-10, 10])
-      .failOffsetX([-24, 24])
-      .onStart(() => {
-        'worklet';
-        runOnJS(lockPagerForVertical)();
-      })
-      .onFinalize(() => {
-        'worklet';
-        runOnJS(unlockPagerAfterVertical)();
-      });
-
-    return Gesture.Simultaneous(verticalLock, Gesture.Native());
-  }, [lockPagerForVertical, unlockPagerAfterVertical]);
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
@@ -432,31 +400,29 @@ export default function TabLayout() {
           {activeIndex === 3 && <MemoProfilePage />}
         </View>
       ) : (
-        <GestureDetector gesture={verticalDirectionalLockGesture}>
-          <AnimatedPagerView
-            ref={attachPagerRef}
-            style={[styles.pager, { backgroundColor: palette.bg }]}
-            initialPage={0}
-            offscreenPageLimit={3}
-            scrollEnabled={!isAnyModalOpen}
-            keyboardDismissMode="on-drag"
-            onPageScroll={handlePageScroll}
-            onPageSelected={handlePageSelected}
-          >
-            <View key="index" style={styles.page} collapsable={false}>
-              <MemoZincirPage />
-            </View>
-            <View key="finance" style={styles.page} collapsable={false}>
-              <MemoFinancePage />
-            </View>
-            <View key="calendar" style={styles.page} collapsable={false}>
-              <MemoCalendarPage />
-            </View>
-            <View key="profile" style={styles.page} collapsable={false}>
-              <MemoProfilePage />
-            </View>
-          </AnimatedPagerView>
-        </GestureDetector>
+        <AnimatedPagerView
+          ref={attachPagerRef}
+          style={[styles.pager, { backgroundColor: palette.bg }]}
+          initialPage={0}
+          offscreenPageLimit={3}
+          scrollEnabled={!isAnyModalOpen}
+          keyboardDismissMode="on-drag"
+          onPageScroll={handlePageScroll}
+          onPageSelected={handlePageSelected}
+        >
+          <View key="index" style={styles.page} collapsable={false}>
+            <MemoZincirPage />
+          </View>
+          <View key="finance" style={styles.page} collapsable={false}>
+            <MemoFinancePage />
+          </View>
+          <View key="calendar" style={styles.page} collapsable={false}>
+            <MemoCalendarPage />
+          </View>
+          <View key="profile" style={styles.page} collapsable={false}>
+            <MemoProfilePage />
+          </View>
+        </AnimatedPagerView>
       )}
 
       <LiquidGlassDock

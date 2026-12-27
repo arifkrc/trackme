@@ -37,6 +37,10 @@ import {
   isHabitDueOnDate,
 } from '@/utils/habitVisibility';
 import {
+  lockTabPagerDuringVerticalScroll,
+  unlockTabPagerAfterVerticalScroll,
+} from '@/utils/pagerLock';
+import {
   getRecurringInstallmentBadge,
   getRecurringMonthlyEstimate,
   getRecurringScheduleLabel,
@@ -406,6 +410,9 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
         showsVerticalScrollIndicator={false}
         directionalLockEnabled
         nestedScrollEnabled
+        onScrollBeginDrag={lockTabPagerDuringVerticalScroll}
+        onScrollEndDrag={unlockTabPagerAfterVerticalScroll}
+        onMomentumScrollEnd={unlockTabPagerAfterVerticalScroll}
         contentContainerStyle={[
           styles.content,
           {

@@ -47,6 +47,10 @@ import {
   parseDateKey,
   toDateKey,
 } from '@/utils/dates';
+import {
+  lockTabPagerDuringVerticalScroll,
+  unlockTabPagerAfterVerticalScroll,
+} from '@/utils/pagerLock';
 import { getHabitsForDate } from '@/utils/habitVisibility';
 import { APPLE_EASE } from '@/utils/softMotion';
 
@@ -368,6 +372,9 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
         showsVerticalScrollIndicator={false}
         directionalLockEnabled
         nestedScrollEnabled
+        onScrollBeginDrag={lockTabPagerDuringVerticalScroll}
+        onScrollEndDrag={unlockTabPagerAfterVerticalScroll}
+        onMomentumScrollEnd={unlockTabPagerAfterVerticalScroll}
         contentContainerStyle={[
           styles.content,
           {

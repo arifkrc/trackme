@@ -35,6 +35,10 @@ import {
   type IoniconsName,
   type ReminderTarget,
 } from '@/types/app';
+import {
+  lockTabPagerDuringVerticalScroll,
+  unlockTabPagerAfterVerticalScroll,
+} from '@/utils/pagerLock';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
 import { computeChainStats } from '@/utils/chainStats';
 import { formatCurrency, getTodayDate } from '@/utils/dates';
@@ -314,6 +318,9 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
         showsVerticalScrollIndicator={false}
         directionalLockEnabled
         nestedScrollEnabled
+        onScrollBeginDrag={lockTabPagerDuringVerticalScroll}
+        onScrollEndDrag={unlockTabPagerAfterVerticalScroll}
+        onMomentumScrollEnd={unlockTabPagerAfterVerticalScroll}
         keyboardShouldPersistTaps="handled"
         onScroll={handleScroll}
         scrollEventThrottle={32}

@@ -59,6 +59,10 @@ import {
   toMonthKey,
 } from '@/utils/dates';
 import {
+  lockTabPagerDuringVerticalScroll,
+  unlockTabPagerAfterVerticalScroll,
+} from '@/utils/pagerLock';
+import {
   getRecurringInstallmentBadge,
   getRecurringMonthlyEstimate,
   getRecurringScheduleLabel,
@@ -637,6 +641,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         showsVerticalScrollIndicator={false}
         directionalLockEnabled
         nestedScrollEnabled
+        onScrollBeginDrag={lockTabPagerDuringVerticalScroll}
+        onScrollEndDrag={unlockTabPagerAfterVerticalScroll}
+        onMomentumScrollEnd={unlockTabPagerAfterVerticalScroll}
         keyboardShouldPersistTaps="handled"
         onScroll={handleScroll}
         scrollEventThrottle={32}
