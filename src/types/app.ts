@@ -238,6 +238,20 @@ export function getCurrencyOption(code?: CurrencyCode): CurrencyOption {
   return CURRENCY_OPTIONS.find((c) => c.code === code) ?? CURRENCY_OPTIONS[0];
 }
 
+export interface CalendarVisibilityPrefs {
+  /** Habit IDs hidden from the Calendar (still active in Zincir screen & score) */
+  hiddenHabitIds?: string[];
+  /** Expense category IDs hidden from the Calendar */
+  hiddenCategoryIds?: ExpenseCategoryId[];
+  /** Recurring payment/income IDs hidden from the Calendar */
+  hiddenRecurringIds?: string[];
+  /** Optional type-level switches (default: false = visible) */
+  hideDailyExpenses?: boolean;
+  hideIncomes?: boolean;
+  hideSavings?: boolean;
+  hideFreezeBadges?: boolean;
+}
+
 export interface AppPersistedState {
   habits: HabitItem[];
   /** dateKey (YYYY-MM-DD) -> array of completed habit IDs */
@@ -269,6 +283,8 @@ export interface AppPersistedState {
   paymentNotificationSound?: NotificationSoundId;
   /** Dates (YYYY-MM-DD) protected by Streak Freeze / Mola Hakkı (max 2 per calendar month) */
   freezeDates?: string[];
+  /** User preferences for hiding specific habits/categories/payments on the Calendar */
+  calendarVisibility?: CalendarVisibilityPrefs;
   /** Last offline JSON backup date (YYYY-MM-DD) */
   lastBackupAt?: string;
   themeMode: ThemeMode;

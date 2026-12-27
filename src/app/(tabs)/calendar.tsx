@@ -10,6 +10,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedCheckCircle } from '@/components/AnimatedCheckCircle';
+import {
+  CalendarVisibilityModal,
+  countHiddenInCalendarMode,
+} from '@/components/CalendarVisibilityModal';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import type { AppContextValue } from '@/store/AppContext';
@@ -181,6 +185,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
   const cardShadow = useMemo(() => getCardShadow(palette.mode), [palette.mode]);
   const today = useMemo(() => parseDateKey(todayKey), [todayKey]);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('finance');
+  const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [{ year, month }, setYearMonth] = useState(() => ({
     year: today.getFullYear(),
     month: today.getMonth(),
@@ -263,31 +268,84 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     [year, month, clampedDay]
   );
 
-  const dayRecurring = useMemo(
+  const calVis = useMemo(
+    () => state.calendarVisibility ?? {},
+    [state.calendarVisibility]
+  );
+  const hiddenHabitSet = useMemo(
+    () => new Set(calVis.hiddenHabitIds ?? []),
+    [calVis.hiddenHabitIds]
+  );
+  const hiddenCatSet = useMemo(
+    () => new Set(calVis.hiddenCategoryIds ?? []),
+    [calVis.hiddenCategoryIds]
+  );
+  const hiddenRecSet = useMemo(
+    () => new Set(calVis.hiddenRecurringIds ?? []),
+    [calVis.hiddenRecurringIds]
+  );
+  const activeModeHiddenCount = useMemo(
+    () => countHiddenInCalendarMode(calVis, calendarMode),
+    [calVis, calendarMode]
+  );
+
+  const dayRecurringAll = useMemo(
     () => state.recurringPayments.filter((r) => isRecurringDueOnDate(r, selectedDateObj)),
     [state.recurringPayments, selectedDateObj]
   );
-  const dayExpenses = useMemo(
+  const dayRecurring = useMemo(
+    () =>
+      dayRecurringAll.filter(
+        (r) => !hiddenRecSet.has(r.id) && !hiddenCatSet.has(r.category)
+      ),
+    [dayRecurringAll, hiddenRecSet, hiddenCatSet]
+  );
+  const dayExpensesAll = useMemo(
     () => expensesByDate.get(selectedKey) ?? [],
     [expensesByDate, selectedKey]
   );
-  const dayIncomes = useMemo(
+  const dayExpenses = useMemo(
+    () =>
+      calVis.hideDailyExpenses
+        ? []
+        : dayExpensesAll.filter((e) => !hiddenCatSet.has(e.category)),
+    [dayExpensesAll, calVis.hideDailyExpenses, hiddenCatSet]
+  );
+  const dayIncomesAll = useMemo(
     () => state.incomes.filter((i) => i.date === selectedKey),
     [state.incomes, selectedKey]
   );
-  const daySavingsTxs = useMemo(
+  const dayIncomes = useMemo(
+    () => (calVis.hideIncomes ? [] : dayIncomesAll),
+    [dayIncomesAll, calVis.hideIncomes]
+  );
+  const daySavingsTxsAll = useMemo(
     () => (state.savingsTransactions ?? []).filter((t) => t.date === selectedKey),
     [state.savingsTransactions, selectedKey]
   );
-  const isSelectedFrozen = Boolean(state.freezeDates?.includes(selectedKey));
+  const daySavingsTxs = useMemo(
+    () => (calVis.hideSavings ? [] : daySavingsTxsAll),
+    [daySavingsTxsAll, calVis.hideSavings]
+  );
+  const isSelectedFrozen =
+    !calVis.hideFreezeBadges && Boolean(state.freezeDates?.includes(selectedKey));
   const { todoHabits: dayTodoHabits, doneHabits: dayDoneHabits } = useMemo(
     () => getHabitsForDate(selectedKey, state.habits, state.completions),
     [selectedKey, state.habits, state.completions]
   );
+  const dayAllHabitsCount = dayDoneHabits.length + dayTodoHabits.length;
   const dayVisibleHabits = useMemo(
-    () => [...dayDoneHabits, ...dayTodoHabits],
-    [dayDoneHabits, dayTodoHabits]
+    () =>
+      [...dayDoneHabits, ...dayTodoHabits].filter((h) => !hiddenHabitSet.has(h.id)),
+    [dayDoneHabits, dayTodoHabits, hiddenHabitSet]
   );
+  const hiddenFinanceDayCount =
+    dayRecurringAll.length -
+    dayRecurring.length +
+    (dayExpensesAll.length - dayExpenses.length) +
+    (dayIncomesAll.length - dayIncomes.length) +
+    (daySavingsTxsAll.length - daySavingsTxs.length);
+  const hiddenHabitDayCount = dayAllHabitsCount - dayVisibleHabits.length;
   const dayDoneHabitIds = useMemo(
     () => new Set(dayDoneHabits.map((h) => h.id)),
     [dayDoneHabits]
@@ -319,19 +377,23 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       const pills: DayEventPill[] = [];
       for (let i = 0; i < state.recurringPayments.length; i += 1) {
         const r = state.recurringPayments[i];
+        if (hiddenRecSet.has(r.id) || hiddenCatSet.has(r.category)) continue;
         if (!isRecurringDueOnDate(r, dateObj)) continue;
         pills.push({
           id: `${r.id}_${day}`,
           label: r.title,
           paid: isRecurringPaidForPeriod(r, financeMonthKey, dKey),
-          kind: 'recurring',
+          kind: isRecurringIncome(r) ? 'income' : 'recurring',
         });
       }
-      const exps = expensesByDate.get(dKey);
-      if (exps) {
-        for (let i = 0; i < exps.length; i += 1) {
-          const e = exps[i];
-          pills.push({ id: e.id, label: e.title, kind: 'expense' });
+      if (!calVis.hideDailyExpenses) {
+        const exps = expensesByDate.get(dKey);
+        if (exps) {
+          for (let i = 0; i < exps.length; i += 1) {
+            const e = exps[i];
+            if (hiddenCatSet.has(e.category)) continue;
+            pills.push({ id: e.id, label: e.title, kind: 'expense' });
+          }
         }
       }
       if (pills.length > 0) map.set(day, pills);
@@ -344,18 +406,23 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     financeMonthKey,
     state.recurringPayments,
     expensesByDate,
+    hiddenRecSet,
+    hiddenCatSet,
+    calVis.hideDailyExpenses,
   ]);
 
   const habitPillsByDay = useMemo(() => {
     const map = new Map<number, DayEventPill[]>();
     const ymPrefix = `${habitYear}-${String(habitMonth + 1).padStart(2, '0')}-`;
-    const intervalHabits = state.habits.filter((h) => getHabitIntervalDays(h) > 1);
+    const intervalHabits = state.habits.filter(
+      (h) => !hiddenHabitSet.has(h.id) && getHabitIntervalDays(h) > 1
+    );
     const freezeSet = new Set(state.freezeDates ?? []);
 
     for (let day = 1; day <= habitDaysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
       const pills: DayEventPill[] = [];
-      if (freezeSet.has(dKey)) {
+      if (!calVis.hideFreezeBadges && freezeSet.has(dKey)) {
         pills.push({ id: `frz_${dKey}`, label: '❄ Mola', kind: 'freeze' });
       }
       const doneSet =
@@ -366,6 +433,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       if (doneSet) {
         for (let i = 0; i < state.habits.length; i += 1) {
           const h = state.habits[i];
+          if (hiddenHabitSet.has(h.id)) continue;
           if (doneSet.has(h.id)) {
             pills.push({ id: h.id, label: h.title, kind: 'habit' });
           }
@@ -392,6 +460,8 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     state.completions,
     state.habits,
     state.freezeDates,
+    hiddenHabitSet,
+    calVis.hideFreezeBadges,
   ]);
 
   const goPrevMonth = useCallback(() => {
@@ -482,20 +552,50 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                 : `Zincir Takvimi · ${completedChainDaysInMonth} gün tamamlandı`}
             </Text>
           </View>
-          <View
-            style={[
-              styles.countChip,
-              { backgroundColor: palette.blueSoft, borderColor: palette.border },
-            ]}
-          >
-            <Ionicons
-              name={calendarMode === 'finance' ? 'wallet-outline' : 'link-outline'}
-              size={13}
-              color={palette.blue}
-            />
-            <Text style={[styles.countChipText, { color: palette.blue }]}>
-              {calendarMode === 'finance' ? 'Cüzdan' : 'Zincir'}
-            </Text>
+          <View style={styles.headerRightGroup}>
+            <Pressable
+              accessibilityLabel="Takvimde gösterilenleri filtrele"
+              onPress={() => setFilterModalOpen(true)}
+              style={({ pressed }) => [
+                styles.filterIconBtn,
+                {
+                  backgroundColor:
+                    activeModeHiddenCount > 0 ? palette.amberBg : palette.surfaceSoft,
+                  borderColor:
+                    activeModeHiddenCount > 0 ? palette.amberBorder : palette.border,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name={activeModeHiddenCount > 0 ? 'eye-off-outline' : 'options-outline'}
+                size={15}
+                color={
+                  activeModeHiddenCount > 0 ? palette.amberText : palette.inkSecondary
+                }
+              />
+              {activeModeHiddenCount > 0 && (
+                <Text style={[styles.filterCountText, { color: palette.amberText }]}>
+                  {activeModeHiddenCount}
+                </Text>
+              )}
+            </Pressable>
+
+            <View
+              style={[
+                styles.countChip,
+                { backgroundColor: palette.blueSoft, borderColor: palette.border },
+              ]}
+            >
+              <Ionicons
+                name={calendarMode === 'finance' ? 'wallet-outline' : 'link-outline'}
+                size={13}
+                color={palette.blue}
+              />
+              <Text style={[styles.countChipText, { color: palette.blue }]}>
+                {calendarMode === 'finance' ? 'Cüzdan' : 'Zincir'}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -898,6 +998,18 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                     Bu gün için kayıtlı işlem yok.
                   </Text>
                 )}
+
+              {hiddenFinanceDayCount > 0 && (
+                <Pressable
+                  onPress={() => setFilterModalOpen(true)}
+                  style={styles.hiddenHintBtn}
+                >
+                  <Ionicons name="eye-off-outline" size={12} color={palette.muted} />
+                  <Text style={[styles.hiddenHintText, { color: palette.muted }]}>
+                    Bu günde {hiddenFinanceDayCount} gizli kayıt var · Düzenle
+                  </Text>
+                </Pressable>
+              )}
             </>
           </View>
 
@@ -980,10 +1092,28 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                 );
               })
               )}
+
+              {hiddenHabitDayCount > 0 && (
+                <Pressable
+                  onPress={() => setFilterModalOpen(true)}
+                  style={styles.hiddenHintBtn}
+                >
+                  <Ionicons name="eye-off-outline" size={12} color={palette.muted} />
+                  <Text style={[styles.hiddenHintText, { color: palette.muted }]}>
+                    Bu günde {hiddenHabitDayCount} gizli alışkanlık var · Düzenle
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
       </ScrollView>
+
+      <CalendarVisibilityModal
+        visible={filterModalOpen}
+        mode={calendarMode}
+        onClose={() => setFilterModalOpen(false)}
+      />
 
       {/* BOTTOM-RIGHT HARMONIZED LIQUID GLASS CALENDAR MODE SWITCHER (Finance <-> Chain) */}
       <Pressable
@@ -1103,6 +1233,37 @@ const styles = StyleSheet.create({
   countChipText: {
     fontSize: 12,
     fontFamily: FONTS.bodyBold,
+  },
+  headerRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  filterIconBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    minWidth: 32,
+    height: 30,
+    paddingHorizontal: 8,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  filterCountText: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyBold,
+  },
+  hiddenHintBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingTop: 10,
+  },
+  hiddenHintText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodyMedium,
   },
   calendarShell: {
     borderRadius: 24,

@@ -14,6 +14,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {
+  CalendarVisibilityModal,
+  countHiddenInCalendarMode,
+} from '@/components/CalendarVisibilityModal';
 import { ChainReportModal } from '@/components/ChainReportModal';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { SoftEnterView } from '@/components/SoftEnterView';
@@ -138,6 +142,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const [chainReportOpen, setChainReportOpen] = useState(false);
   const [walletSummaryOpen, setWalletSummaryOpen] = useState(false);
+  const [calFilterMode, setCalFilterMode] = useState<'habits' | 'finance' | null>(null);
   const [scoreGuideOpen, setScoreGuideOpen] = useState(false);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
@@ -315,6 +320,14 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     [state.freezeDates, currentMonthKey]
   );
   const remainingFreezesThisMonth = Math.max(0, 2 - usedFreezesThisMonth);
+  const hiddenCalHabitsCount = useMemo(
+    () => countHiddenInCalendarMode(state.calendarVisibility, 'habits'),
+    [state.calendarVisibility]
+  );
+  const hiddenCalFinanceCount = useMemo(
+    () => countHiddenInCalendarMode(state.calendarVisibility, 'finance'),
+    [state.calendarVisibility]
+  );
 
   const thisMonthNetBalance = useMemo(() => {
     let inc = 0;
@@ -614,6 +627,36 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setCalFilterMode('habits')}
+            style={({ pressed }) => [
+              styles.guideRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="eye-off-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Takvimde Gösterilenler
+              </Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <Text
+                style={[
+                  styles.infoValue,
+                  {
+                    color:
+                      hiddenCalHabitsCount > 0 ? palette.amberText : palette.muted,
+                  },
+                ]}
+              >
+                {hiddenCalHabitsCount > 0 ? `${hiddenCalHabitsCount} gizli` : 'Tümü'}
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
           </Pressable>
 
           <Pressable
@@ -947,6 +990,36 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setCalFilterMode('finance')}
+            style={({ pressed }) => [
+              styles.guideRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="eye-off-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Takvimde Gösterilenler
+              </Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <Text
+                style={[
+                  styles.infoValue,
+                  {
+                    color:
+                      hiddenCalFinanceCount > 0 ? palette.amberText : palette.muted,
+                  },
+                ]}
+              >
+                {hiddenCalFinanceCount > 0 ? `${hiddenCalFinanceCount} gizli` : 'Tümü'}
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
           </Pressable>
 
           {/* All Savings Goals (Active + Completed) tracked right inside Profile -> Cüzdan */}
@@ -1773,6 +1846,12 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       <WalletSummaryModal
         visible={walletSummaryOpen}
         onClose={() => setWalletSummaryOpen(false)}
+      />
+
+      <CalendarVisibilityModal
+        visible={calFilterMode !== null}
+        mode={calFilterMode ?? 'habits'}
+        onClose={() => setCalFilterMode(null)}
       />
 
       {/* Chain Score Calculation Guide Modal */}

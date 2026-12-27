@@ -17,6 +17,7 @@ import { getPalette, type ThemeMode, type ThemePalette } from '@/theme/colors';
 import {
   EXPENSE_CATEGORIES,
   type AppPersistedState,
+  type CalendarVisibilityPrefs,
   type CurrencyCode,
   type ExpenseCategoryId,
   type GoalPeriod,
@@ -430,6 +431,9 @@ export interface AppContextValue {
   toggleReminder: (reminderId: string) => void;
   deleteReminder: (reminderId: string) => void;
   setNotificationSound: (sound: NotificationSoundId, target?: ReminderTarget) => void;
+  updateCalendarVisibility: (
+    updater: (prev: CalendarVisibilityPrefs) => CalendarVisibilityPrefs
+  ) => void;
   setUserName: (userName: string) => void;
   markBackupExported: () => void;
   importBackupState: (incoming: Partial<AppPersistedState>) => Promise<void>;
@@ -771,6 +775,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prevCore.notificationSound !== s.notificationSound ||
       prevCore.paymentNotificationSound !== s.paymentNotificationSound ||
       prevCore.freezeDates !== s.freezeDates ||
+      prevCore.calendarVisibility !== s.calendarVisibility ||
       prevCore.lastBackupAt !== s.lastBackupAt ||
       prevCore.themeMode !== s.themeMode ||
       prevCore.currency !== s.currency;
@@ -2048,6 +2053,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         freezeDates: Array.isArray(incoming.freezeDates)
           ? incoming.freezeDates
           : prev.freezeDates ?? [],
+        calendarVisibility:
+          incoming.calendarVisibility && typeof incoming.calendarVisibility === 'object'
+            ? incoming.calendarVisibility
+            : prev.calendarVisibility,
         reminders: Array.isArray(incoming.reminders) ? incoming.reminders : prev.reminders,
         notificationSound: incoming.notificationSound ?? prev.notificationSound,
         paymentNotificationSound:
@@ -2092,6 +2101,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await persistFullImmediate(seed);
     setState(seed);
   }, []);
+
+  const updateCalendarVisibility = useCallback(
+    (updater: (prev: CalendarVisibilityPrefs) => CalendarVisibilityPrefs) => {
+      triggerHaptic('light');
+      setState((prev) => ({
+        ...prev,
+        calendarVisibility: updater(prev.calendarVisibility ?? {}),
+      }));
+    },
+    []
+  );
 
   const markBackupExported = useCallback(() => {
     setState((prev) => ({
@@ -2177,6 +2197,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      updateCalendarVisibility,
       setUserName,
       markBackupExported,
       importBackupState,
@@ -2229,6 +2250,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      updateCalendarVisibility,
       setUserName,
       markBackupExported,
       importBackupState,
@@ -2277,6 +2299,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      updateCalendarVisibility,
       setUserName,
       markBackupExported,
       importBackupState,
@@ -2322,6 +2345,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleReminder,
       deleteReminder,
       setNotificationSound,
+      updateCalendarVisibility,
       setUserName,
       markBackupExported,
       importBackupState,
