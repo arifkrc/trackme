@@ -34,11 +34,6 @@ interface AddHabitModalProps {
   onDelete?: (habitId: string) => void;
 }
 
-const TYPE_OPTIONS: { id: HabitType; label: string }[] = [
-  { id: 'habit', label: 'Alışkanlık' },
-  { id: 'routine', label: 'Rutin Zinciri' },
-];
-
 const FREQ_OPTIONS: { id: HabitFrequency; label: string }[] = [
   { id: 'daily', label: 'Günlük' },
   { id: 'weekly', label: 'Haftalık' },
@@ -60,16 +55,15 @@ function AddHabitModalInner({
     [editingId, habits]
   );
 
-  const [typeOverride, setTypeOverride] = useState<HabitType | null>(null);
   const [freqOverride, setFreqOverride] = useState<HabitFrequency | null>(null);
   const [intervalOverride, setIntervalOverride] = useState<string | null>(null);
   const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const [stepsOverride, setStepsOverride] = useState<string | null>(null);
+  const [stepsExpandedOverride, setStepsExpandedOverride] = useState<boolean | null>(null);
   const [backfillPast, setBackfillPast] = useState(false);
   const [addedToast, setAddedToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const type: HabitType = typeOverride ?? (editingHabit ? editingHabit.type : 'habit');
   const frequency: HabitFrequency =
     freqOverride ?? (editingHabit?.frequency ?? 'daily');
   const intervalRaw =
@@ -78,13 +72,16 @@ function AddHabitModalInner({
   const stepsRaw =
     stepsOverride ??
     (editingHabit?.steps ? editingHabit.steps.join(', ') : '');
+  const showStepsField =
+    stepsExpandedOverride ??
+    Boolean(editingHabit?.steps && editingHabit.steps.length > 0);
 
   const clearOverrides = () => {
-    setTypeOverride(null);
     setFreqOverride(null);
     setIntervalOverride(null);
     setTitleOverride(null);
     setStepsOverride(null);
+    setStepsExpandedOverride(null);
   };
 
   const handleClose = () => {
@@ -119,19 +116,18 @@ function AddHabitModalInner({
   const handleSave = () => {
     const trimmed = title.trim();
     if (!trimmed) return;
-    const steps =
-      type === 'routine'
-        ? stepsRaw
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : undefined;
+    const parsedSteps = stepsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const derivedType: HabitType = parsedSteps.length > 0 ? 'routine' : 'habit';
+    const steps = parsedSteps.length > 0 ? parsedSteps : undefined;
 
     if (editingHabit && onUpdate) {
       onUpdate({
         id: editingHabit.id,
         title: trimmed,
-        type,
+        type: derivedType,
         frequency,
         intervalDays: frequency === 'daily' ? parsedInterval : undefined,
         steps,
@@ -155,7 +151,7 @@ function AddHabitModalInner({
 
     const payload = {
       title: trimmed,
-      type,
+      type: derivedType,
       frequency,
       intervalDays: frequency === 'daily' ? parsedInterval : undefined,
       backfillPast,
@@ -190,16 +186,6 @@ function AddHabitModalInner({
           <Ionicons name="close" size={18} color={palette.muted} />
         </Pressable>
       </View>
-
-      {/* Type: Alışkanlık vs Rutin Zinciri (sliding pill + smooth field reveal) */}
-      <SoftSegmentedControl
-        options={TYPE_OPTIONS}
-        value={type}
-        onChange={setTypeOverride}
-        fontSize={12.5}
-        verticalPadding={8.5}
-        style={styles.segmentWrap}
-      />
 
       {/* Frequency: Günlük | Haftalık | Aylık (sliding pill + smooth hint reveal) */}
       <Text style={[styles.label, { color: palette.inkSecondary }]}>Tekrar Sıklığı</Text>
@@ -303,9 +289,7 @@ function AddHabitModalInner({
             ? 'Örn: Haftalık Oda & Masa Düzeni'
             : frequency === 'monthly'
             ? 'Örn: Aylık Bütçe Gözden Geçirme'
-            : type === 'routine'
-            ? 'Örn: Akşam Rutini Zinciri'
-            : 'Örn: 15 dk Meditasyon'
+            : 'Örn: 15 dk Meditasyon veya Sabah Rutini'
         }
         placeholderTextColor={palette.mutedLight}
         style={[
@@ -318,11 +302,22 @@ function AddHabitModalInner({
         ]}
       />
 
-      {type === 'routine' && (
-        <>
-          <Text style={[styles.label, { color: palette.inkSecondary }]}>
-            Rutin Adımları (virgülle ayır)
-          </Text>
+      {showStepsField ? (
+        <View style={styles.stepsBlock}>
+          <View style={styles.stepsHeaderRow}>
+            <Text style={[styles.label, { color: palette.inkSecondary, marginBottom: 0 }]}>
+              Alt Adımlar (isteğe bağlı, virgülle ayır)
+            </Text>
+            <Pressable
+              onPress={() => {
+                setStepsOverride('');
+                setStepsExpandedOverride(false);
+              }}
+              hitSlop={8}
+            >
+              <Text style={[styles.stepsHideText, { color: palette.muted }]}>Kaldır</Text>
+            </Pressable>
+          </View>
           <TextInput
             value={stepsRaw}
             onChangeText={setStepsOverride}
@@ -337,7 +332,24 @@ function AddHabitModalInner({
               },
             ]}
           />
-        </>
+        </View>
+      ) : (
+        <Pressable
+          onPress={() => setStepsExpandedOverride(true)}
+          style={({ pressed }) => [
+            styles.addStepsChip,
+            {
+              backgroundColor: palette.surfaceTint,
+              borderColor: palette.borderSoft,
+            },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons name="list-outline" size={15} color={palette.blue} />
+          <Text style={[styles.addStepsChipText, { color: palette.blue }]}>
+            + Alt adım ekle (rutin zinciri için isteğe bağlı)
+          </Text>
+        </Pressable>
       )}
 
       {!editingHabit && (
@@ -532,6 +544,33 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: FONTS.bodyMedium,
     marginBottom: 12,
+  },
+  stepsBlock: {
+    gap: 6,
+  },
+  stepsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stepsHideText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+  },
+  addStepsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  addStepsChipText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodySemiBold,
   },
   submitBtn: {
     borderRadius: 16,
