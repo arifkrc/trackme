@@ -132,20 +132,26 @@ export function parseMoneyInput(raw: string): number {
     val = Number(cleaned);
   }
 
+const MAX_SAFE_MONEY = 999_999_999_999.99;
+
   if (!Number.isFinite(val) || val < 0) return 0;
-  return Math.round(val * 100) / 100;
+  const clamped = Math.min(val, MAX_SAFE_MONEY);
+  return Math.round(clamped * 100) / 100;
 }
 
 /** Formats a stored numeric amount for editing inside a TextInput (uses Turkish comma for kuruş). */
 export function formatMoneyEditable(value: number): string {
-  const totalCents = Math.round((Number(value) || 0) * 100);
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  const totalCents = Math.round(num * 100);
   if (totalCents === 0) return '';
   if (totalCents % 100 === 0) return String(Math.round(totalCents / 100));
   return (totalCents / 100).toFixed(2).replace('.', ',');
 }
 
 export function formatCurrency(value: number, currency: CurrencyCode = 'TRY'): string {
-  const num = Number(value) || 0;
+  const raw = Number(value);
+  const num = Number.isFinite(raw) ? raw : 0;
   const totalCents = Math.round(num * 100);
   const sign = totalCents < 0 ? '-' : '';
   const absCents = Math.abs(totalCents);

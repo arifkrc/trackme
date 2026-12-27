@@ -82,6 +82,7 @@ function AddHabitModalInner({
     setTitleOverride(null);
     setStepsOverride(null);
     setStepsExpandedOverride(null);
+    setBackfillPast(false);
   };
 
   const handleClose = () => {
@@ -110,7 +111,7 @@ function AddHabitModalInner({
       return;
     }
     const num = parseInt(digits, 10);
-    setIntervalOverride(String(Math.min(365, num)));
+    setIntervalOverride(String(Math.max(1, Math.min(365, num))));
   };
 
   const handleSave = () => {

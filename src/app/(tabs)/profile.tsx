@@ -461,14 +461,15 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     return inc - exp - savDeducted;
   }, [state.incomes, state.expenses, state.savingsTransactions, currentMonthKey]);
 
-  const initials = state.userName
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials =
+    state.userName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((p) => Array.from(p)[0] ?? '')
+      .slice(0, 2)
+      .join('')
+      .toLocaleUpperCase('tr-TR') || 'M';
 
   const activeRemindersCount = state.reminders.filter((r) => r.enabled).length;
 

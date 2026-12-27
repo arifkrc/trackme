@@ -30,7 +30,7 @@ import {
   type RecurringKind,
   type ReminderTarget,
 } from '@/types/app';
-import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
+import { addDays, diffDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
 import {
   ACTION_PREFIX_HABIT,
   ACTION_PREFIX_PAYMENT,
@@ -935,6 +935,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       }
 
+      const todayStr = toDateKey(getTodayDate());
+      if (dateKey > todayStr) {
+        triggerHaptic('medium');
+        return {
+          ok: false,
+          reason: 'Gelecek günler için mola kullanılamaz.',
+        };
+      }
+
       const monthPrefix = dateKey.slice(0, 7);
       const usedThisMonth = current.filter((d) => d.startsWith(monthPrefix)).length;
       if (usedThisMonth >= 2) {
@@ -994,25 +1003,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleRoutineStep = useCallback((dateKey: string, habitId: string, stepIndex: number) => {
     const currHabit = stateRef.current.habits.find((h) => h.id === habitId);
-    if (currHabit?.steps) {
+    if (currHabit?.steps && stepIndex >= 0 && stepIndex < currHabit.steps.length) {
       const wasCompletedNow = (stateRef.current.completions[dateKey] ?? []).includes(habitId);
       const existingSteps = stateRef.current.routineStepState[dateKey]?.[habitId];
-      const nextStepsPreview = existingSteps
-        ? [...existingSteps]
-        : currHabit.steps.map(() => wasCompletedNow);
+      const nextStepsPreview = currHabit.steps.map((_, idx) =>
+        existingSteps ? Boolean(existingSteps[idx]) : wasCompletedNow
+      );
       nextStepsPreview[stepIndex] = !nextStepsPreview[stepIndex];
       triggerHaptic(nextStepsPreview.every(Boolean) ? 'success' : 'light');
     }
 
     setState((prev) => {
       const habit = prev.habits.find((h) => h.id === habitId);
-      if (!habit || !habit.steps) return prev;
+      if (!habit || !habit.steps || stepIndex < 0 || stepIndex >= habit.steps.length) return prev;
 
       const daySteps = { ...(prev.routineStepState[dateKey] ?? {}) };
       const wasCompleted = (prev.completions[dateKey] ?? []).includes(habitId);
-      const currentArr = daySteps[habitId]
-        ? [...daySteps[habitId]]
-        : habit.steps.map(() => wasCompleted);
+      const existingSteps = daySteps[habitId];
+      const currentArr = habit.steps.map((_, idx) =>
+        existingSteps ? Boolean(existingSteps[idx]) : wasCompleted
+      );
 
       currentArr[stepIndex] = !currentArr[stepIndex];
       daySteps[habitId] = currentArr;
@@ -1073,10 +1083,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (shouldBackfill && originKey < todayKey) {
           nextCompletions = { ...prev.completions };
           const originDate = parseDateKey(originKey);
-          const spanDays = Math.min(
-            365,
-            Math.max(0, Math.round((today.getTime() - originDate.getTime()) / 86400000))
-          );
+          const spanDays = Math.min(365, Math.max(0, diffDays(today, originDate)));
           for (let d = 0; d < spanDays; d += 1) {
             if (clampedInterval > 1 && d % clampedInterval !== 0) continue;
             const dk = toDateKey(addDays(originDate, d));
@@ -1182,6 +1189,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({
       ...prev,
       habits: prev.habits.filter((h) => h.id !== habitId),
+      calendarVisibility: prev.calendarVisibility?.hiddenHabitIds?.includes(habitId)
+        ? {
+            ...prev.calendarVisibility,
+            hiddenHabitIds: prev.calendarVisibility.hiddenHabitIds.filter((id) => id !== habitId),
+          }
+        : prev.calendarVisibility,
     }));
   }, []);
 
@@ -1216,7 +1229,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       goals: prev.goals.map((g) => {
         if (g.id !== goalId) return g;
-        const step = g.unit === '₺' ? 500 : 1;
+        const isMoneyUnit = ['₺', '$', '€', '£', 'E£', 'AED', 'SAR', 'CHF'].includes(g.unit);
+        const step = isMoneyUnit ? 500 : 1;
         return { ...g, current: Math.min(g.target, g.current + step) };
       }),
     }));
@@ -1658,6 +1672,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleRecurringPaid = useCallback(
     (recurringId: string, monthKey: string, dateKey?: string) => {
+      const currentTarget = stateRef.current.recurringPayments.find((r) => r.id === recurringId);
+      if (currentTarget) {
+        const currIsWeekly = getRecurringFrequency(currentTarget) === 'weekly';
+        const currPeriodKey = currIsWeekly
+          ? dateKey ?? getWeeklyOccurrenceDateKey(currentTarget, getTodayDate())
+          : monthKey;
+        const currAlreadyPaid = currIsWeekly
+          ? Boolean(currentTarget.paidDates?.includes(currPeriodKey))
+          : currentTarget.paidMonths.includes(currPeriodKey);
+        if (!currAlreadyPaid) {
+          playCompletionChime();
+        }
+      }
       triggerHaptic('medium');
       setState((prev) => {
         const target = prev.recurringPayments.find((r) => r.id === recurringId);
@@ -1670,9 +1697,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const alreadyPaid = isWeekly
           ? Boolean(target.paidDates?.includes(periodKey))
           : target.paidMonths.includes(periodKey);
-        if (!alreadyPaid) {
-          playCompletionChime();
-        }
 
         const nextRecurringPayments = prev.recurringPayments.map((r) => {
           if (r.id !== recurringId) return r;
@@ -1753,13 +1777,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteRecurringPayment = useCallback((recurringId: string) => {
     triggerHaptic('light');
-    setState((prev) => ({
-      ...prev,
-      // Deleting a parent also detaches/cleans its children cleanly
-      recurringPayments: prev.recurringPayments.filter(
-        (r) => r.id !== recurringId && r.parentId !== recurringId
-      ),
-    }));
+    setState((prev) => {
+      const removedIds = new Set(
+        prev.recurringPayments
+          .filter((r) => r.id === recurringId || r.parentId === recurringId)
+          .map((r) => r.id)
+      );
+      return {
+        ...prev,
+        // Deleting a parent also detaches/cleans its children cleanly
+        recurringPayments: prev.recurringPayments.filter((r) => !removedIds.has(r.id)),
+        calendarVisibility: prev.calendarVisibility?.hiddenRecurringIds?.some((id) =>
+          removedIds.has(id)
+        )
+          ? {
+              ...prev.calendarVisibility,
+              hiddenRecurringIds: prev.calendarVisibility.hiddenRecurringIds.filter(
+                (id) => !removedIds.has(id)
+              ),
+            }
+          : prev.calendarVisibility,
+      };
+    });
   }, []);
 
   const setMonthlyBudget = useCallback((amount: number | undefined) => {
@@ -1962,6 +2001,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return {
         ...prev,
         expenseCategories: current.filter((c) => c.id !== id),
+        calendarVisibility: prev.calendarVisibility?.hiddenCategoryIds?.includes(id)
+          ? {
+              ...prev.calendarVisibility,
+              hiddenCategoryIds: prev.calendarVisibility.hiddenCategoryIds.filter(
+                (cid) => cid !== id
+              ),
+            }
+          : prev.calendarVisibility,
       };
     });
   }, []);

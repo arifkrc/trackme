@@ -90,8 +90,11 @@ function AddExpenseModalInner({
   const amountRaw =
     amountOverride ?? (editingExpense ? formatMoneyEditable(editingExpense.amount) : '');
   const title = titleOverride ?? (editingExpense ? editingExpense.title : '');
+  const defaultCategory: ExpenseCategoryId = categories.some((c) => c.id === 'market')
+    ? 'market'
+    : (categories[0]?.id ?? 'diger');
   const category: ExpenseCategoryId =
-    categoryOverride ?? (editingExpense ? editingExpense.category : 'market');
+    categoryOverride ?? (editingExpense ? editingExpense.category : defaultCategory);
 
   const clearOverrides = () => {
     setAmountOverride(null);

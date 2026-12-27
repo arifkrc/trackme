@@ -173,7 +173,10 @@ function AddRecurringModalContent({
     60,
     Math.max(0, Number(installmentsRaw.replace(/[^0-9]/g, '')) || 0)
   );
-  const category = categoryOverride ?? (editingItem ? editingItem.category : 'fatura');
+  const defaultCategory: ExpenseCategoryId = categories.some((c) => c.id === 'fatura')
+    ? 'fatura'
+    : (categories[0]?.id ?? 'diger');
+  const category = categoryOverride ?? (editingItem ? editingItem.category : defaultCategory);
 
   const clearOverrides = () => {
     setKindOverride(null);
