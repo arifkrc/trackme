@@ -1789,7 +1789,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
         </View>
         <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
           <Text style={[styles.infoLabel, { color: palette.ink }]}>
-            Sabit Aylık Giderler ({state.recurringPayments.filter((r) => !isRecurringIncome(r)).length})
+            Sabit Aylık Giderler ({state.recurringPayments.filter((r) => r.amount > 0 && !isRecurringIncome(r)).length})
           </Text>
           <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
             {formatCurrency(recurringExpenseMonthly, state.currency)}

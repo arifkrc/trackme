@@ -1778,15 +1778,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteRecurringPayment = useCallback((recurringId: string) => {
     triggerHaptic('light');
     setState((prev) => {
+      const target = prev.recurringPayments.find((r) => r.id === recurringId);
       const removedIds = new Set(
         prev.recurringPayments
           .filter((r) => r.id === recurringId || r.parentId === recurringId)
           .map((r) => r.id)
       );
+      let remaining = prev.recurringPayments.filter((r) => !removedIds.has(r.id));
+
+      // If deleting the last child of a ₺0 parent folder container (e.g. YouTube), clean up that empty folder too
+      if (target?.parentId) {
+        const parentItem = remaining.find((r) => r.id === target.parentId);
+        const stillHasChildren = remaining.some((r) => r.parentId === target.parentId);
+        if (parentItem && parentItem.amount <= 0 && !stillHasChildren) {
+          removedIds.add(parentItem.id);
+          remaining = remaining.filter((r) => r.id !== parentItem.id);
+        }
+      }
+
       return {
         ...prev,
-        // Deleting a parent also detaches/cleans its children cleanly
-        recurringPayments: prev.recurringPayments.filter((r) => !removedIds.has(r.id)),
+        recurringPayments: remaining,
         calendarVisibility: prev.calendarVisibility?.hiddenRecurringIds?.some((id) =>
           removedIds.has(id)
         )

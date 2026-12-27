@@ -43,6 +43,7 @@ import {
   getCurrencyOption,
   type ExpenseCategoryId,
   type ExpenseEntry,
+  type IncomeEntry,
   type RecurringPayment,
 } from '@/types/app';
 import {
@@ -322,6 +323,10 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   const [editingIncomeId, setEditingIncomeId] = useState<string | null>(null);
   const [editIncomeTitle, setEditIncomeTitle] = useState('');
   const [editIncomeAmount, setEditIncomeAmount] = useState('');
+  const [inlineEditIncomeId, setInlineEditIncomeId] = useState<string | null>(null);
+  const [inlineEditIncomeTitle, setInlineEditIncomeTitle] = useState('');
+  const [inlineEditIncomeAmount, setInlineEditIncomeAmount] = useState('');
+  const [monthIncomesExpanded, setMonthIncomesExpanded] = useState(false);
   const [monthlyBudgetInput, setMonthlyBudgetInput] = useState('');
   const [catBudgetInputs, setCatBudgetInputs] = useState<
     Partial<Record<ExpenseCategoryId, string>>
@@ -405,6 +410,19 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     [state.recurringPayments, selectedDate]
   );
 
+  const parentTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of state.recurringPayments) {
+      if (!r.parentId) map.set(r.id, r.title);
+    }
+    return map;
+  }, [state.recurringPayments]);
+
+  const activeRecurringLeafCount = useMemo(
+    () => state.recurringPayments.filter((r) => r.amount > 0).length,
+    [state.recurringPayments]
+  );
+
   const recurringTree = useMemo(() => {
     const childrenMap = new Map<string, RecurringPayment[]>();
     const parents: RecurringPayment[] = [];
@@ -427,6 +445,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           children.reduce((sum, c) => sum + getRecurringMonthlyEstimate(c), 0);
         return { parent, children, groupTotal };
       })
+      .filter(({ parent, children }) => parent.amount > 0 || children.length > 0)
       .sort((a, b) => (b.children.length > 0 ? 1 : 0) - (a.children.length > 0 ? 1 : 0));
   }, [state.recurringPayments]);
 
@@ -468,6 +487,24 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     return { expensesByDate: byDate, expensesByMonth: byMonth };
   }, [state.expenses]);
 
+  // Pre-index incomes by date key AND month key in a single O(N) pass for Bugünün/Haftanın/Ayın Gelirleri
+  const { incomesByDate, incomesByMonth } = useMemo(() => {
+    const byDate = new Map<string, IncomeEntry[]>();
+    const byMonth = new Map<string, IncomeEntry[]>();
+    for (let i = 0; i < state.incomes.length; i += 1) {
+      const inc = state.incomes[i];
+      const dateArr = byDate.get(inc.date);
+      if (dateArr) dateArr.push(inc);
+      else byDate.set(inc.date, [inc]);
+
+      const mk = inc.date.slice(0, 7);
+      const monthArr = byMonth.get(mk);
+      if (monthArr) monthArr.push(inc);
+      else byMonth.set(mk, [inc]);
+    }
+    return { incomesByDate: byDate, incomesByMonth: byMonth };
+  }, [state.incomes]);
+
   // Build 7-day window ending on selectedDate's week (Mon..Sun containing selectedDate)
   const weekDays = useMemo(() => {
     const weekdayMon0 = (selectedDate.getDay() + 6) % 7;
@@ -489,6 +526,46 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
       };
     });
   }, [selectedDate, selectedKey, expensesByDate, today]);
+
+  // Recurring items due during the currently selected week (for Hafta view)
+  const dueRecurringForWeek = useMemo(() => {
+    const items: { rec: RecurringPayment; date: Date; dateKey: string; monthKey: string }[] = [];
+    for (const wd of weekDays) {
+      const mk = toMonthKey(wd.date.getFullYear(), wd.date.getMonth());
+      for (const rec of state.recurringPayments) {
+        if (isRecurringDueOnDate(rec, wd.date)) {
+          items.push({ rec, date: wd.date, dateKey: wd.key, monthKey: mk });
+        }
+      }
+    }
+    return items;
+  }, [weekDays, state.recurringPayments]);
+
+  // Incomes scoped strictly to the chosen period (Day / Week / Month)
+  const scopedIncomes = useMemo(() => {
+    if (period === 'day') {
+      return incomesByDate.get(selectedKey) ?? [];
+    }
+    if (period === 'week') {
+      const list: IncomeEntry[] = [];
+      weekDays.forEach((w) => {
+        const items = incomesByDate.get(w.key);
+        if (items) list.push(...items);
+      });
+      return list;
+    }
+    return incomesByMonth.get(selectedMonthKey) ?? [];
+  }, [period, incomesByDate, incomesByMonth, selectedKey, selectedMonthKey, weekDays]);
+
+  const scopedIncomesTotal = useMemo(
+    () => scopedIncomes.reduce((s, i) => s + i.amount, 0),
+    [scopedIncomes]
+  );
+  const isMonthIncomesExpandable = period === 'month' && scopedIncomes.length > 5;
+  const displayedScopedIncomes =
+    isMonthIncomesExpandable && !monthIncomesExpanded
+      ? scopedIncomes.slice(0, 5)
+      : scopedIncomes;
 
   // Month 4-week bars using O(month_size) lookup instead of full-history scan
   const monthBuckets = useMemo(() => {
@@ -1203,7 +1280,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           </View>
         )}
 
-        {/* ROUTINE-LIKE DUE RECURRING PAYMENTS FOR SELECTED DAY (check to include in spending, skip if not attended!) */}
+        {/* ROUTINE-LIKE DUE RECURRING ITEMS FOR SELECTED DAY (ONLY on exact due dates!) */}
         {period === 'day' && dueRecurringForDay.length > 0 && (
           <View
             style={[
@@ -1216,11 +1293,11 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               <View style={{ flex: 1 }}>
                 <Text style={[styles.cardTitle, { color: palette.ink }]}>
                   {dayOffset === 0
-                    ? 'Bugünün Planlı Ödemeleri'
-                    : `${formatDayMonthTR(selectedDate)} Planlı Ödemeleri`}
+                    ? 'Bugünün Planlı İşlemleri'
+                    : `${formatDayMonthTR(selectedDate)} Planlı İşlemleri`}
                 </Text>
                 <Text style={[styles.fixedSub, { color: palette.muted }]}>
-                  Ödendi işaretlediklerin giderlerine eklenir
+                  Onayladıkların gider veya gelirlerine eklenir
                 </Text>
               </View>
               <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
@@ -1238,6 +1315,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                 const paid = isRecurringPaidForPeriod(rec, selectedMonthKey, selectedKey);
                 const instBadge = getRecurringInstallmentBadge(rec, selectedDate);
                 const isInc = isRecurringIncome(rec);
+                const parentLabel = rec.parentId ? parentTitleById.get(rec.parentId) : undefined;
                 return (
                   <Pressable
                     key={rec.id}
@@ -1272,6 +1350,18 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                         >
                           {rec.title}
                         </Text>
+                        {parentLabel && (
+                          <View
+                            style={[
+                              styles.childCountBadge,
+                              { backgroundColor: palette.blueSoft },
+                            ]}
+                          >
+                            <Text style={[styles.childCountText, { color: palette.blue }]}>
+                              {parentLabel}
+                            </Text>
+                          </View>
+                        )}
                         {isInc && (
                           <View
                             style={[
@@ -1311,6 +1401,121 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
                       {isInc ? '+' : ''}
                       {fmtMoney(rec.amount)}
                     </Text>
+                    <Pressable
+                      onPress={() => openRecurringModal({ editingId: rec.id })}
+                      hitSlop={8}
+                      style={styles.deleteBtn}
+                    >
+                      <Ionicons name="create-outline" size={15} color={palette.muted} />
+                    </Pressable>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* WEEK VIEW: ONLY RECURRING ITEMS DUE IN THIS SELECTED WEEK */}
+        {period === 'week' && dueRecurringForWeek.length > 0 && (
+          <View
+            style={[
+              styles.card,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.cardHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: palette.ink }]}>
+                  Haftanın Planlı İşlemleri
+                </Text>
+                <Text style={[styles.fixedSub, { color: palette.muted }]}>
+                  Bu hafta vadesi gelen düzenli işlemler
+                </Text>
+              </View>
+              <Text style={[styles.cardCount, { color: palette.mutedLight }]}>
+                {
+                  dueRecurringForWeek.filter((it) =>
+                    isRecurringPaidForPeriod(it.rec, it.monthKey, it.dateKey)
+                  ).length
+                }
+                /{dueRecurringForWeek.length}
+              </Text>
+            </View>
+
+            <View style={{ gap: 8, marginTop: 4 }}>
+              {dueRecurringForWeek.map(({ rec, date, dateKey, monthKey }) => {
+                const paid = isRecurringPaidForPeriod(rec, monthKey, dateKey);
+                const isInc = isRecurringIncome(rec);
+                const parentLabel = rec.parentId ? parentTitleById.get(rec.parentId) : undefined;
+                return (
+                  <Pressable
+                    key={`${rec.id}_${dateKey}`}
+                    onPress={() => handleToggleRecurringPaid(rec.id, monthKey, dateKey)}
+                    style={[
+                      styles.dueRecRow,
+                      {
+                        backgroundColor: paid
+                          ? palette.mode === 'dark'
+                            ? 'rgba(52, 211, 153, 0.08)'
+                            : 'rgba(5, 150, 105, 0.05)'
+                          : palette.surfaceTint,
+                        borderColor: paid ? palette.emeraldBorder : palette.border,
+                      },
+                    ]}
+                  >
+                    <AnimatedCheckCircle
+                      checked={paid}
+                      size={23}
+                      activeColor={palette.emerald}
+                      inactiveBorderColor={isInc ? palette.emerald : palette.blue}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.fixedTitleRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.fixedTitle,
+                            { color: paid ? palette.mutedLight : palette.ink },
+                            paid && styles.strikeText,
+                          ]}
+                        >
+                          {rec.title}
+                        </Text>
+                        {parentLabel && (
+                          <View
+                            style={[
+                              styles.childCountBadge,
+                              { backgroundColor: palette.blueSoft },
+                            ]}
+                          >
+                            <Text style={[styles.childCountText, { color: palette.blue }]}>
+                              {parentLabel}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={[styles.fixedMeta, { color: palette.muted }]}>
+                        {formatDayMonthTR(date)} ·{' '}
+                        {paid ? (isInc ? 'Alındı' : 'Ödendi') : 'Bekliyor'}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.fixedAmount,
+                        { color: isInc || paid ? palette.emerald : palette.ink },
+                      ]}
+                    >
+                      {isInc ? '+' : ''}
+                      {fmtMoney(rec.amount)}
+                    </Text>
+                    <Pressable
+                      onPress={() => openRecurringModal({ editingId: rec.id })}
+                      hitSlop={8}
+                      style={styles.deleteBtn}
+                    >
+                      <Ionicons name="create-outline" size={15} color={palette.muted} />
+                    </Pressable>
                   </Pressable>
                 );
               })}
@@ -1610,7 +1815,246 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           )}
         </View>
 
-        {/* SABİT ÖDEMELER (PARENT-CHILD TREE LIST) */}
+        {/* SCOPED INCOMES (Only rendered when there is income in the selected Day/Week/Month — inline editable!) */}
+        {scopedIncomes.length > 0 && (
+          <View
+            style={[
+              styles.card,
+              cardShadow,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.cardHeader}>
+              <Text style={[styles.cardTitle, { color: palette.ink }]}>
+                {period === 'day'
+                  ? dayOffset === 0
+                    ? 'Bugünün Gelirleri'
+                    : `${formatDayMonthTR(selectedDate)} Gelirleri`
+                  : period === 'week'
+                  ? 'Haftanın Gelirleri'
+                  : 'Ayın Gelirleri'}
+              </Text>
+              <View style={styles.cardHeaderRight}>
+                <Text style={[styles.cardCount, { color: palette.emerald }]}>
+                  +{fmtMoney(scopedIncomesTotal)}
+                </Text>
+                {isMonthIncomesExpandable && (
+                  <Pressable
+                    onPress={() => setMonthIncomesExpanded((v) => !v)}
+                    hitSlop={8}
+                    style={({ pressed }) => [
+                      styles.expandHeaderBtn,
+                      { backgroundColor: palette.emeraldBg },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name={monthIncomesExpanded ? 'chevron-up' : 'chevron-down'}
+                      size={15}
+                      color={palette.emerald}
+                    />
+                  </Pressable>
+                )}
+              </View>
+            </View>
+
+            <View>
+              {displayedScopedIncomes.map((inc, idx) => {
+                const dateObj = parseDateKey(inc.date);
+                const isEditingThis = inlineEditIncomeId === inc.id;
+                return (
+                  <SoftEnterView
+                    key={inc.id}
+                    animate={inc.id === lastAddedId}
+                    layoutAnimated
+                    style={[
+                      idx > 0 && { borderTopWidth: 1, borderTopColor: palette.borderSoft },
+                    ]}
+                  >
+                    {isEditingThis ? (
+                      <View style={{ paddingVertical: 10, gap: 8 }}>
+                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                          <TextInput
+                            value={inlineEditIncomeTitle}
+                            onChangeText={setInlineEditIncomeTitle}
+                            placeholder="Kaynak"
+                            placeholderTextColor={palette.mutedLight}
+                            style={[
+                              styles.catBudgetInput,
+                              {
+                                flex: 1,
+                                width: undefined,
+                                textAlign: 'left',
+                                backgroundColor: palette.surfaceTint,
+                                borderColor: palette.border,
+                                color: palette.ink,
+                              },
+                            ]}
+                          />
+                          <TextInput
+                            value={inlineEditIncomeAmount}
+                            onChangeText={(t) =>
+                              setInlineEditIncomeAmount(sanitizeMoneyInput(t))
+                            }
+                            keyboardType="decimal-pad"
+                            placeholder="Tutar"
+                            placeholderTextColor={palette.mutedLight}
+                            style={[
+                              styles.catBudgetInput,
+                              {
+                                width: 96,
+                                backgroundColor: palette.surfaceTint,
+                                borderColor: palette.border,
+                                color: palette.emerald,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            justifyContent: 'flex-end',
+                            gap: 7,
+                          }}
+                        >
+                          <Pressable
+                            onPress={() => setInlineEditIncomeId(null)}
+                            style={[
+                              styles.incomeHistMiniBtn,
+                              { backgroundColor: palette.surfaceSoft },
+                            ]}
+                          >
+                            <Text style={[styles.incomeHistMiniText, { color: palette.muted }]}>
+                              Vazgeç
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              const parsed = parseMoneyInput(inlineEditIncomeAmount);
+                              if (inlineEditIncomeTitle.trim() && parsed > 0) {
+                                updateIncome({
+                                  id: inc.id,
+                                  title: inlineEditIncomeTitle.trim(),
+                                  amount: parsed,
+                                });
+                                setInlineEditIncomeId(null);
+                              }
+                            }}
+                            style={[
+                              styles.incomeHistMiniBtn,
+                              { backgroundColor: palette.emerald },
+                            ]}
+                          >
+                            <Text style={[styles.incomeHistMiniText, { color: '#FFFFFF' }]}>
+                              Kaydet
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={styles.expenseRow}>
+                        <Pressable
+                          onPress={() => {
+                            setInlineEditIncomeId(inc.id);
+                            setInlineEditIncomeTitle(inc.title);
+                            setInlineEditIncomeAmount(formatMoneyEditable(inc.amount));
+                          }}
+                          style={({ pressed }) => [
+                            styles.expenseMainPress,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.catIconBox,
+                              { backgroundColor: palette.emeraldBg },
+                            ]}
+                          >
+                            <Ionicons
+                              name="arrow-down-circle-outline"
+                              size={19}
+                              color={palette.emerald}
+                            />
+                          </View>
+                          <View style={styles.expenseMid}>
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.expenseTitle, { color: palette.ink }]}
+                            >
+                              {inc.title}
+                            </Text>
+                            <Text style={[styles.expenseMeta, { color: palette.mutedLight }]}>
+                              Gelir · {formatDayMonthTR(dateObj)}
+                            </Text>
+                          </View>
+                          <View style={styles.expenseRight}>
+                            <Text
+                              style={[styles.expenseAmount, { color: palette.emerald }]}
+                            >
+                              +{fmtMoney(inc.amount)}
+                            </Text>
+                          </View>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            setInlineEditIncomeId(inc.id);
+                            setInlineEditIncomeTitle(inc.title);
+                            setInlineEditIncomeAmount(formatMoneyEditable(inc.amount));
+                          }}
+                          hitSlop={8}
+                          style={styles.deleteBtn}
+                        >
+                          <Ionicons name="create-outline" size={14} color={palette.muted} />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => deleteIncome(inc.id)}
+                          hitSlop={8}
+                          style={styles.deleteBtn}
+                        >
+                          <Ionicons name="close" size={14} color={palette.mutedLight} />
+                        </Pressable>
+                      </View>
+                    )}
+                  </SoftEnterView>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* DAY / WEEK VIEW: compact shortcut instead of showing non-due monthly payments every day */}
+        {period !== 'month' && activeRecurringLeafCount > 0 && (
+          <Pressable
+            onPress={() => setPeriod('month')}
+            style={({ pressed }) => [
+              styles.manageRecurringShortcut,
+              cardShadow,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+              },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 }}>
+              <View style={[styles.fixedIconBox, { backgroundColor: palette.blueSoft }]}>
+                <Ionicons name="repeat-outline" size={16} color={palette.blue} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.fixedTitle, { color: palette.ink }]}>
+                  Düzenli İşlemler ({activeRecurringLeafCount})
+                </Text>
+                <Text style={[styles.fixedMeta, { color: palette.muted }]}>
+                  Yalnızca vadesi gelen günlerde görünür · Tümünü yönet
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+          </Pressable>
+        )}
+
+        {/* SABİT ÖDEMELER (PARENT-CHILD TREE LIST — shown in Month view so Day/Week never show non-due items!) */}
+        {period === 'month' && (
         <View
           style={[
             styles.card,
@@ -1620,7 +2064,9 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
         >
           <View style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: palette.ink }]}>Düzenli İşlemler</Text>
+              <Text style={[styles.cardTitle, { color: palette.ink }]}>
+                Düzenli İşlemler{activeRecurringLeafCount > 0 ? ` (${activeRecurringLeafCount})` : ''}
+              </Text>
               <Text style={[styles.fixedSub, { color: palette.muted }]}>
                 Aylık gider {fmtMoney(totalRecurringMonthly)}
                 {totalRecurringIncomeMonthly > 0
@@ -1944,6 +2390,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
             </View>
           )}
         </View>
+        )}
 
         {/* BIRIKIM KUMBARASI (LIQUID-FILLING SAVINGS GOALS) */}
         <SavingsGoalsCard
@@ -2971,5 +3418,28 @@ const styles = StyleSheet.create({
   addChildText: {
     fontSize: 11.5,
     fontFamily: FONTS.bodyBold,
+  },
+  expandHeaderBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expenseMainPress: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  manageRecurringShortcut: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 10,
   },
 });
