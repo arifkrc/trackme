@@ -237,29 +237,50 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
           },
         ]}
       >
-        <View style={styles.jarWrap}>
-          <SavingsJarIcon
-            progress={rawRatio}
-            size={jarSize}
-            fillColor={isComplete ? palette.emerald : palette.blue}
-            fillColorLight={isComplete ? '#34D399' : palette.blueSky}
-            strokeColor={isComplete ? palette.emerald : palette.blue}
-            emptyBgColor={palette.surface}
-            coinDropKey={isPeek ? 0 : coinDropCounts[goal.id] ?? 0}
-            lastDepositRatio={lastDepositRatios[goal.id] ?? 0.05}
-            currencySymbol={currencySymbol}
-          />
+        {embedded ? (
           <View
             style={[
-              styles.pctPill,
+              styles.embeddedPctBadge,
               {
-                backgroundColor: isComplete ? palette.emerald : palette.blue,
+                backgroundColor: isComplete ? palette.emeraldBg : palette.blueSoft,
+                borderColor: isComplete ? palette.emeraldBorder : palette.borderSoft,
               },
             ]}
           >
-            <Text style={styles.pctPillText}>%{pct}</Text>
+            <Text
+              style={[
+                styles.embeddedPctText,
+                { color: isComplete ? palette.emerald : palette.blue },
+              ]}
+            >
+              %{pct}
+            </Text>
           </View>
-        </View>
+        ) : (
+          <View style={styles.jarWrap}>
+            <SavingsJarIcon
+              progress={rawRatio}
+              size={jarSize}
+              fillColor={isComplete ? palette.emerald : palette.blue}
+              fillColorLight={isComplete ? '#34D399' : palette.blueSky}
+              strokeColor={isComplete ? palette.emerald : palette.blue}
+              emptyBgColor={palette.surface}
+              coinDropKey={isPeek ? 0 : coinDropCounts[goal.id] ?? 0}
+              lastDepositRatio={lastDepositRatios[goal.id] ?? 0.05}
+              currencySymbol={currencySymbol}
+            />
+            <View
+              style={[
+                styles.pctPill,
+                {
+                  backgroundColor: isComplete ? palette.emerald : palette.blue,
+                },
+              ]}
+            >
+              <Text style={styles.pctPillText}>%{pct}</Text>
+            </View>
+          </View>
+        )}
 
         <Pressable
           disabled={isPeek}
@@ -287,7 +308,24 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
               / {fmtMoney(goal.target)}
             </Text>
           </Text>
-          {!embedded && (
+          {embedded ? (
+            <View
+              style={[
+                styles.embeddedBarTrack,
+                { backgroundColor: palette.surfaceSoft },
+              ]}
+            >
+              <View
+                style={[
+                  styles.embeddedBarFill,
+                  {
+                    width: `${Math.min(100, Math.max(4, pct))}%`,
+                    backgroundColor: isComplete ? palette.emerald : palette.blue,
+                  },
+                ]}
+              />
+            </View>
+          ) : (
             <Text
               numberOfLines={1}
               style={[
@@ -423,15 +461,17 @@ export const SavingsGoalsCard = React.memo(function SavingsGoalsCard({
               pressed && styles.pressed,
             ]}
           >
-            <SavingsJarIcon
-              progress={completedCount > 0 ? 1.15 : 0.35}
-              size={38}
-              fillColor={completedCount > 0 ? palette.emerald : palette.blue}
-              fillColorLight={completedCount > 0 ? '#34D399' : palette.blueSky}
-              strokeColor={completedCount > 0 ? palette.emerald : palette.blue}
-              emptyBgColor={palette.surfaceSoft}
-              currencySymbol={currencySymbol}
-            />
+            {!embedded && (
+              <SavingsJarIcon
+                progress={completedCount > 0 ? 1.15 : 0.35}
+                size={38}
+                fillColor={completedCount > 0 ? palette.emerald : palette.blue}
+                fillColorLight={completedCount > 0 ? '#34D399' : palette.blueSky}
+                strokeColor={completedCount > 0 ? palette.emerald : palette.blue}
+                emptyBgColor={palette.surfaceSoft}
+                currencySymbol={currencySymbol}
+              />
+            )}
             <View style={{ flex: 1 }}>
               <Text style={[styles.emptyTitle, { color: palette.ink }]}>
                 {completedCount > 0
@@ -1085,5 +1125,29 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodyRegular,
     marginTop: 2,
     lineHeight: 15,
+  },
+  embeddedPctBadge: {
+    minWidth: 42,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  embeddedPctText: {
+    fontSize: 11.5,
+    fontFamily: FONTS.bodySemiBold,
+    fontVariant: ['tabular-nums'],
+  },
+  embeddedBarTrack: {
+    height: 4,
+    borderRadius: 99,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  embeddedBarFill: {
+    height: '100%',
+    borderRadius: 99,
   },
 });
