@@ -60,6 +60,7 @@ import {
   toDateKey,
   toMonthKey,
 } from '@/utils/dates';
+import { normalizeTR } from '@/utils/profileSearch';
 import {
   lockTabPagerDuringVerticalScroll,
   unlockTabPagerAfterVerticalScroll,
@@ -544,7 +545,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     () => weekDays.reduce((s, w) => s + w.total, 0),
     [weekDays]
   );
-  const weekDailyAvg = Math.round(weekTotal / 7);
+  const weekDailyAvg = Math.round((weekTotal / 7) * 100) / 100;
 
   // Category breakdown for Week / Month summary
   const categoryBreakdown = useMemo(() => {
@@ -554,12 +555,12 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
     });
     return Array.from(map.entries())
       .map(([catId, total]) => ({
-        cat: getCategoryById(catId),
+        cat: getCategoryById(catId, expenseCategories),
         total,
         pct: scopedTotal > 0 ? Math.round((total / scopedTotal) * 100) : 0,
       }))
       .sort((a, b) => b.total - a.total);
-  }, [scopedExpenses, scopedTotal]);
+  }, [scopedExpenses, scopedTotal, expenseCategories]);
 
   const weekOfYear = getWeekOfYear(selectedDate);
   const weeksInSelectedMonth = Math.ceil(
@@ -666,11 +667,13 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
   ]);
 
   const openBudgetModal = useCallback(() => {
-    setMonthlyBudgetInput(state.monthlyBudget ? String(state.monthlyBudget) : '');
+    setMonthlyBudgetInput(
+      state.monthlyBudget ? formatMoneyEditable(state.monthlyBudget) : ''
+    );
     const nextCats: Partial<Record<ExpenseCategoryId, string>> = {};
     const saved = state.categoryBudgets ?? {};
     for (const cat of expenseCategories) {
-      if (saved[cat.id]) nextCats[cat.id] = String(saved[cat.id]);
+      if (saved[cat.id]) nextCats[cat.id] = formatMoneyEditable(saved[cat.id]!);
     }
     setCatBudgetInputs(nextCats);
     setBudgetModalOpen(true);
@@ -695,14 +698,14 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
 
   const filteredScopedExpenses = useMemo(() => {
     if (period !== 'month') return scopedExpenses;
-    const q = deferredExpenseSearch.trim().toLowerCase();
+    const q = normalizeTR(deferredExpenseSearch);
     return scopedExpenses.filter((ex) => {
       if (selectedCategoryFilter !== 'all' && ex.category !== selectedCategoryFilter) {
         return false;
       }
       if (q) {
-        const catLabel = getCategoryById(ex.category, expenseCategories).label.toLowerCase();
-        return ex.title.toLowerCase().includes(q) || catLabel.includes(q);
+        const catLabel = normalizeTR(getCategoryById(ex.category, expenseCategories).label);
+        return normalizeTR(ex.title).includes(q) || catLabel.includes(q);
       }
       return true;
     });
@@ -1542,7 +1545,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
               })}
 
               {sixthFadeExpense && (() => {
-                const cat = getCategoryById(sixthFadeExpense.category);
+                const cat = getCategoryById(sixthFadeExpense.category, expenseCategories);
                 const dateObj = parseDateKey(sixthFadeExpense.date);
                 return (
                   <Pressable

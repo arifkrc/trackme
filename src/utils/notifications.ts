@@ -423,8 +423,10 @@ export async function syncScheduledReminders(
       const targetChannel = target === 'payments' ? paymentChannel : habitChannel;
       const payload = buildInteractiveNotificationPayload(state, target, rem.label);
       const [hStr, mStr] = rem.time.split(':');
-      const hour = Math.min(23, Math.max(0, Number(hStr) || 9));
-      const minute = Math.min(59, Math.max(0, Number(mStr) || 0));
+      const parsedH = hStr !== undefined && hStr.trim() !== '' ? Number(hStr) : NaN;
+      const parsedM = mStr !== undefined && mStr.trim() !== '' ? Number(mStr) : NaN;
+      const hour = Number.isFinite(parsedH) ? Math.min(23, Math.max(0, Math.floor(parsedH))) : 9;
+      const minute = Number.isFinite(parsedM) ? Math.min(59, Math.max(0, Math.floor(parsedM))) : 0;
 
       await Notifications.scheduleNotificationAsync({
         identifier: `rem_${rem.id}`,

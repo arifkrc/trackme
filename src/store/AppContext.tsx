@@ -31,6 +31,12 @@ import {
   type ReminderTarget,
 } from '@/types/app';
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
+
+let idCounter = 0;
+function nextId(prefix: string): string {
+  idCounter += 1;
+  return `${prefix}_${Date.now()}_${idCounter}`;
+}
 import {
   ACTION_PREFIX_HABIT,
   ACTION_PREFIX_PAYMENT,
@@ -1051,7 +1057,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         frequency === 'daily'
           ? Math.max(1, Math.min(365, Math.round(Number(params.intervalDays) || 1)))
           : 1;
-      const newId = `h_${Date.now()}`;
+      const newId = nextId('h');
       const today = getTodayDate();
       const todayKey = toDateKey(today);
       const shouldBackfill = Boolean(params.backfillPast);
@@ -1184,7 +1190,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const title = params.title.trim();
       if (!title) return;
       triggerHaptic('medium');
-      const newId = `g_${Date.now()}`;
+      const newId = nextId('g');
       markJustAdded(newId);
       setState((prev) => ({
         ...prev,
@@ -1225,7 +1231,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         target && target.current > 0
           ? [
               {
-                id: `gh_${Date.now()}`,
+                id: nextId('gh'),
                 title: target.title,
                 period: target.period,
                 achieved: target.current,
@@ -1252,7 +1258,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const snapshots = prev.goals
         .filter((g) => g.period === period && g.current > 0)
         .map((g, idx) => ({
-          id: `gh_${Date.now()}_${idx}`,
+          id: `${nextId('gh')}_${idx}`,
           title: g.title,
           period: g.period,
           achieved: g.current,
@@ -1285,7 +1291,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       incomes: [
         {
-          id: `inc_${Date.now()}`,
+          id: nextId('inc'),
           title: params.title.trim() || 'Gelir',
           amount: params.amount,
           date,
@@ -1359,7 +1365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         params.totalInstallments && params.totalInstallments > 0
           ? Math.min(60, Math.round(params.totalInstallments))
           : undefined;
-      const newExpId = `exp_${Date.now()}`;
+      const newExpId = nextId('exp');
       markJustAdded(newExpId);
 
       setState((prev) => ({
@@ -1378,7 +1384,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? [
               ...prev.recurringPayments,
               {
-                id: `rec_${Date.now()}`,
+                id: nextId('rec'),
                 title: params.title.trim(),
                 amount: params.amount,
                 frequency: 'monthly',
@@ -1491,7 +1497,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : undefined;
       const cleanParentTitle = cleanKind === 'income' ? '' : params.parentTitle?.trim() ?? '';
       triggerHaptic('success');
-      const newRecId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const newRecId = nextId('rec');
       const todayKey = toDateKey(getTodayDate());
       markJustAdded(newRecId);
 
@@ -1508,7 +1514,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (matchedParent) {
             resolvedParentId = matchedParent.id;
           } else {
-            const newParentId = `rec_p_${Date.now()}`;
+            const newParentId = nextId('rec_p');
             nextList = [
               {
                 id: newParentId,
@@ -1608,7 +1614,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (matchedParent) {
             resolvedParentId = matchedParent.id;
           } else {
-            const newParentId = `rec_p_${Date.now()}`;
+            const newParentId = nextId('rec_p');
             nextList = [
               {
                 id: newParentId,
@@ -1788,7 +1794,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const cleanTitle = params.title.trim();
       if (!cleanTitle || params.target <= 0) return;
       triggerHaptic('success');
-      const newId = `sg_${Date.now()}`;
+      const newId = nextId('sg');
       markJustAdded(newId);
       setState((prev) => ({
         ...prev,
@@ -1824,7 +1830,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (appliedDelta === 0) return prev;
 
         const nextTx = {
-          id: `stx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          id: nextId('stx'),
           goalId,
           goalTitle: targetGoal.title,
           amount: appliedDelta,
@@ -1918,7 +1924,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         expenseCategories: [
           ...current,
-          { id: `cat_${Date.now()}`, label: clean, icon },
+          { id: nextId('cat'), label: clean, icon },
         ],
       };
     });
@@ -1967,7 +1973,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         params.label.trim() || (target === 'payments' ? 'Ödeme Takibi' : 'Rutin Hatırlatıcı');
       const time = params.time.trim() || '13:00';
       triggerHaptic('medium');
-      const newId = `rem_${Date.now()}`;
+      const newId = nextId('rem');
       markJustAdded(newId);
       setState((prev) => ({
         ...prev,
