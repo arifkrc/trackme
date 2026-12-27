@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
+import { SpecialWelcomeOverlay } from '@/components/SpecialWelcomeOverlay';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +19,7 @@ import { useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import type { IoniconsName } from '@/types/app';
 import { APPLE_EASE } from '@/utils/softMotion';
+import { isSpecialUserName } from '@/utils/specialUser';
 
 export type OnboardingMode = 'first-launch' | 'guide';
 
@@ -96,6 +98,7 @@ function OnboardingGuideContent({
 
   // step -1 = Name welcome step (only on first-launch), 0..3 = 4 screen summary slides
   const [step, setStep] = useState<number>(isFirstLaunch ? -1 : 0);
+  const [showSpecialWelcome, setShowSpecialWelcome] = useState(false);
   const [nameInput, setNameInput] = useState(
     initialName === 'Arif K.' ? '' : initialName
   );
@@ -139,6 +142,10 @@ function OnboardingGuideContent({
 
   const handleContinueFromName = () => {
     if (!cleanName) return;
+    if (isFirstLaunch && isSpecialUserName(cleanName)) {
+      setShowSpecialWelcome(true);
+      return;
+    }
     setStep(0);
   };
 
@@ -167,6 +174,19 @@ function OnboardingGuideContent({
       onComplete();
     }
   };
+
+  if (showSpecialWelcome) {
+    return (
+      <SpecialWelcomeOverlay
+        displayName={cleanName}
+        onStartNow={() => onComplete(cleanName)}
+        onSeeGuide={() => {
+          setShowSpecialWelcome(false);
+          setStep(0);
+        }}
+      />
+    );
+  }
 
   return (
     <LinearGradient

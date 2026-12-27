@@ -49,6 +49,7 @@ import {
   unlockTabPagerAfterVerticalScroll,
 } from '@/utils/pagerLock';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
+import { isSpecialUserName, SPECIAL_PROFILE_TITLE } from '@/utils/specialUser';
 import { triggerSmoothThemeTransition } from '@/utils/themeTransition';
 import { computeChainStats } from '@/utils/chainStats';
 import { diffDays, formatCurrency, parseDateKey, toMonthKey } from '@/utils/dates';
@@ -461,6 +462,8 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     return inc - exp - savDeducted;
   }, [state.incomes, state.expenses, state.savingsTransactions, currentMonthKey]);
 
+  const isSpecialUser = isSpecialUserName(state.userName);
+
   const initials =
     state.userName
       .trim()
@@ -565,7 +568,9 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
         ]}
       >
         <View>
-          <Text style={[styles.screenTitle, { color: palette.ink }]}>Profil</Text>
+          <Text style={[styles.screenTitle, { color: palette.ink }]}>
+            {isSpecialUser ? SPECIAL_PROFILE_TITLE : 'Profil'}
+          </Text>
           <Text style={[styles.screenSubtitle, { color: palette.muted }]}>
             Kişisel özet & tercihler
           </Text>
