@@ -1858,6 +1858,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({
       ...prev,
       savingsGoals: (prev.savingsGoals ?? []).filter((g) => g.id !== goalId),
+      savingsTransactions: (prev.savingsTransactions ?? []).filter(
+        (tx) => tx.goalId !== goalId
+      ),
     }));
   }, []);
 

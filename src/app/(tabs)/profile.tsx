@@ -14,13 +14,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ChainReportModal } from '@/components/ChainReportModal';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SavingsGoalsCard } from '@/components/SavingsGoalsCard';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { WalletSummaryModal } from '@/components/WalletSummaryModal';
-import { WrappedReportModal } from '@/components/WrappedReportModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import type { AppContextValue } from '@/store/AppContext';
@@ -136,7 +136,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [freshName, setFreshName] = useState('');
   const [wipeModalOpen, setWipeModalOpen] = useState(false);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
-  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [chainReportOpen, setChainReportOpen] = useState(false);
   const [walletSummaryOpen, setWalletSummaryOpen] = useState(false);
   const [scoreGuideOpen, setScoreGuideOpen] = useState(false);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
@@ -308,6 +308,13 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     () => toMonthKey(today.getFullYear(), today.getMonth()),
     [today]
   );
+
+  const usedFreezesThisMonth = useMemo(
+    () =>
+      (state.freezeDates ?? []).filter((d) => d.startsWith(currentMonthKey)).length,
+    [state.freezeDates, currentMonthKey]
+  );
+  const remainingFreezesThisMonth = Math.max(0, 2 - usedFreezesThisMonth);
 
   const thisMonthNetBalance = useMemo(() => {
     let inc = 0;
@@ -556,29 +563,76 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
         </View>
 
-        {/* MeTracker Wrapped / Period Report Card */}
-        <Pressable
-          onPress={() => setWrappedOpen(true)}
-          style={({ pressed }) => [pressed && styles.pressed]}
+        {/* Zincir Card (Symmetrical with Cüzdan: Stats + Chain Report + Score Guide) */}
+        <View
+          style={[
+            styles.card,
+            cardShadow,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
         >
-          <LinearGradient
-            colors={['#1E40AF', '#007AFF', '#38BDF8']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[styles.wrappedCard, cardShadow]}
+          <View style={[styles.settingLeft, { marginBottom: 8 }]}>
+            <Ionicons name="link-outline" size={17} color={palette.blue} />
+            <Text style={[styles.cardTitle, { color: palette.ink, marginBottom: 0 }]}>
+              Zincir
+            </Text>
+          </View>
+
+          <View style={styles.infoRow}>
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>İstikrar Oranı (30g)</Text>
+            <Text style={[styles.infoValue, { color: palette.emerald }]}>
+              %{stats.consistencyPct}
+            </Text>
+          </View>
+          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>Aylık Mola Hakkı</Text>
+            <Text style={[styles.infoValue, { color: '#0891B2' }]}>
+              {remainingFreezesThisMonth} / 2 kalan
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => setChainReportOpen(true)}
+            style={({ pressed }) => [
+              styles.walletSummaryBtn,
+              {
+                backgroundColor: palette.blueSoft,
+                borderColor: palette.border,
+              },
+              pressed && styles.pressed,
+            ]}
           >
-            <View style={styles.wrappedIconBox}>
-              <Ionicons name="sparkles-outline" size={20} color="#FFFFFF" />
+            <View style={[styles.walletSummaryIcon, { backgroundColor: palette.blue }]}>
+              <Ionicons name="stats-chart-outline" size={16} color="#FFFFFF" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.wrappedTitle}>MeTracker Wrapped</Text>
-              <Text style={styles.wrappedSub}>
-                Haftalık, aylık & yıllık zincir, hedef arşivi ve finans raporu
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Zincir Raporu & Analiz
+              </Text>
+              <Text style={[styles.walletSummarySub, { color: palette.muted }]}>
+                35 günlük ritim haritası, alışkanlık oranı ve hedef arşivi
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color="#E0F2FE" />
-          </LinearGradient>
-        </Pressable>
+            <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setScoreGuideOpen(true)}
+            style={({ pressed }) => [
+              styles.guideRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="help-circle-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Zincir Skoru Nasıl Hesaplanır?
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+          </Pressable>
+        </View>
 
         {/* Multiple Daily Reminders Card (Sabah, Akşam, + Ekle) */}
         <View
@@ -1276,24 +1330,6 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             </View>
             <Ionicons name="chevron-forward" size={16} color={palette.muted} />
           </Pressable>
-
-          {/* Chain Score Calculation Guide Row */}
-          <Pressable
-            onPress={() => setScoreGuideOpen(true)}
-            style={({ pressed }) => [
-              styles.guideRow,
-              { borderTopWidth: 1, borderTopColor: separatorColor },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={styles.settingLeft}>
-              <Ionicons name="help-circle-outline" size={17} color={palette.blue} />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                Zincir Skoru Nasıl Hesaplanır?
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
-          </Pressable>
         </View>
 
         {/* Offline JSON Backup & Restore Card */}
@@ -1729,9 +1765,9 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           <Text style={styles.submitText}>Evet, Bütün Verileri Sil</Text>
         </Pressable>
       </SoftSheetModal>
-      <WrappedReportModal
-        visible={wrappedOpen}
-        onClose={() => setWrappedOpen(false)}
+      <ChainReportModal
+        visible={chainReportOpen}
+        onClose={() => setChainReportOpen(false)}
       />
 
       <WalletSummaryModal

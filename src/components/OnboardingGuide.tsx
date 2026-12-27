@@ -73,10 +73,10 @@ const SCREEN_SLIDES: ScreenIntroSlide[] = [
   {
     id: 'profile',
     badge: '4 / 4 · PROFİL & +',
-    title: 'Hızlı Ekleme & Wrapped',
+    title: 'Hızlı Ekleme & Raporlar',
     summary:
-      'Alt menüdeki + butonu bulunduğun ekrana özel hızlı kayıt açar; Profil ekranından Wrapped özetini görsel olarak paylaş, hatırlatıcı ve tema ayarla.',
-    highlight: 'Görsel Wrapped paylaşımı & hatırlatıcılar',
+      'Alt menüdeki + butonu bulunduğun ekrana özel hızlı kayıt açar; Profil altından Zincir Raporu, Cüzdan Özeti, hatırlatıcı ve yedekleme ayarlarını yönet.',
+    highlight: 'Zincir Raporu · Cüzdan Pasta Grafiği',
     icon: 'sparkles',
     gradient: ['#1E3A8A', '#2563EB', '#60A5FA'],
   },

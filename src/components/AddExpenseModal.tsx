@@ -16,10 +16,15 @@ import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppSelector, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { EXPENSE_CATEGORIES, getCurrencyOption, type ExpenseCategoryId } from '@/types/app';
-import { getTodayDate } from '@/utils/dates';
+import { addDays, getTodayDate, toDateKey } from '@/utils/dates';
 import { getInstallmentEndPreviewTR } from '@/utils/recurring';
 
 const EXPENSE_INSTALLMENT_PRESETS = [0, 3, 6, 9, 12];
+const EXPENSE_DATE_OFFSETS = [
+  { offset: 0, label: 'Bugün' },
+  { offset: -1, label: 'Dün' },
+  { offset: -2, label: '2 Gün Önce' },
+] as const;
 
 interface AddExpenseModalProps {
   visible: boolean;
@@ -29,6 +34,7 @@ interface AddExpenseModalProps {
     amount: number;
     title: string;
     category: ExpenseCategoryId;
+    date?: string;
     alsoRecurring: boolean;
     totalInstallments?: number;
   }) => void;
@@ -63,6 +69,7 @@ function AddExpenseModalInner({
   const [amountOverride, setAmountOverride] = useState<string | null>(null);
   const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const [categoryOverride, setCategoryOverride] = useState<ExpenseCategoryId | null>(null);
+  const [dateOffset, setDateOffset] = useState<0 | -1 | -2>(0);
   const [alsoRecurring, setAlsoRecurring] = useState(false);
   const [installmentsRaw, setInstallmentsRaw] = useState('');
   const [addedToast, setAddedToast] = useState<string | null>(null);
@@ -83,6 +90,7 @@ function AddExpenseModalInner({
     setAmountOverride(null);
     setTitleOverride(null);
     setCategoryOverride(null);
+    setDateOffset(0);
     setAlsoRecurring(false);
     setInstallmentsRaw('');
   };
@@ -130,10 +138,12 @@ function AddExpenseModalInner({
       setAddedToast(null);
     }, 1250);
 
+    const targetDateKey = toDateKey(addDays(getTodayDate(), dateOffset));
     const payload = {
       amount,
       title: trimmed,
       category,
+      date: targetDateKey,
       alsoRecurring,
       totalInstallments:
         alsoRecurring && parsedInstallments > 0 ? parsedInstallments : undefined,
@@ -165,6 +175,36 @@ function AddExpenseModalInner({
             <Ionicons name="close" size={18} color={palette.muted} />
           </Pressable>
         </View>
+
+        {!editingExpense && (
+          <View style={styles.dateRow}>
+            {EXPENSE_DATE_OFFSETS.map((item) => {
+              const active = dateOffset === item.offset;
+              return (
+                <Pressable
+                  key={item.offset}
+                  onPress={() => setDateOffset(item.offset)}
+                  style={[
+                    styles.dateChip,
+                    {
+                      backgroundColor: active ? palette.blue : palette.surfaceSoft,
+                      borderColor: active ? palette.blue : palette.borderSoft,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dateChipText,
+                      { color: active ? '#FFFFFF' : palette.inkSecondary },
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
 
         <Text style={[styles.label, { color: palette.inkSecondary }]}>
           Ücret ({currencySymbol})
@@ -581,5 +621,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: FONTS.bodyBold,
     includeFontPadding: false,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    gap: 7,
+    marginBottom: 12,
+  },
+  dateChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  dateChipText: {
+    fontSize: 12,
+    fontFamily: FONTS.bodySemiBold,
   },
 });

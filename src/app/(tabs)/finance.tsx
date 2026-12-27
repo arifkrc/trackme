@@ -97,7 +97,8 @@ interface IncomeBarCardProps {
   palette: ThemePalette;
   cardShadow: ReturnType<typeof getCardShadow>;
   fmtMoney: (val: number) => string;
-  onAddIncome: (params: { amount: number; title: string }) => void;
+  onAddIncome: (params: { amount: number; title: string; date?: string }) => void;
+  selectedDateKey: string;
   onOpenIncomeHistory: () => void;
 }
 
@@ -116,6 +117,7 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
   cardShadow,
   fmtMoney,
   onAddIncome,
+  selectedDateKey,
   onOpenIncomeHistory,
 }: IncomeBarCardProps) {
   const [incomeAmount, setIncomeAmount] = useState('');
@@ -125,11 +127,15 @@ const IncomeBarCard = React.memo(function IncomeBarCard({
   const handleQuickAddIncome = useCallback(() => {
     const amount = Number(incomeAmount.replace(/[^0-9.]/g, ''));
     if (!amount || amount <= 0) return;
-    onAddIncome({ amount, title: incomeTitle.trim() || 'Gelir' });
+    onAddIncome({
+      amount,
+      title: incomeTitle.trim() || 'Gelir',
+      date: selectedDateKey,
+    });
     setIncomeAmount('');
     setIncomeTitle('');
     Keyboard.dismiss();
-  }, [incomeAmount, incomeTitle, onAddIncome]);
+  }, [incomeAmount, incomeTitle, onAddIncome, selectedDateKey]);
 
   return (
     <View style={styles.incomeBlock}>
@@ -798,6 +804,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
           cardShadow={cardShadow}
           fmtMoney={fmtMoney}
           onAddIncome={addIncome}
+          selectedDateKey={selectedKey}
           onOpenIncomeHistory={() => {
             setEditingIncomeId(null);
             setIncomeHistoryScope('month');

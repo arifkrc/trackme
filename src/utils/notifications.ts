@@ -15,7 +15,11 @@ import {
 } from '@/types/app';
 import { formatCurrency, getTodayDate, toDateKey, toMonthKey } from '@/utils/dates';
 import { getHabitsForDate } from '@/utils/habitVisibility';
-import { isRecurringDueOnDate, isRecurringPaidForPeriod } from '@/utils/recurring';
+import {
+  isRecurringDueOnDate,
+  isRecurringIncome,
+  isRecurringPaidForPeriod,
+} from '@/utils/recurring';
 
 const SOUND_ASSETS: Partial<Record<NotificationSoundId, number>> = {
   crystal: require('../../assets/sounds/crystal.wav'),
@@ -178,30 +182,38 @@ export function buildInteractiveNotificationPayload(
 
     if (total === 0) {
       return {
-        title: `✨ ${reminderLabel?.trim() || 'Ödemeler'} · Bugün planlı ödeme yok`,
-        body: 'Bugün için vadesi gelen düzenli ödemen bulunmuyor.',
+        title: `✨ ${reminderLabel?.trim() || 'Cüzdan'} · Bugün planlı işlem yok`,
+        body: 'Bugün için vadesi gelen düzenli ödeme veya gelir bulunmuyor.',
         categoryId: PAYMENT_CATEGORY_ID,
         actions: [],
       };
     }
 
+    const hasIncome = dueToday.some((r) => isRecurringIncome(r));
+    const hasExpense = dueToday.some((r) => !isRecurringIncome(r));
+    const itemWord =
+      hasIncome && !hasExpense ? 'gelirin' : hasIncome ? 'işlemin' : 'ödemen';
+    const doneWord =
+      hasIncome && !hasExpense ? 'alındı' : hasIncome ? 'tamamlandı' : 'ödendi';
+
     const title =
       unpaid.length === 0
-        ? `✨ Bugünün tüm ödemeleri tamam (${paid.length}/${total})`
+        ? `✨ Bugünün tüm işlemleri tamam (${paid.length}/${total})`
         : paid.length === 0
-        ? `✨ Bugün seni bekleyen ${unpaid.length} ödemen var`
-        : `✨ Ödemelerin · ${paid.length}/${total} ödendi`;
+        ? `✨ Bugün seni bekleyen ${unpaid.length} ${itemWord} var`
+        : `✨ Cüzdan · ${paid.length}/${total} ${doneWord}`;
 
     const ordered = [...unpaid, ...paid];
     const lines: string[] = [buildProgressBar(paid.length, total)];
     for (const rec of ordered.slice(0, 6)) {
       const isPaid = isRecurringPaidForPeriod(rec, monthKey, todayKey);
-      const amt = formatCurrency(rec.amount, state.currency);
+      const isInc = isRecurringIncome(rec);
+      const amt = `${isInc ? '+' : ''}${formatCurrency(rec.amount, state.currency)}`;
       const name = truncateText(rec.title, 22);
       lines.push(isPaid ? `☑ ${strikeText(name)} · ${amt}` : `☐ ${name} · ${amt}`);
     }
     if (ordered.length > 6) {
-      lines.push(`+${ordered.length - 6} ödeme daha`);
+      lines.push(`+${ordered.length - 6} işlem daha`);
     }
 
     // Up to 3 interactive action buttons (matching ☐ / ☑ checkboxes)

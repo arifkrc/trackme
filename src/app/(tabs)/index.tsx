@@ -95,6 +95,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
     incrementGoal,
     resetGoal,
     resetGoalsByPeriod,
+    deleteGoal,
   } = store;
   const { setActiveModal, openHabitModal } = useModalStore();
   const openGoalModal = useCallback(() => setActiveModal('goal'), [setActiveModal]);
@@ -779,6 +780,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
           incrementGoal={incrementGoal}
           resetGoal={resetGoal}
           resetGoalsByPeriod={resetGoalsByPeriod}
+          deleteGoal={deleteGoal}
           onAddGoal={openGoalModal}
         />
       </ScrollView>
@@ -794,6 +796,7 @@ interface GoalsCardProps {
   incrementGoal: (goalId: string) => void;
   resetGoal: (goalId: string) => void;
   resetGoalsByPeriod: (period: GoalPeriod) => void;
+  deleteGoal: (goalId: string) => void;
   onAddGoal: () => void;
 }
 
@@ -805,6 +808,7 @@ const GoalsCard = React.memo(function GoalsCard({
   incrementGoal,
   resetGoal,
   resetGoalsByPeriod,
+  deleteGoal,
   onAddGoal,
 }: GoalsCardProps) {
   const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('weekly');
@@ -939,6 +943,30 @@ const GoalsCard = React.memo(function GoalsCard({
                             size={15}
                             color={isCompleted ? palette.emerald : palette.blue}
                           />
+                        </Pressable>
+                        <Pressable
+                          accessibilityLabel="Hedefi sil"
+                          hitSlop={6}
+                          onPress={() =>
+                            Alert.alert(
+                              'Hedefi Sil',
+                              `"${goal.title}" hedefini silmek istiyor musun?`,
+                              [
+                                { text: 'Vazgeç', style: 'cancel' },
+                                {
+                                  text: 'Sil',
+                                  style: 'destructive',
+                                  onPress: () => deleteGoal(goal.id),
+                                },
+                              ]
+                            )
+                          }
+                          style={[
+                            styles.iconActionBtn,
+                            { backgroundColor: palette.surfaceSoft },
+                          ]}
+                        >
+                          <Ionicons name="close" size={13} color={palette.mutedLight} />
                         </Pressable>
                       </View>
                     </View>

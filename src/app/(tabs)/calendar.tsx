@@ -55,7 +55,7 @@ interface DayEventPill {
   id: string;
   label: string;
   paid?: boolean;
-  kind: 'recurring' | 'expense' | 'habit' | 'habitScheduled';
+  kind: 'recurring' | 'expense' | 'income' | 'habit' | 'habitScheduled' | 'freeze';
 }
 
 const EMPTY_PILLS: DayEventPill[] = [];
@@ -121,12 +121,18 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
           if (p.kind === 'recurring') {
             pillBg = p.paid ? palette.emeraldBg : palette.blue;
             pillText = p.paid ? palette.emerald : '#FFFFFF';
+          } else if (p.kind === 'income') {
+            pillBg = palette.emeraldBg;
+            pillText = palette.emerald;
           } else if (p.kind === 'habit') {
             pillBg = palette.emeraldBg;
             pillText = palette.emerald;
           } else if (p.kind === 'habitScheduled') {
             pillBg = palette.blueSoft;
             pillText = palette.blue;
+          } else if (p.kind === 'freeze') {
+            pillBg = 'rgba(6, 182, 212, 0.16)';
+            pillText = '#0891B2';
           } else if (p.kind === 'expense') {
             pillBg = palette.roseSoft;
             pillText = palette.rose;
@@ -265,6 +271,15 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     () => expensesByDate.get(selectedKey) ?? [],
     [expensesByDate, selectedKey]
   );
+  const dayIncomes = useMemo(
+    () => state.incomes.filter((i) => i.date === selectedKey),
+    [state.incomes, selectedKey]
+  );
+  const daySavingsTxs = useMemo(
+    () => (state.savingsTransactions ?? []).filter((t) => t.date === selectedKey),
+    [state.savingsTransactions, selectedKey]
+  );
+  const isSelectedFrozen = Boolean(state.freezeDates?.includes(selectedKey));
   const { todoHabits: dayTodoHabits, doneHabits: dayDoneHabits } = useMemo(
     () => getHabitsForDate(selectedKey, state.habits, state.completions),
     [selectedKey, state.habits, state.completions]
@@ -335,10 +350,14 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
     const map = new Map<number, DayEventPill[]>();
     const ymPrefix = `${habitYear}-${String(habitMonth + 1).padStart(2, '0')}-`;
     const intervalHabits = state.habits.filter((h) => getHabitIntervalDays(h) > 1);
+    const freezeSet = new Set(state.freezeDates ?? []);
 
     for (let day = 1; day <= habitDaysInMonth; day += 1) {
       const dKey = `${ymPrefix}${String(day).padStart(2, '0')}`;
       const pills: DayEventPill[] = [];
+      if (freezeSet.has(dKey)) {
+        pills.push({ id: `frz_${dKey}`, label: '❄ Mola', kind: 'freeze' });
+      }
       const doneSet =
         dKey <= todayKey && state.completions[dKey]?.length
           ? new Set(state.completions[dKey])
@@ -365,7 +384,15 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
       if (pills.length > 0) map.set(day, pills);
     }
     return map;
-  }, [habitYear, habitMonth, habitDaysInMonth, todayKey, state.completions, state.habits]);
+  }, [
+    habitYear,
+    habitMonth,
+    habitDaysInMonth,
+    todayKey,
+    state.completions,
+    state.habits,
+    state.freezeDates,
+  ]);
 
   const goPrevMonth = useCallback(() => {
     setYearMonth((prev) =>
@@ -672,10 +699,32 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
             <Text style={[styles.cardTitle, { color: palette.ink }]}>
               {clampedDay} {MONTHS_TR[month]} {year}
             </Text>
-            <View style={[styles.habitChip, { backgroundColor: palette.blueSoft }]}>
-              <Text style={[styles.habitChipText, { color: palette.blue }]}>
+            <View
+              style={[
+                styles.habitChip,
+                {
+                  backgroundColor:
+                    calendarMode === 'habits' && isSelectedFrozen
+                      ? 'rgba(6, 182, 212, 0.16)'
+                      : palette.blueSoft,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.habitChipText,
+                  {
+                    color:
+                      calendarMode === 'habits' && isSelectedFrozen
+                        ? '#0891B2'
+                        : palette.blue,
+                  },
+                ]}
+              >
                 {calendarMode === 'finance'
-                  ? `${dayRecurring.length + dayExpenses.length} kayıt`
+                  ? `${dayRecurring.length + dayExpenses.length + dayIncomes.length + daySavingsTxs.length} kayıt`
+                  : isSelectedFrozen
+                  ? '❄ Mola Günü'
                   : `Zincir %${dayHabitPct}`}
               </Text>
             </View>
@@ -767,7 +816,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                     GÜNÜN HARCAMALARI
                   </Text>
                   {dayExpenses.map((ex) => {
-                    const cat = getCategoryById(ex.category);
+                    const cat = getCategoryById(ex.category, state.expenseCategories);
                     return (
                       <View
                         key={ex.id}
@@ -788,11 +837,67 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
                 </View>
               )}
 
-              {dayRecurring.length === 0 && dayExpenses.length === 0 && (
-                <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
-                  Bu gün için kayıtlı ödeme veya harcama yok.
-                </Text>
+              {dayIncomes.length > 0 && (
+                <View style={{ gap: 6, marginTop: 12 }}>
+                  <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
+                    GÜNÜN GELİRLERİ
+                  </Text>
+                  {dayIncomes.map((inc) => (
+                    <View
+                      key={inc.id}
+                      style={[styles.dayExpenseRow, { backgroundColor: palette.surfaceTint }]}
+                    >
+                      <View style={styles.dayExpenseLeft}>
+                        <Ionicons
+                          name="arrow-down-circle-outline"
+                          size={15}
+                          color={palette.emerald}
+                        />
+                        <Text style={[styles.dayExpenseLabel, { color: palette.inkSecondary }]}>
+                          {inc.title}
+                        </Text>
+                      </View>
+                      <Text style={[styles.dayExpenseAmt, { color: palette.emerald }]}>
+                        +{formatCurrency(inc.amount, state.currency)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
               )}
+
+              {daySavingsTxs.length > 0 && (
+                <View style={{ gap: 6, marginTop: 12 }}>
+                  <Text style={[styles.sectionLabel, { color: palette.mutedLight }]}>
+                    KUMBARA HAREKETLERİ
+                  </Text>
+                  {daySavingsTxs.map((tx) => (
+                    <View
+                      key={tx.id}
+                      style={[styles.dayExpenseRow, { backgroundColor: palette.surfaceTint }]}
+                    >
+                      <View style={styles.dayExpenseLeft}>
+                        <Ionicons name="sparkles-outline" size={15} color={palette.blue} />
+                        <Text style={[styles.dayExpenseLabel, { color: palette.inkSecondary }]}>
+                          {tx.goalTitle}
+                        </Text>
+                      </View>
+                      <Text style={[styles.dayExpenseAmt, { color: palette.blue }]}>
+                        {tx.amount >= 0 ? '→ ' : '← '}
+                        {formatCurrency(Math.abs(tx.amount), state.currency)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {dayRecurring.length === 0 &&
+                dayExpenses.length === 0 &&
+                dayIncomes.length === 0 &&
+                daySavingsTxs.length === 0 && (
+                  <Text style={[styles.emptyText, { color: palette.mutedLight }]}>
+                    Bu gün için kayıtlı işlem yok.
+                  </Text>
+                )}
             </>
           </View>
 

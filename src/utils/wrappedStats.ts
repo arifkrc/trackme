@@ -12,6 +12,7 @@ import {
   addDays,
   formatCurrency,
   getTodayDate,
+  getWeekOfYear,
   MONTHS_TR,
   parseDateKey,
   toDateKey,
@@ -38,6 +39,7 @@ export interface WrappedReport {
   periodTitle: string;
   totalDaysEvaluated: number;
   completedDays: number;
+  frozenDays: number;
   brokenDays: number;
   longestStreak: number;
   avgScore: number;
@@ -68,7 +70,7 @@ export function computeWrappedReport(
   if (period === 'weekly') {
     const monOffset = (today.getDay() + 6) % 7;
     startDate = addDays(today, -monOffset);
-    const weekNum = Math.ceil(today.getDate() / 7);
+    const weekNum = getWeekOfYear(today);
     periodTitle = `${MONTHS_TR[today.getMonth()]} · ${weekNum}. Hafta`;
   } else if (period === 'monthly') {
     startDate = new Date(today.getFullYear(), today.getMonth(), 1);
@@ -80,10 +82,13 @@ export function computeWrappedReport(
 
   let totalDaysEvaluated = 0;
   let completedDays = 0;
+  let frozenDays = 0;
   let brokenDays = 0;
   let sumRatio = 0;
   let longestStreak = 0;
   let runningStreak = 0;
+  const freezeSet = new Set(state.freezeDates ?? []);
+  const installedAt = state.installedAt;
 
   const weekdaySums = new Array<number>(7).fill(0);
   const weekdayCounts = new Array<number>(7).fill(0);
@@ -96,17 +101,25 @@ export function computeWrappedReport(
   ) {
     const key = toDateKey(cursor);
     const ratio = getCompletionRatio(key, state.completions, state.habits, 'all');
-    totalDaysEvaluated += 1;
-    sumRatio += ratio;
+    const isPreInstall = Boolean(installedAt && key < installedAt && ratio === 0);
+    if (isPreInstall) continue;
 
-    const wd = cursor.getDay();
-    weekdaySums[wd] += ratio;
-    weekdayCounts[wd] += 1;
+    const isFrozen = freezeSet.has(key);
+    totalDaysEvaluated += 1;
+    if (!isFrozen) {
+      sumRatio += ratio;
+      const wd = cursor.getDay();
+      weekdaySums[wd] += ratio;
+      weekdayCounts[wd] += 1;
+    }
 
     if (ratio >= 0.75) {
       completedDays += 1;
       runningStreak += 1;
       if (runningStreak > longestStreak) longestStreak = runningStreak;
+    } else if (isFrozen) {
+      frozenDays += 1;
+      // Frozen/Mola day preserves streak without counting as broken
     } else {
       runningStreak = 0;
       if (ratio === 0 && key !== toDateKey(today)) {
@@ -176,7 +189,7 @@ export function computeWrappedReport(
 
   const topCategories: WrappedCategoryStat[] = Array.from(catTotals.entries())
     .map(([id, total]) => ({
-      category: getCategoryById(id),
+      category: getCategoryById(id, state.expenseCategories),
       total,
       pct: totalExpense > 0 ? Math.round((total / totalExpense) * 100) : 0,
     }))
@@ -196,6 +209,7 @@ export function computeWrappedReport(
     periodTitle,
     totalDaysEvaluated,
     completedDays,
+    frozenDays,
     brokenDays,
     longestStreak,
     avgScore,
