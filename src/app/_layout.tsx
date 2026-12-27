@@ -14,6 +14,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { PortalProvider } from '@/components/PortalHost';
+import { ThemeTransitionOverlay } from '@/components/ThemeTransitionOverlay';
 import { AppProvider, useAppActions, useAppSelector, useTheme } from '@/store/AppContext';
 
 // Keep native me. splash visible until DM Sans fonts + AsyncStorage hydration finish (zero blank Expo flash!)
@@ -133,6 +134,7 @@ const RootNavigator = React.memo(function RootNavigator() {
         <Stack.Screen name="(tabs)" />
       </Stack>
       <OnboardingGate />
+      <ThemeTransitionOverlay />
       {!splashDone && (
         <AnimatedSplashOverlay
           backgroundColor={palette.bg}

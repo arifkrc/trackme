@@ -545,19 +545,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     triggerHaptic('light');
-    startTransition(() => {
-      setState((prev) => ({ ...prev, themeMode: mode }));
-    });
+    setState((prev) => (prev.themeMode === mode ? prev : { ...prev, themeMode: mode }));
   }, []);
 
   const toggleThemeMode = useCallback(() => {
     triggerHaptic('light');
-    startTransition(() => {
-      setState((prev) => ({
-        ...prev,
-        themeMode: prev.themeMode === 'dark' ? 'light' : 'dark',
-      }));
-    });
+    setState((prev) => ({
+      ...prev,
+      themeMode: prev.themeMode === 'dark' ? 'light' : 'dark',
+    }));
   }, []);
 
   useEffect(() => {
@@ -699,20 +695,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, []);
 
-  // Debounced native OS reminder scheduling: keeps notification content (only uncompleted habits & unpaid due payments)
-  // and selected custom sound in sync without ever blocking UI-thread animations.
-  useEffect(() => {
-    if (!isHydrated) return;
-    const snapshot = state;
-    const timer = setTimeout(() => {
-      syncScheduledReminders(snapshot).catch(() => {});
-    }, 850);
-    return () => clearTimeout(timer);
-  }, [
-    isHydrated,
-    state,
-  ]);
-
   const setCurrency = useCallback((currency: CurrencyCode) => {
     triggerHaptic('light');
     setState((prev) => ({ ...prev, currency }));
@@ -728,6 +710,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  // Debounced native OS reminder scheduling: keeps notification content (only uncompleted habits & unpaid due payments)
+  // and selected custom sound in sync without ever running on pure UI changes like Light <-> Dark theme toggles.
+  useEffect(() => {
+    if (!isHydrated) return;
+    const timer = setTimeout(() => {
+      syncScheduledReminders(stateRef.current).catch(() => {});
+    }, 850);
+    return () => clearTimeout(timer);
+  }, [
+    isHydrated,
+    state.habits,
+    state.completions,
+    state.recurringPayments,
+    state.expenses,
+    state.incomes,
+    state.reminders,
+    state.notificationSound,
+    state.paymentNotificationSound,
+    state.currency,
+  ]);
 
   // Track which storage slice (core vs heavy 355-day history) actually changed
   const lastSavedCoreRef = useRef<Omit<AppPersistedState, 'completions' | 'routineStepState'> | null>(
@@ -2447,4 +2450,59 @@ export function useModalStore(): ModalContextValue {
     throw new Error('useModalStore must be used inside AppProvider');
   }
   return ctx;
+}
+
+/**
+ * True Context-Level Tab Isolation for pre-mounted PagerView tabs:
+ * - Active tab receives live ThemeContext & AppContext synchronously (0ms latency).
+ * - Off-screen tabs stay FROZEN on the exact Frame 0 of a theme switch or data tap so
+ *   NONE of their children (SpiralChainView's 90+ SVGs, 42 Calendar cells, charts, etc.)
+ *   re-render during the visible screen's animation!
+ * - After a theme crossfade finishes (~320ms), off-screen tabs silently catch up
+ *   one-by-one ordered by neighbor distance via startTransition so swiping never flashes.
+ */
+export function TabIsolationProvider({
+  isActive,
+  tabIndex,
+  activeIndex,
+  children,
+}: {
+  isActive: boolean;
+  tabIndex: number;
+  activeIndex: number;
+  children: React.ReactNode;
+}) {
+  const liveTheme = useTheme();
+  const liveApp = useAppStore();
+
+  const [settled, setSettled] = useState(() => ({
+    theme: liveTheme,
+    app: liveApp,
+  }));
+
+  if (isActive && (settled.theme !== liveTheme || settled.app !== liveApp)) {
+    setSettled({ theme: liveTheme, app: liveApp });
+  }
+
+  useEffect(() => {
+    if (isActive) return;
+    if (settled.theme.palette === liveTheme.palette) return;
+    const dist = Math.abs(tabIndex - activeIndex);
+    const delayMs = 320 + Math.max(0, dist - 1) * 85;
+    const timer = setTimeout(() => {
+      startTransition(() => {
+        setSettled({ theme: liveTheme, app: liveApp });
+      });
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [isActive, settled.theme.palette, liveTheme, liveApp, tabIndex, activeIndex]);
+
+  const exposedTheme = isActive ? liveTheme : settled.theme;
+  const exposedApp = isActive ? liveApp : settled.app;
+
+  return (
+    <ThemeContext.Provider value={exposedTheme}>
+      <AppContext.Provider value={exposedApp}>{children}</AppContext.Provider>
+    </ThemeContext.Provider>
+  );
 }

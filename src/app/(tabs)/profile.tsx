@@ -26,6 +26,7 @@ import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SavingsGoalsCard } from '@/components/SavingsGoalsCard';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
+import { SoftToggle } from '@/components/SoftToggle';
 import { WalletSummaryModal } from '@/components/WalletSummaryModal';
 import { useFocusedStore } from '@/hooks/useFocusedStore';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
@@ -48,6 +49,7 @@ import {
   unlockTabPagerAfterVerticalScroll,
 } from '@/utils/pagerLock';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
+import { triggerSmoothThemeTransition } from '@/utils/themeTransition';
 import { computeChainStats } from '@/utils/chainStats';
 import { diffDays, formatCurrency, parseDateKey, toMonthKey } from '@/utils/dates';
 import { getRecurringMonthlyEstimate, isRecurringIncome } from '@/utils/recurring';
@@ -168,13 +170,11 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       : isDarkNow;
 
   const handleSmoothThemeToggle = useCallback(() => {
-    // Flip Switch thumb immediately at 120fps, then trigger concurrent theme update on next frame
+    // Flip compact pill immediately at 120fps and run silky UI-thread crossfade veil
     const nextDark = !darkSwitchVisual;
     setPendingThemeFlip({ fromMode: palette.mode, toDark: nextDark });
-    requestAnimationFrame(() => {
-      toggleThemeMode();
-    });
-  }, [darkSwitchVisual, palette.mode, toggleThemeMode]);
+    triggerSmoothThemeTransition(palette.bg, toggleThemeMode);
+  }, [darkSwitchVisual, palette.bg, palette.mode, toggleThemeMode]);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -1048,7 +1048,12 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
         >
           <Text style={[styles.cardTitle, { color: palette.ink }]}>Görünüm & Ayarlar</Text>
 
-          <View style={styles.infoRow}>
+          <Pressable
+            onPress={handleSmoothThemeToggle}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: darkSwitchVisual }}
+            style={({ pressed }) => [styles.infoRow, pressed && styles.pressed]}
+          >
             <View style={styles.settingLeft}>
               <Ionicons
                 name={darkSwitchVisual ? 'moon' : 'sunny'}
@@ -1057,13 +1062,12 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               />
               <Text style={[styles.infoLabel, { color: palette.ink }]}>Koyu Tema</Text>
             </View>
-            <Switch
+            <SoftToggle
               value={darkSwitchVisual}
-              onValueChange={handleSmoothThemeToggle}
-              trackColor={{ false: palette.border, true: palette.blue }}
-              thumbColor="#FFFFFF"
+              activeColor={palette.blue}
+              inactiveColor={palette.border}
             />
-          </View>
+          </Pressable>
 
           <Pressable
             onPress={() => setCurrencyModalOpen(true)}

@@ -31,7 +31,7 @@ import { AddRecurringModal } from '@/components/AddRecurringModal';
 import { LiquidGlassDock } from '@/components/LiquidGlassDock';
 import { useHasActiveOverlay } from '@/components/PortalHost';
 import { ActiveTabProvider } from '@/hooks/useFocusedStore';
-import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
+import { TabIsolationProvider, useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
 import { registerTabPager, setTabPagerModalBlocked } from '@/utils/pagerLock';
@@ -413,16 +413,24 @@ export default function TabLayout() {
             onPageSelected={handlePageSelected}
           >
             <View key="index" style={styles.page} collapsable={false}>
-              <MemoZincirPage />
+              <TabIsolationProvider isActive={activeIndex === 0} tabIndex={0} activeIndex={activeIndex}>
+                <MemoZincirPage />
+              </TabIsolationProvider>
             </View>
             <View key="finance" style={styles.page} collapsable={false}>
-              <MemoFinancePage />
+              <TabIsolationProvider isActive={activeIndex === 1} tabIndex={1} activeIndex={activeIndex}>
+                <MemoFinancePage />
+              </TabIsolationProvider>
             </View>
             <View key="calendar" style={styles.page} collapsable={false}>
-              <MemoCalendarPage />
+              <TabIsolationProvider isActive={activeIndex === 2} tabIndex={2} activeIndex={activeIndex}>
+                <MemoCalendarPage />
+              </TabIsolationProvider>
             </View>
             <View key="profile" style={styles.page} collapsable={false}>
-              <MemoProfilePage />
+              <TabIsolationProvider isActive={activeIndex === 3} tabIndex={3} activeIndex={activeIndex}>
+                <MemoProfilePage />
+              </TabIsolationProvider>
             </View>
           </AnimatedPagerView>
         )}
