@@ -452,7 +452,7 @@ export const ChainReportModal = React.memo(function ChainReportModal({
   onClose,
 }: ChainReportModalProps) {
   return (
-    <SoftSheetModal visible={visible} onClose={onClose} deferHeavyContent>
+    <SoftSheetModal visible={visible} onClose={onClose}>
       <ChainReportContent onClose={onClose} />
     </SoftSheetModal>
   );

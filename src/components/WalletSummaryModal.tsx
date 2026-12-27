@@ -751,7 +751,7 @@ export const WalletSummaryModal = React.memo(function WalletSummaryModal({
   onClose,
 }: WalletSummaryModalProps) {
   return (
-    <SoftSheetModal visible={visible} onClose={onClose} deferHeavyContent>
+    <SoftSheetModal visible={visible} onClose={onClose}>
       <WalletSummaryContent onClose={onClose} />
     </SoftSheetModal>
   );

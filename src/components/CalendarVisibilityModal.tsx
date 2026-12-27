@@ -487,7 +487,7 @@ export const CalendarVisibilityModal = React.memo(function CalendarVisibilityMod
   onClose,
 }: CalendarVisibilityModalProps) {
   return (
-    <SoftSheetModal visible={visible} onClose={onClose} deferHeavyContent>
+    <SoftSheetModal visible={visible} onClose={onClose}>
       <CalendarVisibilityContent
         mode={mode}
         showModeTabs={showModeTabs}

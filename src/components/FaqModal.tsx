@@ -145,7 +145,7 @@ export const FaqModal = React.memo(function FaqModal({
   onClose,
 }: FaqModalProps) {
   return (
-    <SoftSheetModal visible={visible} onClose={onClose} deferHeavyContent>
+    <SoftSheetModal visible={visible} onClose={onClose}>
       <FaqModalContent initialOpenId={initialOpenId} onClose={onClose} />
     </SoftSheetModal>
   );

@@ -1637,7 +1637,6 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       <SoftSheetModal
         visible={zincirHubOpen}
         onClose={() => setZincirHubOpen(false)}
-        deferHeavyContent
       >
         <View style={styles.modalHeader}>
           <View style={styles.settingLeft}>
@@ -1758,7 +1757,6 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       <SoftSheetModal
         visible={cuzdanHubOpen}
         onClose={() => setCuzdanHubOpen(false)}
-        deferHeavyContent
       >
         <View style={styles.modalHeader}>
           <View style={styles.settingLeft}>
