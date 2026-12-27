@@ -31,12 +31,6 @@ import {
   type ReminderTarget,
 } from '@/types/app';
 import { addDays, getTodayDate, parseDateKey, toDateKey, toMonthKey } from '@/utils/dates';
-
-let idCounter = 0;
-function nextId(prefix: string): string {
-  idCounter += 1;
-  return `${prefix}_${Date.now()}_${idCounter}`;
-}
 import {
   ACTION_PREFIX_HABIT,
   ACTION_PREFIX_PAYMENT,
@@ -55,6 +49,12 @@ import {
   parseRecurringIncomeId,
   resolveRecurringExpenseDate,
 } from '@/utils/recurring';
+
+let idCounter = 0;
+function nextId(prefix: string): string {
+  idCounter += 1;
+  return `${prefix}_${Date.now()}_${idCounter}`;
+}
 
 const STORAGE_KEY = 'metracker_expo_state_v1';
 const COMPLETIONS_KEY = 'metracker_expo_completions_v1';
