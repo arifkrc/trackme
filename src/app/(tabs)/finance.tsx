@@ -2260,7 +2260,7 @@ const FinanceScreenContent = React.memo(function FinanceScreenContent({
 });
 
 export default function FinanceScreen() {
-  const store = useFocusedStore();
+  const store = useFocusedStore(1);
   return <FinanceScreenContent store={store} />;
 }
 

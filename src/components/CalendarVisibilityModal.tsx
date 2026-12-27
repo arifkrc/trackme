@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { AppText as Text } from '@/components/AppText';
+import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { useAppActions, useAppSelector } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
@@ -15,9 +16,16 @@ import { formatCurrency } from '@/utils/dates';
 import { getFrequencyLabelTR, getHabitFrequency, getHabitIntervalDays, getIntervalLabelTR } from '@/utils/habitVisibility';
 import { getRecurringScheduleLabel, isRecurringIncome } from '@/utils/recurring';
 
+const MODE_TAB_OPTIONS = [
+  { id: 'habits' as const, label: 'Zincir Takvimi' },
+  { id: 'finance' as const, label: 'Cüzdan Takvimi' },
+];
+
 interface CalendarVisibilityModalProps {
   visible: boolean;
   mode: 'habits' | 'finance';
+  /** Show Zincir | Cüzdan tab switcher inside the modal (used from Profile › Takvim). */
+  showModeTabs?: boolean;
   onClose: () => void;
 }
 
@@ -39,12 +47,20 @@ export function countHiddenInCalendarMode(
 }
 
 const CalendarVisibilityContent = React.memo(function CalendarVisibilityContent({
-  mode,
+  mode: initialMode,
+  showModeTabs = false,
   onClose,
 }: {
   mode: 'habits' | 'finance';
+  showModeTabs?: boolean;
   onClose: () => void;
 }) {
+  const [activeMode, setActiveMode] = useState<'habits' | 'finance'>(initialMode);
+  useEffect(() => {
+    setActiveMode(initialMode);
+  }, [initialMode]);
+  const mode = showModeTabs ? activeMode : initialMode;
+
   const state = useAppSelector((s) => s.state);
   const palette = useAppSelector((s) => s.palette);
   const { updateCalendarVisibility } = useAppActions();
@@ -137,7 +153,9 @@ const CalendarVisibilityContent = React.memo(function CalendarVisibilityContent(
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: palette.ink }]}>
-            {mode === 'habits'
+            {showModeTabs
+              ? 'Takvim Görünüm Ayarları'
+              : mode === 'habits'
               ? 'Takvimde Görünecek Zincirler'
               : 'Takvimde Görünecek Cüzdan'}
           </Text>
@@ -152,6 +170,16 @@ const CalendarVisibilityContent = React.memo(function CalendarVisibilityContent(
           <Ionicons name="close" size={18} color={palette.muted} />
         </Pressable>
       </View>
+
+      {showModeTabs && (
+        <SoftSegmentedControl
+          options={MODE_TAB_OPTIONS}
+          value={activeMode}
+          onChange={setActiveMode}
+          fontSize={12}
+          style={{ marginBottom: 12 }}
+        />
+      )}
 
       {hiddenCount > 0 && (
         <View style={styles.resetBar}>
@@ -455,11 +483,16 @@ const CalendarVisibilityContent = React.memo(function CalendarVisibilityContent(
 export const CalendarVisibilityModal = React.memo(function CalendarVisibilityModal({
   visible,
   mode,
+  showModeTabs = false,
   onClose,
 }: CalendarVisibilityModalProps) {
   return (
     <SoftSheetModal visible={visible} onClose={onClose} deferHeavyContent>
-      <CalendarVisibilityContent mode={mode} onClose={onClose} />
+      <CalendarVisibilityContent
+        mode={mode}
+        showModeTabs={showModeTabs}
+        onClose={onClose}
+      />
     </SoftSheetModal>
   );
 });

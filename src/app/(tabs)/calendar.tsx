@@ -1191,7 +1191,7 @@ const CalendarScreenContent = React.memo(function CalendarScreenContent({
 });
 
 export default function CalendarScreen() {
-  const store = useFocusedStore();
+  const store = useFocusedStore(2);
   return <CalendarScreenContent store={store} />;
 }
 

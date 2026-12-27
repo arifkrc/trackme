@@ -996,7 +996,7 @@ const GoalsCard = React.memo(function GoalsCard({
 });
 
 export default function HabitsScreen() {
-  const store = useFocusedStore();
+  const store = useFocusedStore(0);
   return <HabitsScreenContent store={store} />;
 }
 

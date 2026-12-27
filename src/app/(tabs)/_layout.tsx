@@ -30,6 +30,7 @@ import { AddHabitModal } from '@/components/AddHabitModal';
 import { AddRecurringModal } from '@/components/AddRecurringModal';
 import { LiquidGlassDock } from '@/components/LiquidGlassDock';
 import { useHasActiveOverlay } from '@/components/PortalHost';
+import { ActiveTabProvider } from '@/hooks/useFocusedStore';
 import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
@@ -391,47 +392,49 @@ export default function TabLayout() {
   }, [isAnyModalOpen]);
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.bg }]}>
-      {Platform.OS === 'web' ? (
-        <View style={styles.page}>
-          {activeIndex === 0 && <MemoZincirPage />}
-          {activeIndex === 1 && <MemoFinancePage />}
-          {activeIndex === 2 && <MemoCalendarPage />}
-          {activeIndex === 3 && <MemoProfilePage />}
-        </View>
-      ) : (
-        <AnimatedPagerView
-          ref={attachPagerRef}
-          style={[styles.pager, { backgroundColor: palette.bg }]}
-          initialPage={0}
-          offscreenPageLimit={3}
-          scrollEnabled={!isAnyModalOpen}
-          keyboardDismissMode="on-drag"
-          onPageScroll={handlePageScroll}
-          onPageSelected={handlePageSelected}
-        >
-          <View key="index" style={styles.page} collapsable={false}>
-            <MemoZincirPage />
+    <ActiveTabProvider activeIndex={activeIndex}>
+      <View style={[styles.root, { backgroundColor: palette.bg }]}>
+        {Platform.OS === 'web' ? (
+          <View style={styles.page}>
+            {activeIndex === 0 && <MemoZincirPage />}
+            {activeIndex === 1 && <MemoFinancePage />}
+            {activeIndex === 2 && <MemoCalendarPage />}
+            {activeIndex === 3 && <MemoProfilePage />}
           </View>
-          <View key="finance" style={styles.page} collapsable={false}>
-            <MemoFinancePage />
-          </View>
-          <View key="calendar" style={styles.page} collapsable={false}>
-            <MemoCalendarPage />
-          </View>
-          <View key="profile" style={styles.page} collapsable={false}>
-            <MemoProfilePage />
-          </View>
-        </AnimatedPagerView>
-      )}
+        ) : (
+          <AnimatedPagerView
+            ref={attachPagerRef}
+            style={[styles.pager, { backgroundColor: palette.bg }]}
+            initialPage={0}
+            offscreenPageLimit={3}
+            scrollEnabled={!isAnyModalOpen}
+            keyboardDismissMode="on-drag"
+            onPageScroll={handlePageScroll}
+            onPageSelected={handlePageSelected}
+          >
+            <View key="index" style={styles.page} collapsable={false}>
+              <MemoZincirPage />
+            </View>
+            <View key="finance" style={styles.page} collapsable={false}>
+              <MemoFinancePage />
+            </View>
+            <View key="calendar" style={styles.page} collapsable={false}>
+              <MemoCalendarPage />
+            </View>
+            <View key="profile" style={styles.page} collapsable={false}>
+              <MemoProfilePage />
+            </View>
+          </AnimatedPagerView>
+        )}
 
-      <LiquidGlassDock
-        activeIndex={activeIndex}
-        scrollProgress={scrollProgress}
-        onSelectTab={handleSelectTab}
-      />
-      <GlobalModalsOverlay />
-    </View>
+        <LiquidGlassDock
+          activeIndex={activeIndex}
+          scrollProgress={scrollProgress}
+          onSelectTab={handleSelectTab}
+        />
+        <GlobalModalsOverlay />
+      </View>
+    </ActiveTabProvider>
   );
 }
 

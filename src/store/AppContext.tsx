@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -544,15 +545,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     triggerHaptic('light');
-    setState((prev) => ({ ...prev, themeMode: mode }));
+    startTransition(() => {
+      setState((prev) => ({ ...prev, themeMode: mode }));
+    });
   }, []);
 
   const toggleThemeMode = useCallback(() => {
     triggerHaptic('light');
-    setState((prev) => ({
-      ...prev,
-      themeMode: prev.themeMode === 'dark' ? 'light' : 'dark',
-    }));
+    startTransition(() => {
+      setState((prev) => ({
+        ...prev,
+        themeMode: prev.themeMode === 'dark' ? 'light' : 'dark',
+      }));
+    });
   }, []);
 
   useEffect(() => {

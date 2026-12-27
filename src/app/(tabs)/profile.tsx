@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Linking,
   Pressable,
   ScrollView,
@@ -19,6 +20,7 @@ import {
   countHiddenInCalendarMode,
 } from '@/components/CalendarVisibilityModal';
 import { ChainReportModal } from '@/components/ChainReportModal';
+import { FaqModal } from '@/components/FaqModal';
 import { OnboardingGuide } from '@/components/OnboardingGuide';
 import { SoftEnterView } from '@/components/SoftEnterView';
 import { SoftSegmentedControl } from '@/components/SoftSegmentedControl';
@@ -53,6 +55,10 @@ import {
   playNotificationSoundPreview,
   sendTestReminderNotification,
 } from '@/utils/notifications';
+import {
+  searchProfileEverything,
+  type ProfileSearchResult,
+} from '@/utils/profileSearch';
 
 const REMINDER_TARGET_OPTIONS: { id: ReminderTarget; label: string }[] = [
   { id: 'habits', label: 'Rutinler' },
@@ -142,8 +148,33 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const [chainReportOpen, setChainReportOpen] = useState(false);
   const [walletSummaryOpen, setWalletSummaryOpen] = useState(false);
+  const [zincirHubOpen, setZincirHubOpen] = useState(false);
+  const [cuzdanHubOpen, setCuzdanHubOpen] = useState(false);
+  const [faqModalOpen, setFaqModalOpen] = useState(false);
+  const [faqFocusId, setFaqFocusId] = useState<string | null>(null);
   const [calFilterMode, setCalFilterMode] = useState<'habits' | 'finance' | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [pendingThemeFlip, setPendingThemeFlip] = useState<{
+    fromMode: 'light' | 'dark';
+    toDark: boolean;
+  } | null>(null);
   const [scoreGuideOpen, setScoreGuideOpen] = useState(false);
+
+  const isDarkNow = palette.mode === 'dark';
+  const darkSwitchVisual =
+    pendingThemeFlip && pendingThemeFlip.fromMode === palette.mode
+      ? pendingThemeFlip.toDark
+      : isDarkNow;
+
+  const handleSmoothThemeToggle = useCallback(() => {
+    // Flip Switch thumb immediately at 120fps, then trigger concurrent theme update on next frame
+    const nextDark = !darkSwitchVisual;
+    setPendingThemeFlip({ fromMode: palette.mode, toDark: nextDark });
+    requestAnimationFrame(() => {
+      toggleThemeMode();
+    });
+  }, [darkSwitchVisual, palette.mode, toggleThemeMode]);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -328,6 +359,88 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
   const hiddenCalFinanceCount = useMemo(
     () => countHiddenInCalendarMode(state.calendarVisibility, 'finance'),
     [state.calendarVisibility]
+  );
+  const totalHiddenCalCount = hiddenCalHabitsCount + hiddenCalFinanceCount;
+
+  const searchResults = useMemo(
+    () => searchProfileEverything(deferredSearchQuery, state),
+    [deferredSearchQuery, state]
+  );
+
+  const handleRunSearchResult = useCallback(
+    (res: ProfileSearchResult) => {
+      Keyboard.dismiss();
+      setSearchQuery('');
+      const act = res.action;
+      switch (act.type) {
+        case 'toggleTheme':
+          handleSmoothThemeToggle();
+          break;
+        case 'openCurrency':
+          setCurrencyModalOpen(true);
+          break;
+        case 'openZincir':
+          setZincirHubOpen(true);
+          break;
+        case 'openChainReport':
+          setChainReportOpen(true);
+          break;
+        case 'openScoreGuide':
+          setScoreGuideOpen(true);
+          break;
+        case 'openCuzdan':
+          if (act.focus === 'groups') setPaymentGroupsExpanded(true);
+          if (act.focus === 'categories') setCategoriesExpanded(true);
+          setCuzdanHubOpen(true);
+          break;
+        case 'openWalletSummary':
+          setWalletSummaryOpen(true);
+          break;
+        case 'openCalendar':
+          setCalFilterMode(act.mode ?? 'habits');
+          break;
+        case 'openFaq':
+          setFaqFocusId(act.faqId ?? null);
+          setFaqModalOpen(true);
+          break;
+        case 'openUsageGuide':
+          setUsageGuideOpen(true);
+          break;
+        case 'openReminderModal':
+          setRemLabel('');
+          setRemTimeDigits('');
+          setReminderModalOpen(true);
+          break;
+        case 'testNotification':
+          handleSendTestNotif(act.target);
+          break;
+        case 'exportBackup':
+          handleExportBackup();
+          break;
+        case 'importBackup':
+          handleImportBackup();
+          break;
+        case 'editName':
+          handleStartEditName();
+          break;
+        case 'openDemoReset':
+          setFreshName(state.userName);
+          setResetModalOpen(true);
+          break;
+        case 'openWipeAll':
+          setWipeConfirmText('');
+          setWipeModalOpen(true);
+          break;
+      }
+    },
+    [
+      handleSmoothThemeToggle,
+      handleSendTestNotif,
+      handleExportBackup,
+      handleImportBackup,
+      handleStartEditName,
+      state.userName,
+    ]
   );
 
   const thisMonthNetBalance = useMemo(() => {
@@ -577,7 +690,100 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
         </View>
 
-        {/* Multiple Daily Reminders Card (first, directly above Zincir) */}
+        {/* Elastic / Fuzzy Profile Search Bar (searches settings, sub-screens, FAQ & live user data) */}
+        <View style={styles.searchWrap}>
+          <View
+            style={[
+              styles.searchBar,
+              cardShadow,
+              {
+                backgroundColor: palette.surface,
+                borderColor: searchQuery.trim() ? palette.blue : palette.border,
+              },
+            ]}
+          >
+            <Ionicons name="search" size={16} color={palette.muted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Ayar, rapor, kategori, SSS veya özellik ara..."
+              placeholderTextColor={palette.mutedLight}
+              returnKeyType="search"
+              style={[styles.searchInput, { color: palette.ink }]}
+            />
+            {searchQuery.length > 0 && (
+              <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+                <Ionicons name="close-circle" size={17} color={palette.mutedLight} />
+              </Pressable>
+            )}
+          </View>
+
+          {searchQuery.trim().length > 0 && (
+            <View
+              style={[
+                styles.searchResultsCard,
+                cardShadow,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}
+            >
+              {searchResults.length === 0 ? (
+                <Text style={[styles.searchEmptyText, { color: palette.muted }]}>
+                  &ldquo;{searchQuery.trim()}&rdquo; için eşleşen ayar veya özellik bulunamadı.
+                </Text>
+              ) : (
+                searchResults.map((res, idx) => (
+                  <Pressable
+                    key={res.id}
+                    onPress={() => handleRunSearchResult(res)}
+                    style={({ pressed }) => [
+                      styles.searchResultRow,
+                      idx > 0 && {
+                        borderTopWidth: 1,
+                        borderTopColor: separatorColor,
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.searchResultIcon,
+                        { backgroundColor: palette.blueSoft },
+                      ]}
+                    >
+                      <Ionicons name={res.icon} size={15} color={palette.blue} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.searchResultTitle, { color: palette.ink }]}
+                      >
+                        {res.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.searchResultSub, { color: palette.muted }]}
+                      >
+                        {res.subtitle}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.searchBadge,
+                        { backgroundColor: palette.surfaceSoft },
+                      ]}
+                    >
+                      <Text style={[styles.searchBadgeText, { color: palette.inkSecondary }]}>
+                        {res.badge}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* Multiple Daily Reminders Card (first, directly below search) */}
         <View
           style={[
             styles.card,
@@ -832,583 +1038,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           </View>
         </View>
 
-        {/* Zincir Card (Stats + Calendar Filter + Score Guide + Report at bottom) */}
-        <View
-          style={[
-            styles.card,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <View style={[styles.settingLeft, { marginBottom: 8 }]}>
-            <Ionicons name="link-outline" size={17} color={palette.blue} />
-            <Text style={[styles.cardTitle, { color: palette.ink, marginBottom: 0 }]}>
-              Zincir
-            </Text>
-          </View>
-
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: palette.ink }]}>İstikrar Oranı (30g)</Text>
-            <Text style={[styles.infoValue, { color: palette.emerald }]}>
-              %{stats.consistencyPct}
-            </Text>
-          </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
-            <Text style={[styles.infoLabel, { color: palette.ink }]}>Aylık Mola Hakkı</Text>
-            <Text style={[styles.infoValue, { color: '#0891B2' }]}>
-              {remainingFreezesThisMonth} / 2 kalan
-            </Text>
-          </View>
-
-          <Pressable
-            onPress={() => setCalFilterMode('habits')}
-            style={({ pressed }) => [
-              styles.infoRow,
-              { borderTopWidth: 1, borderTopColor: separatorColor },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={styles.settingLeft}>
-              <Ionicons name="eye-off-outline" size={17} color={palette.blue} />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                Takvimde Gösterilenler
-              </Text>
-            </View>
-            <View style={styles.currencyValueWrap}>
-              <Text
-                style={[
-                  styles.infoValue,
-                  {
-                    color:
-                      hiddenCalHabitsCount > 0 ? palette.amberText : palette.muted,
-                  },
-                ]}
-              >
-                {hiddenCalHabitsCount > 0 ? `${hiddenCalHabitsCount} gizli` : 'Tümü'}
-              </Text>
-              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
-            </View>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setScoreGuideOpen(true)}
-            style={({ pressed }) => [
-              styles.infoRow,
-              { borderTopWidth: 1, borderTopColor: separatorColor },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={styles.settingLeft}>
-              <Ionicons name="help-circle-outline" size={17} color={palette.blue} />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                Zincir Skoru Nasıl Hesaplanır?
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
-          </Pressable>
-
-          <View
-            style={[
-              styles.reportFooterWrap,
-              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
-            ]}
-          >
-            <Pressable
-              onPress={() => setChainReportOpen(true)}
-              style={({ pressed }) => [
-                styles.walletSummaryBtn,
-                {
-                  backgroundColor: palette.blueSoft,
-                  borderColor: palette.border,
-                },
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={[styles.walletSummaryIcon, { backgroundColor: palette.blue }]}>
-                <Ionicons name="stats-chart-outline" size={16} color="#FFFFFF" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                  Zincir Raporu & Analiz
-                </Text>
-                <Text style={[styles.walletSummarySub, { color: palette.muted }]}>
-                  35 günlük ritim haritası, alışkanlık oranı ve hedef arşivi
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={palette.blue} />
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Cüzdan (Finansal Özet + Birikim Hedefleri + Ödeme Grupları + Harcama Kategorileri) */}
-        <View
-          style={[
-            styles.card,
-            cardShadow,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <View style={[styles.settingLeft, { marginBottom: 8 }]}>
-            <Ionicons name="wallet-outline" size={17} color={palette.blue} />
-            <Text style={[styles.cardTitle, { color: palette.ink, marginBottom: 0 }]}>
-              Cüzdan
-            </Text>
-          </View>
-
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: palette.ink }]}>Bu Ay Net Kalan</Text>
-            <Text
-              style={[
-                styles.infoValue,
-                { color: thisMonthNetBalance < 0 ? palette.rose : palette.blue },
-              ]}
-            >
-              {formatCurrency(thisMonthNetBalance, state.currency)}
-            </Text>
-          </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
-            <Text style={[styles.infoLabel, { color: palette.ink }]}>
-              Sabit Aylık Giderler ({state.recurringPayments.filter((r) => !isRecurringIncome(r)).length})
-            </Text>
-            <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
-              {formatCurrency(recurringExpenseMonthly, state.currency)}
-            </Text>
-          </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
-            <Text style={[styles.infoLabel, { color: palette.ink }]}>Toplam Birikim</Text>
-            <Text style={[styles.infoValue, { color: palette.emerald }]}>
-              {formatCurrency(savingsSummary.totalSaved, state.currency)}
-            </Text>
-          </View>
-          <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
-            <Text style={[styles.infoLabel, { color: palette.ink }]}>Aktif Birikim Hedefi</Text>
-            <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
-              {savingsSummary.active} aktif
-              {savingsSummary.completed > 0 ? ` · ${savingsSummary.completed} tamam` : ''}
-            </Text>
-          </View>
-
-          <Pressable
-            onPress={() => setCalFilterMode('finance')}
-            style={({ pressed }) => [
-              styles.infoRow,
-              { borderTopWidth: 1, borderTopColor: separatorColor },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={styles.settingLeft}>
-              <Ionicons name="eye-off-outline" size={17} color={palette.blue} />
-              <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                Takvimde Gösterilenler
-              </Text>
-            </View>
-            <View style={styles.currencyValueWrap}>
-              <Text
-                style={[
-                  styles.infoValue,
-                  {
-                    color:
-                      hiddenCalFinanceCount > 0 ? palette.amberText : palette.muted,
-                  },
-                ]}
-              >
-                {hiddenCalFinanceCount > 0 ? `${hiddenCalFinanceCount} gizli` : 'Tümü'}
-              </Text>
-              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
-            </View>
-          </Pressable>
-
-          {/* All Savings Goals (Active + Completed, slim & jar-free) */}
-          <View
-            style={[
-              styles.groupsSection,
-              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
-            ]}
-          >
-            <SavingsGoalsCard
-              goals={state.savingsGoals ?? []}
-              currencySymbol={activeCurrency.symbol}
-              lastAddedId={lastAddedId}
-              palette={palette}
-              cardShadow={cardShadow}
-              fmtMoney={fmtMoney}
-              showCompleted
-              embedded
-              onAdd={addSavingsGoal}
-              onDeposit={depositSavingsGoal}
-              onUpdate={updateSavingsGoal}
-              onDelete={deleteSavingsGoal}
-            />
-          </View>
-
-          {/* Manageable Parent Payment Groups (collapsed + fadeout by default, input hidden until Düzenle) */}
-          <View
-            style={[
-              styles.groupsSection,
-              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
-            ]}
-          >
-            <View style={styles.catHeaderRow}>
-              <View style={styles.settingLeft}>
-                <Ionicons name="layers-outline" size={16} color={palette.blue} />
-                <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                  Üst Ödeme Grupları ({state.paymentGroups.length})
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => setPaymentGroupsExpanded((v) => !v)}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.catExpandBtn,
-                  {
-                    backgroundColor: palette.blueSoft,
-                    borderColor: palette.borderSoft,
-                  },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={[styles.catExpandText, { color: palette.blue }]}>
-                  {paymentGroupsExpanded ? 'Daralt' : 'Düzenle'}
-                </Text>
-                <Ionicons
-                  name={paymentGroupsExpanded ? 'chevron-up' : 'chevron-down'}
-                  size={13}
-                  color={palette.blue}
-                />
-              </Pressable>
-            </View>
-
-            {state.paymentGroups.length > 0 && (
-              <View style={!paymentGroupsExpanded && styles.catCollapsedWrap}>
-                <View style={styles.groupsWrap}>
-                  {state.paymentGroups.map((group) => (
-                    <View
-                      key={group}
-                      style={[
-                        styles.groupChip,
-                        {
-                          backgroundColor: palette.blueSoft,
-                          borderColor: palette.border,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.groupChipText, { color: palette.blue }]}>
-                        {group}
-                      </Text>
-                      {paymentGroupsExpanded && (
-                        <Pressable
-                          onPress={() => deletePaymentGroup(group)}
-                          hitSlop={6}
-                          accessibilityLabel={`${group} grubunu sil`}
-                        >
-                          <Ionicons name="close" size={13} color={palette.blue} />
-                        </Pressable>
-                      )}
-                    </View>
-                  ))}
-                </View>
-
-                {!paymentGroupsExpanded && state.paymentGroups.length > 4 && (
-                  <Pressable
-                    onPress={() => setPaymentGroupsExpanded(true)}
-                    style={styles.catFadeOverlay}
-                  >
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={catFadeColors}
-                      locations={[0, 0.55, 1]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 0, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
-                  </Pressable>
-                )}
-              </View>
-            )}
-
-            {paymentGroupsExpanded && (
-              <>
-                <Text style={[styles.groupsHint, { color: palette.muted }]}>
-                  Düzenli işlem eklerken seçebileceğin platform grupları (YouTube, Apple vb.)
-                </Text>
-                <View style={styles.addGroupRow}>
-                  <TextInput
-                    value={newGroupName}
-                    onChangeText={setNewGroupName}
-                    onFocus={scheduleFocusScroll}
-                    placeholder="Örn: YouTube, Netflix, Apple..."
-                    placeholderTextColor={palette.mutedLight}
-                    returnKeyType="done"
-                    onSubmitEditing={handleAddGroup}
-                    style={[
-                      styles.addGroupInput,
-                      {
-                        backgroundColor: palette.surfaceTint,
-                        borderColor: palette.border,
-                        color: palette.ink,
-                      },
-                    ]}
-                  />
-                  <Pressable
-                    onPress={handleAddGroup}
-                    style={({ pressed }) => [
-                      styles.addGroupBtn,
-                      {
-                        backgroundColor: palette.blue,
-                        opacity: newGroupName.trim() ? 1 : 0.45,
-                      },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons name="add" size={16} color="#FFFFFF" />
-                    <Text style={styles.addGroupBtnText}>Ekle</Text>
-                  </Pressable>
-                </View>
-              </>
-            )}
-          </View>
-
-          {/* Editable Expense Categories Section (max 2 rows + fadeout when collapsed) */}
-          <View
-            style={[
-              styles.groupsSection,
-              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
-            ]}
-          >
-            <View style={styles.catHeaderRow}>
-              <View style={styles.settingLeft}>
-                <Ionicons name="pricetags-outline" size={16} color={palette.blue} />
-                <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                  Harcama Kategorileri ({expenseCategories.length})
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => setCategoriesExpanded((v) => !v)}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.catExpandBtn,
-                  {
-                    backgroundColor: palette.blueSoft,
-                    borderColor: palette.borderSoft,
-                  },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={[styles.catExpandText, { color: palette.blue }]}>
-                  {categoriesExpanded ? 'Daralt' : 'Düzenle'}
-                </Text>
-                <Ionicons
-                  name={categoriesExpanded ? 'chevron-up' : 'chevron-down'}
-                  size={13}
-                  color={palette.blue}
-                />
-              </Pressable>
-            </View>
-
-            <View style={!categoriesExpanded && styles.catCollapsedWrap}>
-              <View style={styles.groupsWrap}>
-                {expenseCategories.map((cat) => {
-                  const isEditing = editingCatId === cat.id;
-                  return (
-                    <View
-                      key={cat.id}
-                      style={[
-                        styles.groupChip,
-                        {
-                          backgroundColor: isEditing ? palette.blue : palette.surfaceTint,
-                          borderColor: isEditing ? palette.blue : palette.border,
-                        },
-                      ]}
-                    >
-                      <Pressable
-                        onPress={() => {
-                          if (!categoriesExpanded) {
-                            setCategoriesExpanded(true);
-                            handleStartEditCategory(cat);
-                            return;
-                          }
-                          if (isEditing) {
-                            setEditingCatId(null);
-                            setCatLabelInput('');
-                          } else {
-                            handleStartEditCategory(cat);
-                          }
-                        }}
-                        style={styles.catChipTap}
-                      >
-                        <Ionicons
-                          name={cat.icon}
-                          size={13}
-                          color={isEditing ? '#FFFFFF' : palette.blue}
-                        />
-                        <Text
-                          style={[
-                            styles.groupChipText,
-                            { color: isEditing ? '#FFFFFF' : palette.ink },
-                          ]}
-                        >
-                          {cat.label}
-                        </Text>
-                      </Pressable>
-                      {categoriesExpanded && expenseCategories.length > 1 && (
-                        <Pressable
-                          onPress={() => {
-                            if (editingCatId === cat.id) {
-                              setEditingCatId(null);
-                              setCatLabelInput('');
-                            }
-                            deleteExpenseCategory(cat.id);
-                          }}
-                          hitSlop={6}
-                          accessibilityLabel={`${cat.label} kategorisini sil`}
-                        >
-                          <Ionicons
-                            name="close"
-                            size={13}
-                            color={isEditing ? '#FFFFFF' : palette.muted}
-                          />
-                        </Pressable>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-
-              {!categoriesExpanded && (
-                <Pressable
-                  onPress={() => setCategoriesExpanded(true)}
-                  style={styles.catFadeOverlay}
-                >
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={catFadeColors}
-                    locations={[0, 0.55, 1]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 0, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-                </Pressable>
-              )}
-            </View>
-
-            {categoriesExpanded && (
-              <>
-                <Text style={[styles.groupsHint, { color: palette.muted }]}>
-                  Düzenlemek için kategoriye dokun, ikon seçip yeni kategori ekle.
-                </Text>
-
-                <ScrollView
-                  horizontal
-                  nestedScrollEnabled
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.iconPickerRow}
-                >
-                  {CATEGORY_ICON_CHOICES.map((iconName) => {
-                    const selected = catIconInput === iconName;
-                    return (
-                      <Pressable
-                        key={iconName}
-                        onPress={() => setCatIconInput(iconName)}
-                        style={[
-                          styles.iconPickBtn,
-                          {
-                            backgroundColor: selected ? palette.blue : palette.surfaceSoft,
-                            borderColor: selected ? palette.blue : palette.borderSoft,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={iconName}
-                          size={15}
-                          color={selected ? '#FFFFFF' : palette.inkSecondary}
-                        />
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-
-                <View style={styles.addGroupRow}>
-                  <TextInput
-                    value={catLabelInput}
-                    onChangeText={setCatLabelInput}
-                    onFocus={scheduleFocusScroll}
-                    placeholder={
-                      editingCatId
-                        ? 'Kategori adını güncelle...'
-                        : 'Örn: Spor, Eğitim, Evcil...'
-                    }
-                    placeholderTextColor={palette.mutedLight}
-                    returnKeyType="done"
-                    onSubmitEditing={handleSaveCategory}
-                    style={[
-                      styles.addGroupInput,
-                      {
-                        backgroundColor: palette.surfaceTint,
-                        borderColor: editingCatId ? palette.blue : palette.border,
-                        color: palette.ink,
-                      },
-                    ]}
-                  />
-                  <Pressable
-                    onPress={handleSaveCategory}
-                    style={({ pressed }) => [
-                      styles.addGroupBtn,
-                      {
-                        backgroundColor: palette.blue,
-                        opacity: catLabelInput.trim() ? 1 : 0.45,
-                      },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons
-                      name={editingCatId ? 'checkmark' : 'add'}
-                      size={16}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.addGroupBtnText}>
-                      {editingCatId ? 'Kaydet' : 'Ekle'}
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
-            )}
-          </View>
-
-          {/* Detailed Wallet Summary & Pie Chart Entry — cleanly placed at bottom of Cüzdan */}
-          <View
-            style={[
-              styles.reportFooterWrap,
-              { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
-            ]}
-          >
-            <Pressable
-              onPress={() => setWalletSummaryOpen(true)}
-              style={({ pressed }) => [
-                styles.walletSummaryBtn,
-                {
-                  backgroundColor: palette.blueSoft,
-                  borderColor: palette.border,
-                },
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={[styles.walletSummaryIcon, { backgroundColor: palette.blue }]}>
-                <Ionicons name="pie-chart-outline" size={16} color="#FFFFFF" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.infoLabel, { color: palette.ink }]}>
-                  Cüzdan Özeti & Grafik
-                </Text>
-                <Text style={[styles.walletSummarySub, { color: palette.muted }]}>
-                  Pasta grafik, kategori dağılımı ve tüm hareketler
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={palette.blue} />
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Appearance & App Settings */}
+        {/* Appearance & App Settings — Clean Hub with Zincir / Cüzdan / Takvim / SSS sub-screens */}
         <View
           style={[
             styles.card,
@@ -1421,15 +1051,15 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           <View style={styles.infoRow}>
             <View style={styles.settingLeft}>
               <Ionicons
-                name={palette.mode === 'dark' ? 'moon' : 'sunny'}
+                name={darkSwitchVisual ? 'moon' : 'sunny'}
                 size={16}
                 color={palette.blue}
               />
               <Text style={[styles.infoLabel, { color: palette.ink }]}>Koyu Tema</Text>
             </View>
             <Switch
-              value={palette.mode === 'dark'}
-              onValueChange={toggleThemeMode}
+              value={darkSwitchVisual}
+              onValueChange={handleSmoothThemeToggle}
               trackColor={{ false: palette.border, true: palette.blue }}
               thumbColor="#FFFFFF"
             />
@@ -1457,11 +1087,105 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             </View>
           </Pressable>
 
+          {/* Zincir Hub Row */}
+          <Pressable
+            onPress={() => setZincirHubOpen(true)}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="link-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>Zincir</Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <Text style={[styles.infoValue, { color: palette.muted }]}>
+                %{stats.consistencyPct} · {remainingFreezesThisMonth}/2 mola
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
+          </Pressable>
+
+          {/* Cüzdan Hub Row */}
+          <Pressable
+            onPress={() => setCuzdanHubOpen(true)}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="wallet-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>Cüzdan</Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <Text
+                style={[
+                  styles.infoValue,
+                  { color: thisMonthNetBalance < 0 ? palette.rose : palette.muted },
+                ]}
+              >
+                {formatCurrency(thisMonthNetBalance, state.currency)}
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
+          </Pressable>
+
+          {/* Takvim Settings Row */}
+          <Pressable
+            onPress={() => setCalFilterMode('habits')}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="calendar-outline" size={17} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>Takvim</Text>
+            </View>
+            <View style={styles.currencyValueWrap}>
+              <Text
+                style={[
+                  styles.infoValue,
+                  { color: totalHiddenCalCount > 0 ? palette.amberText : palette.muted },
+                ]}
+              >
+                {totalHiddenCalCount > 0 ? `${totalHiddenCalCount} gizli` : 'Tümü görünür'}
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+            </View>
+          </Pressable>
+
+          {/* FAQ (SSS) Row */}
+          <Pressable
+            onPress={() => {
+              setFaqFocusId(null);
+              setFaqModalOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { borderTopWidth: 1, borderTopColor: separatorColor },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="chatbubble-ellipses-outline" size={16} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Sıkça Sorulan Sorular (SSS)
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+          </Pressable>
+
           {/* Usage Guide Row */}
           <Pressable
             onPress={() => setUsageGuideOpen(true)}
             style={({ pressed }) => [
-              styles.guideRow,
+              styles.infoRow,
               { borderTopWidth: 1, borderTopColor: separatorColor },
               pressed && styles.pressed,
             ]}
@@ -1472,7 +1196,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
                 Kullanım Rehberi
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
           </Pressable>
         </View>
 
@@ -1909,6 +1633,546 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
           <Text style={styles.submitText}>Evet, Bütün Verileri Sil</Text>
         </Pressable>
       </SoftSheetModal>
+      {/* Dedicated Zincir Hub Modal */}
+      <SoftSheetModal
+        visible={zincirHubOpen}
+        onClose={() => setZincirHubOpen(false)}
+        deferHeavyContent
+      >
+        <View style={styles.modalHeader}>
+          <View style={styles.settingLeft}>
+            <Ionicons name="link-outline" size={18} color={palette.blue} />
+            <Text style={[styles.modalTitle, { color: palette.ink }]}>Zincir</Text>
+          </View>
+          <Pressable
+            onPress={() => setZincirHubOpen(false)}
+            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        <View style={styles.infoRow}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>İstikrar Oranı (30g)</Text>
+          <Text style={[styles.infoValue, { color: palette.emerald }]}>
+            %{stats.consistencyPct}
+          </Text>
+        </View>
+        <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>Aktif / En Uzun Seri</Text>
+          <Text style={[styles.infoValue, { color: palette.blue }]}>
+            {stats.streak}g · En iyi {stats.bestStreak}g
+          </Text>
+        </View>
+        <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>Aylık Mola Hakkı</Text>
+          <Text style={[styles.infoValue, { color: '#0891B2' }]}>
+            {remainingFreezesThisMonth} / 2 kalan
+          </Text>
+        </View>
+
+        <Pressable
+          onPress={() => {
+            setZincirHubOpen(false);
+            setCalFilterMode('habits');
+          }}
+          style={({ pressed }) => [
+            styles.infoRow,
+            { borderTopWidth: 1, borderTopColor: separatorColor },
+            pressed && styles.pressed,
+          ]}
+        >
+          <View style={styles.settingLeft}>
+            <Ionicons name="eye-off-outline" size={16} color={palette.blue} />
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>
+              Takvimde Gösterilen Zincirler
+            </Text>
+          </View>
+          <View style={styles.currencyValueWrap}>
+            <Text
+              style={[
+                styles.infoValue,
+                { color: hiddenCalHabitsCount > 0 ? palette.amberText : palette.muted },
+              ]}
+            >
+              {hiddenCalHabitsCount > 0 ? `${hiddenCalHabitsCount} gizli` : 'Tümü'}
+            </Text>
+            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+          </View>
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setZincirHubOpen(false);
+            setScoreGuideOpen(true);
+          }}
+          style={({ pressed }) => [
+            styles.infoRow,
+            { borderTopWidth: 1, borderTopColor: separatorColor },
+            pressed && styles.pressed,
+          ]}
+        >
+          <View style={styles.settingLeft}>
+            <Ionicons name="help-circle-outline" size={16} color={palette.blue} />
+            <Text style={[styles.infoLabel, { color: palette.ink }]}>
+              Zincir Skoru Nasıl Hesaplanır?
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={15} color={palette.muted} />
+        </Pressable>
+
+        <View
+          style={[
+            styles.reportFooterWrap,
+            { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
+          ]}
+        >
+          <Pressable
+            onPress={() => {
+              setZincirHubOpen(false);
+              setChainReportOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.walletSummaryBtn,
+              { backgroundColor: palette.blueSoft, borderColor: palette.border },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={[styles.walletSummaryIcon, { backgroundColor: palette.blue }]}>
+              <Ionicons name="stats-chart-outline" size={16} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Zincir Raporu & Analiz
+              </Text>
+              <Text style={[styles.walletSummarySub, { color: palette.muted }]}>
+                35 günlük ritim haritası, alışkanlık oranı ve hedef arşivi
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
+        </View>
+      </SoftSheetModal>
+
+      {/* Dedicated Cüzdan Hub Modal */}
+      <SoftSheetModal
+        visible={cuzdanHubOpen}
+        onClose={() => setCuzdanHubOpen(false)}
+        deferHeavyContent
+      >
+        <View style={styles.modalHeader}>
+          <View style={styles.settingLeft}>
+            <Ionicons name="wallet-outline" size={18} color={palette.blue} />
+            <Text style={[styles.modalTitle, { color: palette.ink }]}>Cüzdan</Text>
+          </View>
+          <Pressable
+            onPress={() => setCuzdanHubOpen(false)}
+            style={[styles.closeBtn, { backgroundColor: palette.surfaceSoft }]}
+          >
+            <Ionicons name="close" size={18} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        <View style={styles.infoRow}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>Bu Ay Net Kalan</Text>
+          <Text
+            style={[
+              styles.infoValue,
+              { color: thisMonthNetBalance < 0 ? palette.rose : palette.blue },
+            ]}
+          >
+            {formatCurrency(thisMonthNetBalance, state.currency)}
+          </Text>
+        </View>
+        <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>
+            Sabit Aylık Giderler ({state.recurringPayments.filter((r) => !isRecurringIncome(r)).length})
+          </Text>
+          <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
+            {formatCurrency(recurringExpenseMonthly, state.currency)}
+          </Text>
+        </View>
+        <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>Toplam Birikim</Text>
+          <Text style={[styles.infoValue, { color: palette.emerald }]}>
+            {formatCurrency(savingsSummary.totalSaved, state.currency)}
+          </Text>
+        </View>
+        <View style={[styles.infoRow, { borderTopWidth: 1, borderTopColor: separatorColor }]}>
+          <Text style={[styles.infoLabel, { color: palette.ink }]}>Aktif Birikim Hedefi</Text>
+          <Text style={[styles.infoValue, { color: palette.inkSecondary }]}>
+            {savingsSummary.active} aktif
+            {savingsSummary.completed > 0 ? ` · ${savingsSummary.completed} tamam` : ''}
+          </Text>
+        </View>
+
+        <View
+          style={[
+            styles.groupsSection,
+            { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
+          ]}
+        >
+          <SavingsGoalsCard
+            goals={state.savingsGoals ?? []}
+            currencySymbol={activeCurrency.symbol}
+            lastAddedId={lastAddedId}
+            palette={palette}
+            cardShadow={cardShadow}
+            fmtMoney={fmtMoney}
+            showCompleted
+            embedded
+            onAdd={addSavingsGoal}
+            onDeposit={depositSavingsGoal}
+            onUpdate={updateSavingsGoal}
+            onDelete={deleteSavingsGoal}
+          />
+        </View>
+
+        <View
+          style={[
+            styles.groupsSection,
+            { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
+          ]}
+        >
+          <View style={styles.catHeaderRow}>
+            <View style={styles.settingLeft}>
+              <Ionicons name="layers-outline" size={16} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Üst Ödeme Grupları ({state.paymentGroups.length})
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setPaymentGroupsExpanded((v) => !v)}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.catExpandBtn,
+                { backgroundColor: palette.blueSoft, borderColor: palette.borderSoft },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[styles.catExpandText, { color: palette.blue }]}>
+                {paymentGroupsExpanded ? 'Daralt' : 'Düzenle'}
+              </Text>
+              <Ionicons
+                name={paymentGroupsExpanded ? 'chevron-up' : 'chevron-down'}
+                size={13}
+                color={palette.blue}
+              />
+            </Pressable>
+          </View>
+
+          {state.paymentGroups.length > 0 && (
+            <View style={!paymentGroupsExpanded && styles.catCollapsedWrap}>
+              <View style={styles.groupsWrap}>
+                {state.paymentGroups.map((group) => (
+                  <View
+                    key={group}
+                    style={[
+                      styles.groupChip,
+                      { backgroundColor: palette.blueSoft, borderColor: palette.border },
+                    ]}
+                  >
+                    <Text style={[styles.groupChipText, { color: palette.blue }]}>
+                      {group}
+                    </Text>
+                    {paymentGroupsExpanded && (
+                      <Pressable
+                        onPress={() => deletePaymentGroup(group)}
+                        hitSlop={6}
+                        accessibilityLabel={`${group} grubunu sil`}
+                      >
+                        <Ionicons name="close" size={13} color={palette.blue} />
+                      </Pressable>
+                    )}
+                  </View>
+                ))}
+              </View>
+              {!paymentGroupsExpanded && state.paymentGroups.length > 4 && (
+                <Pressable
+                  onPress={() => setPaymentGroupsExpanded(true)}
+                  style={styles.catFadeOverlay}
+                >
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={catFadeColors}
+                    locations={[0, 0.55, 1]}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Pressable>
+              )}
+            </View>
+          )}
+
+          {paymentGroupsExpanded && (
+            <>
+              <Text style={[styles.groupsHint, { color: palette.muted }]}>
+                Düzenli işlem eklerken seçebileceğin platform grupları (YouTube, Apple vb.)
+              </Text>
+              <View style={styles.addGroupRow}>
+                <TextInput
+                  value={newGroupName}
+                  onChangeText={setNewGroupName}
+                  placeholder="Örn: YouTube, Netflix, Apple..."
+                  placeholderTextColor={palette.mutedLight}
+                  returnKeyType="done"
+                  onSubmitEditing={handleAddGroup}
+                  style={[
+                    styles.addGroupInput,
+                    {
+                      backgroundColor: palette.surfaceTint,
+                      borderColor: palette.border,
+                      color: palette.ink,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={handleAddGroup}
+                  style={({ pressed }) => [
+                    styles.addGroupBtn,
+                    {
+                      backgroundColor: palette.blue,
+                      opacity: newGroupName.trim() ? 1 : 0.45,
+                    },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons name="add" size={16} color="#FFFFFF" />
+                  <Text style={styles.addGroupBtnText}>Ekle</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+        </View>
+
+        <View
+          style={[
+            styles.groupsSection,
+            { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
+          ]}
+        >
+          <View style={styles.catHeaderRow}>
+            <View style={styles.settingLeft}>
+              <Ionicons name="pricetags-outline" size={16} color={palette.blue} />
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Harcama Kategorileri ({expenseCategories.length})
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setCategoriesExpanded((v) => !v)}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.catExpandBtn,
+                { backgroundColor: palette.blueSoft, borderColor: palette.borderSoft },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[styles.catExpandText, { color: palette.blue }]}>
+                {categoriesExpanded ? 'Daralt' : 'Düzenle'}
+              </Text>
+              <Ionicons
+                name={categoriesExpanded ? 'chevron-up' : 'chevron-down'}
+                size={13}
+                color={palette.blue}
+              />
+            </Pressable>
+          </View>
+
+          <View style={!categoriesExpanded && styles.catCollapsedWrap}>
+            <View style={styles.groupsWrap}>
+              {expenseCategories.map((cat) => {
+                const isEditing = editingCatId === cat.id;
+                return (
+                  <View
+                    key={cat.id}
+                    style={[
+                      styles.groupChip,
+                      {
+                        backgroundColor: isEditing ? palette.blue : palette.surfaceTint,
+                        borderColor: isEditing ? palette.blue : palette.border,
+                      },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() => {
+                        if (!categoriesExpanded) {
+                          setCategoriesExpanded(true);
+                          handleStartEditCategory(cat);
+                          return;
+                        }
+                        if (isEditing) {
+                          setEditingCatId(null);
+                          setCatLabelInput('');
+                        } else {
+                          handleStartEditCategory(cat);
+                        }
+                      }}
+                      style={styles.catChipTap}
+                    >
+                      <Ionicons
+                        name={cat.icon}
+                        size={13}
+                        color={isEditing ? '#FFFFFF' : palette.blue}
+                      />
+                      <Text
+                        style={[
+                          styles.groupChipText,
+                          { color: isEditing ? '#FFFFFF' : palette.ink },
+                        ]}
+                      >
+                        {cat.label}
+                      </Text>
+                    </Pressable>
+                    {categoriesExpanded && expenseCategories.length > 1 && (
+                      <Pressable
+                        onPress={() => {
+                          if (editingCatId === cat.id) {
+                            setEditingCatId(null);
+                            setCatLabelInput('');
+                          }
+                          deleteExpenseCategory(cat.id);
+                        }}
+                        hitSlop={6}
+                        accessibilityLabel={`${cat.label} kategorisini sil`}
+                      >
+                        <Ionicons
+                          name="close"
+                          size={13}
+                          color={isEditing ? '#FFFFFF' : palette.muted}
+                        />
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+            {!categoriesExpanded && (
+              <Pressable
+                onPress={() => setCategoriesExpanded(true)}
+                style={styles.catFadeOverlay}
+              >
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={catFadeColors}
+                  locations={[0, 0.55, 1]}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Pressable>
+            )}
+          </View>
+
+          {categoriesExpanded && (
+            <>
+              <Text style={[styles.groupsHint, { color: palette.muted }]}>
+                Düzenlemek için kategoriye dokun, ikon seçip yeni kategori ekle.
+              </Text>
+              <ScrollView
+                horizontal
+                nestedScrollEnabled
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.iconPickerRow}
+              >
+                {CATEGORY_ICON_CHOICES.map((iconName) => {
+                  const selected = catIconInput === iconName;
+                  return (
+                    <Pressable
+                      key={iconName}
+                      onPress={() => setCatIconInput(iconName)}
+                      style={[
+                        styles.iconPickBtn,
+                        {
+                          backgroundColor: selected ? palette.blue : palette.surfaceSoft,
+                          borderColor: selected ? palette.blue : palette.borderSoft,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={iconName}
+                        size={15}
+                        color={selected ? '#FFFFFF' : palette.inkSecondary}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              <View style={styles.addGroupRow}>
+                <TextInput
+                  value={catLabelInput}
+                  onChangeText={setCatLabelInput}
+                  placeholder={
+                    editingCatId
+                      ? 'Kategori adını güncelle...'
+                      : 'Örn: Spor, Eğitim, Evcil...'
+                  }
+                  placeholderTextColor={palette.mutedLight}
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveCategory}
+                  style={[
+                    styles.addGroupInput,
+                    {
+                      backgroundColor: palette.surfaceTint,
+                      borderColor: editingCatId ? palette.blue : palette.border,
+                      color: palette.ink,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={handleSaveCategory}
+                  style={({ pressed }) => [
+                    styles.addGroupBtn,
+                    {
+                      backgroundColor: palette.blue,
+                      opacity: catLabelInput.trim() ? 1 : 0.45,
+                    },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name={editingCatId ? 'checkmark' : 'add'}
+                    size={16}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.addGroupBtnText}>
+                    {editingCatId ? 'Kaydet' : 'Ekle'}
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+        </View>
+
+        <View
+          style={[
+            styles.reportFooterWrap,
+            { borderTopWidth: 1.2, borderTopColor: sectionSeparatorColor },
+          ]}
+        >
+          <Pressable
+            onPress={() => {
+              setCuzdanHubOpen(false);
+              setWalletSummaryOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.walletSummaryBtn,
+              { backgroundColor: palette.blueSoft, borderColor: palette.border },
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={[styles.walletSummaryIcon, { backgroundColor: palette.blue }]}>
+              <Ionicons name="pie-chart-outline" size={16} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.infoLabel, { color: palette.ink }]}>
+                Cüzdan Özeti & Grafik
+              </Text>
+              <Text style={[styles.walletSummarySub, { color: palette.muted }]}>
+                Pasta grafik, kategori dağılımı ve tüm hareketler
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
+        </View>
+      </SoftSheetModal>
+
       <ChainReportModal
         visible={chainReportOpen}
         onClose={() => setChainReportOpen(false)}
@@ -1922,7 +2186,14 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       <CalendarVisibilityModal
         visible={calFilterMode !== null}
         mode={calFilterMode ?? 'habits'}
+        showModeTabs
         onClose={() => setCalFilterMode(null)}
+      />
+
+      <FaqModal
+        visible={faqModalOpen}
+        initialOpenId={faqFocusId}
+        onClose={() => setFaqModalOpen(false)}
       />
 
       {/* Chain Score Calculation Guide Modal */}
@@ -2112,7 +2383,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
 });
 
 export default function ProfileScreen() {
-  const store = useFocusedStore();
+  const store = useFocusedStore(3);
   return <ProfileScreenContent store={store} />;
 }
 
@@ -2876,5 +3147,66 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: FONTS.bodyRegular,
     marginTop: 2,
+  },
+  searchWrap: {
+    gap: 8,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    fontFamily: FONTS.bodyMedium,
+    paddingVertical: 0,
+  },
+  searchResultsCard: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  searchEmptyText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bodyRegular,
+    textAlign: 'center',
+    paddingVertical: 14,
+  },
+  searchResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+  },
+  searchResultIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchResultTitle: {
+    fontSize: 13.5,
+    fontFamily: FONTS.bodyBold,
+  },
+  searchResultSub: {
+    fontSize: 11,
+    fontFamily: FONTS.bodyRegular,
+    marginTop: 1,
+  },
+  searchBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  searchBadgeText: {
+    fontSize: 10.5,
+    fontFamily: FONTS.bodyMedium,
   },
 });
