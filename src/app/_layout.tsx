@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Image, Platform, StyleSheet, View } from 'react-native';
 import { DMSans_400Regular } from '@expo-google-fonts/dm-sans/400Regular';
 import { DMSans_500Medium } from '@expo-google-fonts/dm-sans/500Medium';
 import { DMSans_600SemiBold } from '@expo-google-fonts/dm-sans/600SemiBold';
@@ -39,10 +39,11 @@ const AnimatedSplashOverlay = React.memo(function AnimatedSplashOverlay({
   const [overlayOpacity] = useState(() => new Animated.Value(1));
   const startedRef = useRef(false);
 
-  const handleLayout = useCallback(() => {
+  const runSplashAnim = useCallback(() => {
     if (startedRef.current) return;
     startedRef.current = true;
     SplashScreen.hideAsync().catch(() => {});
+    const useNative = Platform.OS !== 'web';
 
     Animated.sequence([
       Animated.delay(80),
@@ -50,14 +51,14 @@ const AnimatedSplashOverlay = React.memo(function AnimatedSplashOverlay({
         toValue: 0.93,
         duration: 100,
         easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
       Animated.parallel([
         Animated.timing(iconScale, {
           toValue: 2.85,
           duration: 430,
           easing: ZOOM_EASE,
-          useNativeDriver: true,
+          useNativeDriver: useNative,
         }),
         Animated.sequence([
           Animated.delay(70),
@@ -65,19 +66,26 @@ const AnimatedSplashOverlay = React.memo(function AnimatedSplashOverlay({
             toValue: 0,
             duration: 360,
             easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
+            useNativeDriver: useNative,
           }),
         ]),
       ]),
-    ]).start(({ finished }) => {
-      if (finished) onDone();
+    ]).start(() => {
+      onDone();
     });
   }, [iconScale, overlayOpacity, onDone]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      const t = setTimeout(runSplashAnim, 40);
+      return () => clearTimeout(t);
+    }
+  }, [runSplashAnim]);
 
   return (
     <Animated.View
       pointerEvents="none"
-      onLayout={handleLayout}
+      onLayout={runSplashAnim}
       style={[
         styles.splashOverlay,
         {

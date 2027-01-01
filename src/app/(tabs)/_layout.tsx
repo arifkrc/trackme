@@ -5,17 +5,10 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import PagerView, {
-  type PagerViewOnPageScrollEventData,
-  type PagerViewOnPageSelectedEvent,
-  type PagerViewProps,
-} from 'react-native-pager-view';
 import Reanimated, {
   Easing as ReanimatedEasing,
   runOnJS,
   useAnimatedStyle,
-  useEvent,
-  useHandler,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
@@ -30,48 +23,22 @@ import { AddHabitModal } from '@/components/AddHabitModal';
 import { AddRecurringModal } from '@/components/AddRecurringModal';
 import { LiquidGlassDock } from '@/components/LiquidGlassDock';
 import { useHasActiveOverlay } from '@/components/PortalHost';
+import { TabPager, type TabPagerHandle } from '@/components/TabPager';
 import { ActiveTabProvider } from '@/hooks/useFocusedStore';
-import { TabIsolationProvider, useAppActions, useModalStore, useTheme } from '@/store/AppContext';
+import { useAppActions, useModalStore, useTheme } from '@/store/AppContext';
 import { FONTS } from '@/theme/typography';
 import { getTodayDate } from '@/utils/dates';
-import { registerTabPager, setTabPagerModalBlocked } from '@/utils/pagerLock';
 
 import CalendarScreen from './calendar';
 import FinanceScreen from './finance';
 import ZincirScreen from './index';
 import ProfileScreen from './profile';
 
-const AnimatedPagerView = Reanimated.createAnimatedComponent(PagerView);
-
 // Memoized screen pages so changing activeIndex never re-renders any tab screen
 const MemoZincirPage = React.memo(ZincirScreen);
 const MemoFinancePage = React.memo(FinanceScreen);
 const MemoCalendarPage = React.memo(CalendarScreen);
 const MemoProfilePage = React.memo(ProfileScreen);
-
-type PageScrollHandlerMap = {
-  onPageScroll: (e: PagerViewOnPageScrollEventData) => void;
-};
-
-function usePagerScrollHandler(
-  handlers: PageScrollHandlerMap,
-  dependencies?: unknown[]
-): PagerViewProps['onPageScroll'] {
-  const { doDependenciesDiffer } = useHandler(handlers, dependencies);
-  const subscribeForEvents = ['onPageScroll'];
-
-  return useEvent<PagerViewOnPageScrollEventData>(
-    (event) => {
-      'worklet';
-      const { onPageScroll } = handlers;
-      if (onPageScroll && event.eventName.endsWith('PageScroll')) {
-        onPageScroll(event);
-      }
-    },
-    subscribeForEvents,
-    doDependenciesDiffer
-  ) as unknown as PagerViewProps['onPageScroll'];
-}
 
 /**
  * Isolated overlay subscribing ONLY to ModalContext, ThemeContext, and stable AppActions.
@@ -335,61 +302,39 @@ export default function TabLayout() {
   const { activeModal, setActiveModal } = useModalStore();
   const hasActiveOverlay = useHasActiveOverlay();
   const isAnyModalOpen = activeModal !== 'none' || hasActiveOverlay;
-  const pagerRef = useRef<PagerView>(null);
+  const pagerRef = useRef<TabPagerHandle>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
   const scrollProgress = useSharedValue(0);
 
-  // 1:1 UI-thread native PagerView scroll tracking -> drives LiquidGlassDock droplet at 120Hz
-  const handlePageScroll = usePagerScrollHandler(
-    {
-      onPageScroll: (e) => {
-        'worklet';
-        scrollProgress.set(e.position + e.offset);
-      },
-    },
-    [scrollProgress]
-  );
-
-  const handlePageSelected = useCallback(
-    (e: PagerViewOnPageSelectedEvent) => {
-      const nextIdx = e.nativeEvent.position;
-      scrollProgress.set(nextIdx);
+  const handlePageSelectedIndex = useCallback(
+    (nextIdx: number) => {
       if (nextIdx !== activeIndexRef.current) {
         activeIndexRef.current = nextIdx;
         setActiveIndex(nextIdx);
         setActiveModal('none');
       }
     },
-    [scrollProgress, setActiveModal]
+    [setActiveModal]
   );
 
-  const handleSelectTab = useCallback(
-    (index: number) => {
-      activeIndexRef.current = index;
-      setActiveIndex(index);
-      if (Platform.OS === 'web') {
-        scrollProgress.set(
-          withTiming(index, {
-            duration: 240,
-            easing: ReanimatedEasing.bezier(0.22, 1, 0.36, 1),
-          })
-        );
-      } else {
-        pagerRef.current?.setPage(index);
-      }
-    },
-    [scrollProgress]
-  );
-
-  const attachPagerRef = useCallback((node: PagerView | null) => {
-    pagerRef.current = node;
-    registerTabPager(node);
+  const handleSelectTab = useCallback((index: number) => {
+    activeIndexRef.current = index;
+    setActiveIndex(index);
+    pagerRef.current?.setPage(index);
   }, []);
 
-  useEffect(() => {
-    setTabPagerModalBlocked(isAnyModalOpen);
-  }, [isAnyModalOpen]);
+  const pages = useMemo<
+    [React.ReactNode, React.ReactNode, React.ReactNode, React.ReactNode]
+  >(
+    () => [
+      <MemoZincirPage key="zincir" />,
+      <MemoFinancePage key="finance" />,
+      <MemoCalendarPage key="calendar" />,
+      <MemoProfilePage key="profile" />,
+    ],
+    []
+  );
 
   // Keep Web/PWA browser status-bar theme-color & canvas background synced with Light <-> Dark mode
   useEffect(() => {
@@ -410,53 +355,22 @@ export default function TabLayout() {
             { backgroundColor: palette.bg, borderColor: palette.borderSoft },
           ]}
         >
-        {Platform.OS === 'web' ? (
-          <View style={styles.page}>
-            {activeIndex === 0 && <MemoZincirPage />}
-            {activeIndex === 1 && <MemoFinancePage />}
-            {activeIndex === 2 && <MemoCalendarPage />}
-            {activeIndex === 3 && <MemoProfilePage />}
-          </View>
-        ) : (
-          <AnimatedPagerView
-            ref={attachPagerRef}
-            style={[styles.pager, { backgroundColor: palette.bg }]}
-            initialPage={0}
-            offscreenPageLimit={3}
-            scrollEnabled={!isAnyModalOpen}
-            keyboardDismissMode="on-drag"
-            onPageScroll={handlePageScroll}
-            onPageSelected={handlePageSelected}
-          >
-            <View key="index" style={styles.page} collapsable={false}>
-              <TabIsolationProvider isActive={activeIndex === 0} tabIndex={0} activeIndex={activeIndex}>
-                <MemoZincirPage />
-              </TabIsolationProvider>
-            </View>
-            <View key="finance" style={styles.page} collapsable={false}>
-              <TabIsolationProvider isActive={activeIndex === 1} tabIndex={1} activeIndex={activeIndex}>
-                <MemoFinancePage />
-              </TabIsolationProvider>
-            </View>
-            <View key="calendar" style={styles.page} collapsable={false}>
-              <TabIsolationProvider isActive={activeIndex === 2} tabIndex={2} activeIndex={activeIndex}>
-                <MemoCalendarPage />
-              </TabIsolationProvider>
-            </View>
-            <View key="profile" style={styles.page} collapsable={false}>
-              <TabIsolationProvider isActive={activeIndex === 3} tabIndex={3} activeIndex={activeIndex}>
-                <MemoProfilePage />
-              </TabIsolationProvider>
-            </View>
-          </AnimatedPagerView>
-        )}
+          <TabPager
+            ref={pagerRef}
+            activeIndex={activeIndex}
+            backgroundColor={palette.bg}
+            isAnyModalOpen={isAnyModalOpen}
+            scrollProgress={scrollProgress}
+            onPageSelectedIndex={handlePageSelectedIndex}
+            pages={pages}
+          />
 
-        <LiquidGlassDock
-          activeIndex={activeIndex}
-          scrollProgress={scrollProgress}
-          onSelectTab={handleSelectTab}
-        />
-        <GlobalModalsOverlay />
+          <LiquidGlassDock
+            activeIndex={activeIndex}
+            scrollProgress={scrollProgress}
+            onSelectTab={handleSelectTab}
+          />
+          <GlobalModalsOverlay />
         </View>
       </View>
     </ActiveTabProvider>

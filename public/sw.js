@@ -3,7 +3,7 @@
  * - Zero background sync, zero polling, zero wake locks (0% idle CPU/RAM/battery)
  * - Automatically purges old version caches on activate so storage never grows
  */
-const CACHE_NAME = 'metracker-pwa-v2';
+const CACHE_NAME = 'metracker-pwa-v3';
 
 function getBasePath() {
   try {
