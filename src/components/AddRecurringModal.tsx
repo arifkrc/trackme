@@ -390,25 +390,41 @@ function AddRecurringModalContent({
           </View>
 
           {frequency === 'monthly' && (
-            <View style={styles.inlineDayRow}>
-              <Text style={[styles.inlineDayHint, { color: palette.muted }]}>
-                Her ayın kaçıncı günü? (1-31)
-              </Text>
-              <TextInput
-                value={dayRaw}
-                onChangeText={setDayOverride}
-                keyboardType="number-pad"
-                placeholder="15"
-                placeholderTextColor={palette.mutedLight}
-                style={[
-                  styles.inlineDayInput,
-                  {
-                    backgroundColor: palette.surfaceTint,
-                    borderColor: palette.border,
-                    color: palette.ink,
-                  },
-                ]}
-              />
+            <View style={{ gap: 6 }}>
+              <View style={styles.inlineDayRow}>
+                <Text style={[styles.inlineDayHint, { color: palette.muted }]}>
+                  Her ayın kaçıncı günü? (1-31)
+                </Text>
+                <TextInput
+                  value={dayRaw}
+                  onChangeText={(txt) => {
+                    const digits = txt.replace(/[^0-9]/g, '').slice(0, 2);
+                    if (!digits) {
+                      setDayOverride('');
+                      return;
+                    }
+                    const num = parseInt(digits, 10);
+                    setDayOverride(String(Math.min(31, Math.max(1, num))));
+                  }}
+                  maxLength={2}
+                  keyboardType="number-pad"
+                  placeholder="15"
+                  placeholderTextColor={palette.mutedLight}
+                  style={[
+                    styles.inlineDayInput,
+                    {
+                      backgroundColor: palette.surfaceTint,
+                      borderColor: palette.border,
+                      color: palette.ink,
+                    },
+                  ]}
+                />
+              </View>
+              {Number(dayRaw) >= 29 && (
+                <Text style={[styles.installmentPreview, { color: palette.muted }]}>
+                  Kısa aylarda (Şubat 28/29, Nisan 30 vb.) ayın son gününe otomatik ayarlanır.
+                </Text>
+              )}
             </View>
           )}
 
