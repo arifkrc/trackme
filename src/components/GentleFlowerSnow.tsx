@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { AppState, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Reanimated, {
   Easing,
   useAnimatedStyle,
@@ -145,14 +145,38 @@ const DriftingFlower = React.memo(function DriftingFlower({
 
 /**
  * Ambient 120Hz snowfall-like drifting blossoms for the special Profile screen.
- * Non-interactive (pointerEvents="none"), sparse, slow, and lightweight on UI thread.
+ * Non-interactive (pointerEvents="none"), sparse, slow, and automatically unmounts
+ * whenever the Profile tab is off-screen OR the app/PWA tab is backgrounded -> 0% idle CPU/GPU.
  */
 export const GentleFlowerSnow = React.memo(function GentleFlowerSnow({
   isDark,
+  active = true,
 }: {
   isDark: boolean;
+  active?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
+  const [isForeground, setIsForeground] = useState(() =>
+    Platform.OS === 'web'
+      ? typeof document === 'undefined' || !document.hidden
+      : AppState.currentState === 'active'
+  );
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      if (typeof document === 'undefined') return;
+      const onVis = () => setIsForeground(!document.hidden);
+      document.addEventListener('visibilitychange', onVis);
+      return () => document.removeEventListener('visibilitychange', onVis);
+    }
+    const sub = AppState.addEventListener('change', (next) => {
+      setIsForeground(next === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  if (!active || !isForeground) return null;
+
   const accentColor = isDark ? '#F9A8D4' : '#F472B6';
 
   return (

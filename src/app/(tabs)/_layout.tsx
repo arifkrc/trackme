@@ -391,9 +391,25 @@ export default function TabLayout() {
     setTabPagerModalBlocked(isAnyModalOpen);
   }, [isAnyModalOpen]);
 
+  // Keep Web/PWA browser status-bar theme-color & canvas background synced with Light <-> Dark mode
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    document.body.style.backgroundColor = palette.bg;
+    document.documentElement.style.backgroundColor = palette.bg;
+    const metas = document.querySelectorAll('meta[name="theme-color"]');
+    metas.forEach((m) => m.setAttribute('content', palette.bg));
+  }, [palette.bg]);
+
   return (
     <ActiveTabProvider activeIndex={activeIndex}>
-      <View style={[styles.root, { backgroundColor: palette.bg }]}>
+      <View style={[styles.webBackdrop, { backgroundColor: palette.bg }]}>
+        <View
+          style={[
+            styles.root,
+            Platform.OS === 'web' && styles.webMobileShell,
+            { backgroundColor: palette.bg, borderColor: palette.borderSoft },
+          ]}
+        >
         {Platform.OS === 'web' ? (
           <View style={styles.page}>
             {activeIndex === 0 && <MemoZincirPage />}
@@ -441,14 +457,24 @@ export default function TabLayout() {
           onSelectTab={handleSelectTab}
         />
         <GlobalModalsOverlay />
+        </View>
       </View>
     </ActiveTabProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  webBackdrop: {
+    flex: 1,
+    alignItems: 'center',
+  },
   root: {
     flex: 1,
+    width: '100%',
+  },
+  webMobileShell: {
+    maxWidth: 480,
+    overflow: 'hidden',
   },
   pager: {
     flex: 1,

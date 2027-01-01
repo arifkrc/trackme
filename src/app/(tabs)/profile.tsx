@@ -1,8 +1,8 @@
 import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Keyboard,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +29,7 @@ import { SavingsGoalsCard } from '@/components/SavingsGoalsCard';
 import { SoftSheetModal } from '@/components/SoftSheetModal';
 import { SoftToggle } from '@/components/SoftToggle';
 import { WalletSummaryModal } from '@/components/WalletSummaryModal';
-import { useFocusedStore } from '@/hooks/useFocusedStore';
+import { useActiveTabIndex, useFocusedStore } from '@/hooks/useFocusedStore';
 import { useKeyboardScroll } from '@/hooks/useKeyboardScroll';
 import type { AppContextValue } from '@/store/AppContext';
 import { getCardShadow } from '@/theme/colors';
@@ -50,6 +50,7 @@ import {
   unlockTabPagerAfterVerticalScroll,
 } from '@/utils/pagerLock';
 import { exportBackupJson, pickAndParseBackupJson } from '@/utils/backup';
+import { showAlert, showConfirm } from '@/utils/platformAlert';
 import { isSpecialUserName, SPECIAL_PROFILE_TITLE } from '@/utils/specialUser';
 import { triggerSmoothThemeTransition } from '@/utils/themeTransition';
 import { computeChainStats } from '@/utils/chainStats';
@@ -265,7 +266,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       setBackupFeedback('Yedek hazır');
       setTimeout(() => setBackupFeedback(null), 2200);
     } else if (res.error) {
-      Alert.alert('Yedekleme Hatası', res.error);
+      showAlert('Yedekleme Hatası', res.error);
     }
   }, [state, markBackupExported]);
 
@@ -273,27 +274,22 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     const res = await pickAndParseBackupJson();
     if (!res.ok) {
       if (!res.canceled && res.error) {
-        Alert.alert('Geri Yükleme Hatası', res.error);
+        showAlert('Geri Yükleme Hatası', res.error);
       }
       return;
     }
 
-    Alert.alert(
-      'Yedekten Geri Yükle',
-      `${res.summary}\n\nMevcut yerel verilerinin üzerine bu yedek yüklensin mi?`,
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        {
-          text: 'Geri Yükle',
-          onPress: () => {
-            importBackupState(res.state).then(() => {
-              setBackupFeedback('Geri yüklendi');
-              setTimeout(() => setBackupFeedback(null), 2400);
-            });
-          },
-        },
-      ]
-    );
+    showConfirm({
+      title: 'Yedekten Geri Yükle',
+      message: `${res.summary}\n\nMevcut yerel verilerinin üzerine bu yedek yüklensin mi?`,
+      confirmLabel: 'Geri Yükle',
+      onConfirm: () => {
+        importBackupState(res.state).then(() => {
+          setBackupFeedback('Geri yüklendi');
+          setTimeout(() => setBackupFeedback(null), 2400);
+        });
+      },
+    });
   }, [importBackupState]);
 
   const handleSendTestNotif = useCallback(
@@ -303,14 +299,15 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
         setTestNotifFeedback(target === 'payments' ? 'Ödeme gönderildi' : 'Rutin gönderildi');
       } else if (res.permission !== 'granted') {
         setTestNotifFeedback('İzin gerekli');
-        Alert.alert(
-          'Bildirim İzni Gerekli',
-          'Hatırlatıcı bildirimlerini gösterebilmek için cihaz ayarlarından MeTracker bildirim iznini açman gerekiyor.',
-          [
-            { text: 'Vazgeç', style: 'cancel' },
-            { text: 'Ayarları Aç', onPress: () => Linking.openSettings().catch(() => {}) },
-          ]
-        );
+        showConfirm({
+          title: 'Bildirim İzni Gerekli',
+          message:
+            'Hatırlatıcı bildirimlerini gösterebilmek için cihaz ayarlarından MeTracker bildirim iznini açman gerekiyor.',
+          confirmLabel: 'Ayarları Aç',
+          onConfirm: () => {
+            Linking.openSettings().catch(() => {});
+          },
+        });
       } else {
         setTestNotifFeedback('Hata oluştu');
       }
@@ -463,6 +460,7 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
     return inc - exp - savDeducted;
   }, [state.incomes, state.expenses, state.savingsTransactions, currentMonthKey]);
 
+  const activeTabIndex = useActiveTabIndex();
   const isSpecialUser = isSpecialUserName(state.userName);
 
   const initials =
@@ -545,7 +543,12 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
       colors={[palette.bgGradientTop, palette.bg, palette.bgGradientBottom]}
       style={styles.screen}
     >
-      {isSpecialUser && <GentleFlowerSnow isDark={palette.mode === 'dark'} />}
+      {isSpecialUser && (
+        <GentleFlowerSnow
+          isDark={palette.mode === 'dark'}
+          active={activeTabIndex === 3}
+        />
+      )}
       <ScrollView
         ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
@@ -803,20 +806,29 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
             <View style={styles.settingLeft}>
               <Ionicons name="notifications-outline" size={16} color={palette.blue} />
               <Text style={[styles.cardTitle, { color: palette.ink, marginBottom: 0 }]}>
-                Günlük Hatırlatıcılar ({activeRemindersCount})
+                Günlük Hatırlatıcılar{Platform.OS === 'web' ? '' : ` (${activeRemindersCount})`}
               </Text>
             </View>
-            <Pressable
-              onPress={() => {
-                setRemLabel('');
-                setRemTimeDigits('');
-                setReminderModalOpen(true);
-              }}
-            >
-              <Text style={[styles.linkAction, { color: palette.blue }]}>+ Ekle</Text>
-            </Pressable>
+            {Platform.OS !== 'web' && (
+              <Pressable
+                onPress={() => {
+                  setRemLabel('');
+                  setRemTimeDigits('');
+                  setReminderModalOpen(true);
+                }}
+              >
+                <Text style={[styles.linkAction, { color: palette.blue }]}>+ Ekle</Text>
+              </Pressable>
+            )}
           </View>
 
+          {Platform.OS === 'web' ? (
+            <Text style={[styles.emptyRemText, { color: palette.muted, marginTop: 10 }]}>
+              Zamanlı yerel bildirimler ve özel zil sesleri Android/iOS uygulamasında çalışır;
+              web sürümü sıfır arka plan tüketimiyle tamamen çevrimdışı çalışır.
+            </Text>
+          ) : (
+          <>
           <View style={{ gap: 8, marginTop: 12 }}>
             {state.reminders.length === 0 ? (
               <Text style={[styles.emptyRemText, { color: palette.mutedLight }]}>
@@ -1044,6 +1056,8 @@ const ProfileScreenContent = React.memo(function ProfileScreenContent({
               </Pressable>
             </View>
           </View>
+          </>
+          )}
         </View>
 
         {/* Appearance & App Settings — Clean Hub with Zincir / Cüzdan / Takvim / SSS sub-screens */}

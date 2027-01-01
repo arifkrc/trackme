@@ -28,7 +28,12 @@
     },
     "web": {
       "favicon": "./assets/favicon.png",
-      "bundler": "metro"
+      "bundler": "metro",
+      "lang": "tr",
+      "name": "MeTracker",
+      "shortName": "MeTracker",
+      "themeColor": "#F5F7FA",
+      "backgroundColor": "#F5F7FA"
     },
     "plugins": [
       "expo-router",

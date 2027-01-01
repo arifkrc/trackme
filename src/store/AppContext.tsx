@@ -908,9 +908,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [state, isHydrated, flushDirtyStorage]);
 
-  // Flush dirty state on background & auto-refresh todayKey when returning after midnight!
+  // Flush dirty state on background & auto-refresh todayKey when returning after midnight (native + Web PWA)!
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web') {
+      if (typeof document === 'undefined' || typeof window === 'undefined') return;
+      const onVisibility = () => {
+        if (document.hidden) {
+          flushDirtyStorage();
+        } else {
+          const freshKey = toDateKey(getTodayDate());
+          setTodayKey((prev) => (prev === freshKey ? prev : freshKey));
+        }
+      };
+      const onPageHide = () => {
+        flushDirtyStorage();
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('pagehide', onPageHide);
+      return () => {
+        document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('pagehide', onPageHide);
+      };
+    }
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         flushDirtyStorage();

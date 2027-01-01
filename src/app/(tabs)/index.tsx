@@ -9,7 +9,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -44,6 +43,7 @@ import { getCardShadow, type ThemePalette } from '@/theme/colors';
 import { FONTS } from '@/theme/typography';
 import type { GoalItem, GoalPeriod, HabitItem } from '@/types/app';
 import { computeChainStats } from '@/utils/chainStats';
+import { showAlert, showConfirm } from '@/utils/platformAlert';
 import {
   addDays,
   DAYS_FULL_TR,
@@ -202,7 +202,7 @@ const HabitsScreenContent = React.memo(function HabitsScreenContent({
   const handleToggleFreeze = useCallback(() => {
     const res = toggleFreezeDate(selectedKey);
     if (!res.ok && res.reason) {
-      Alert.alert('Mola Hakkı', res.reason);
+      showAlert('Mola Hakkı', res.reason);
     }
   }, [toggleFreezeDate, selectedKey]);
 
@@ -948,18 +948,13 @@ const GoalsCard = React.memo(function GoalsCard({
                           accessibilityLabel="Hedefi sil"
                           hitSlop={6}
                           onPress={() =>
-                            Alert.alert(
-                              'Hedefi Sil',
-                              `"${goal.title}" hedefini silmek istiyor musun?`,
-                              [
-                                { text: 'Vazgeç', style: 'cancel' },
-                                {
-                                  text: 'Sil',
-                                  style: 'destructive',
-                                  onPress: () => deleteGoal(goal.id),
-                                },
-                              ]
-                            )
+                            showConfirm({
+                              title: 'Hedefi Sil',
+                              message: `"${goal.title}" hedefini silmek istiyor musun?`,
+                              confirmLabel: 'Sil',
+                              destructive: true,
+                              onConfirm: () => deleteGoal(goal.id),
+                            })
                           }
                           style={[
                             styles.iconActionBtn,
