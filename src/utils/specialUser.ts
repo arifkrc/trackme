@@ -1,29 +1,44 @@
 import { normalizeTR } from '@/utils/profileSearch';
 
-const SPECIAL_COMPACT_KEYS = new Set<string>([
-  'bassant',
-  'basant',
-  'bessent',
-  'besent',
-  'balik',
-  'mrsbalik',
+// Salted 64-bit hashes so special welcome names stay private even in a public repository
+const SPECIAL_NAME_HASHES = new Set<string>([
+  '46a79d1a1b59ff01',
+  '26b87f0f0377717c',
+  '8ca619ca9109f691',
+  'd08fc7cfe5914654',
+  'd55d55457177f8be',
+  'f09f63bf05101fa0',
 ]);
 
+function hashToken64(token: string): string {
+  const s1 = `mt_k1::${token}::v1`;
+  const s2 = `mt_k2::${token.split('').reverse().join('')}::v1`;
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < s1.length; i += 1) {
+    h1 ^= s1.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+  }
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < s2.length; i += 1) {
+    h2 ^= s2.charCodeAt(i);
+    h2 = Math.imul(h2, 0x01000193) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
 /**
- * Matches special usernames case-insensitively and Turkish/punctuation-agnostically:
- * bassant, basant, bessent, besent, balik, balık, mrsbalik, mrs.balik, Mrs. Balik, etc.
+ * Matches special usernames case-insensitively and Turkish/punctuation-agnostically
+ * without storing any plaintext names in source code.
  */
 export function isSpecialUserName(name: string | undefined | null): boolean {
   if (!name || typeof name !== 'string') return false;
   const normalized = normalizeTR(name);
   if (!normalized) return false;
-  // Remove spaces so "mrs balik" / "mrs.balik" / "mrsbalik" all fold cleanly to "mrsbalik"
   const compact = normalized.replace(/\s+/g, '');
-  if (SPECIAL_COMPACT_KEYS.has(compact)) return true;
+  if (SPECIAL_NAME_HASHES.has(hashToken64(compact))) return true;
 
-  // Also check if the user entered first + last name containing one of the exact special tokens
   const words = normalized.split(' ').filter(Boolean);
-  if (words.some((w) => SPECIAL_COMPACT_KEYS.has(w))) return true;
+  if (words.some((w) => SPECIAL_NAME_HASHES.has(hashToken64(w)))) return true;
   return false;
 }
 

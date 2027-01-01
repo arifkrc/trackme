@@ -13,9 +13,9 @@
       content="MeTracker — Alışkanlık zinciri, cüzdan ve takvim takibi (%100 çevrimdışı)."
     />
 
-    <!-- PWA & Mobile Standalone Meta -->
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- PWA & Mobile Standalone Meta (relative paths work on both root / and GitHub Pages /trackme/) -->
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <meta name="theme-color" content="#F5F7FA" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0B0F17" media="(prefers-color-scheme: dark)" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -56,7 +56,7 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('/sw.js').catch(function () {});
+          navigator.serviceWorker.register('./sw.js').catch(function () {});
         });
       }
     </script>
